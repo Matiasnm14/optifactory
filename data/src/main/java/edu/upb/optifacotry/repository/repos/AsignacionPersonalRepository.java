@@ -6,11 +6,35 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
 
 public interface AsignacionPersonalRepository extends JpaRepository<AsignacionPersonal, UUID>,
         JpaSpecificationExecutor<AsignacionPersonal> {
+
+    static Specification<AsignacionPersonal> solapadas(UUID personaId, Instant desde, Instant hasta) {
+        return (raiz, consulta, criterios) -> criterios.and(
+                criterios.equal(raiz.get("persona").get("id"), personaId),
+                criterios.lessThan(raiz.get("inicio"), hasta),
+                criterios.greaterThan(raiz.get("fin"), desde),
+                criterios.lessThan(raiz.<Instant>get("inicio"), raiz.<Instant>get("fin")));
+    }
+
+    static Specification<AsignacionPersonal> dotacionDeLinea(UUID lineaId, Instant desde, Instant hasta) {
+        return (raiz, consulta, criterios) -> {
+            var lineaRegistrada = raiz.join("linea", JoinType.LEFT).get("id");
+            var lineaDeTarea = raiz.join("operacionOrden", JoinType.LEFT).join("orden", JoinType.LEFT)
+                    .join("linea", JoinType.LEFT).get("id");
+            return criterios.and(
+                    criterios.or(criterios.equal(lineaRegistrada, lineaId),
+                            criterios.and(lineaRegistrada.isNull(), criterios.equal(lineaDeTarea, lineaId))),
+                    criterios.isTrue(raiz.get("persona").get("activo")),
+                    criterios.lessThan(raiz.get("inicio"), hasta),
+                    criterios.greaterThan(raiz.get("fin"), desde),
+                    criterios.lessThan(raiz.<Instant>get("inicio"), raiz.<Instant>get("fin")));
+        };
+    }
 
     static Specification<AsignacionPersonal> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

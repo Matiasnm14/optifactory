@@ -1,14 +1,15 @@
 package edu.upb.optifacotry.repository.dto.request;
 
+import jakarta.validation.constraints.NotNull;
+
 import java.time.Instant;
 import java.util.UUID;
 
 public record AsignacionPersonalRequestDto(
-    UUID personaId,
+    @NotNull UUID personaId,
     UUID lineaId,
     UUID operacionOrdenId,
-    Instant inicio,
-    Instant fin,
-    UUID responsableId
+    @NotNull Instant inicio,
+    @NotNull Instant fin
 ) {
 }
