@@ -448,6 +448,63 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraYActualizaDatosYEstadoDelProducto() throws Exception {
+		String codigo = "PROD-" + UUID.randomUUID();
+		String altaProducto = """
+				{"codigo":"%s","nombre":"Pieza","unidad":"ud","activo":true}
+				""".formatted(codigo);
+
+		JsonNode producto = alta("productos", altaProducto);
+		String id = producto.path("id").asText();
+		assertThat(producto.path("activo").asBoolean()).isTrue();
+
+		String bajaProducto = """
+				{"codigo":"%s","nombre":"Pieza terminada","unidad":"ud","activo":false}
+				""".formatted(codigo);
+
+		mvc.perform(put("/api/v1/productos/{id}", id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(bajaProducto))
+				.andExpect(status().isOk());
+
+		mvc.perform(get("/api/v1/productos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Pieza terminada"))
+				.andExpect(jsonPath("$.unidad").value("ud"))
+				.andExpect(jsonPath("$.activo").value(false));
+
+		enviarAlta("productos", altaProducto, user("operador")).andExpect(status().isConflict());
+	}
+
+	@Test
+	void rechazaDatosIncompletosEnAltaYActualizacionDelProducto() throws Exception {
+		String codigo = "PROD-" + UUID.randomUUID();
+		String altaProducto = """
+				{"codigo":"%s","nombre":"Pieza","unidad":"ud","activo":true}
+				""".formatted(codigo);
+		String id = alta("productos", altaProducto).path("id").asText();
+
+		for (String datosInvalidos : new String[]{
+				altaProducto.replace(codigo, " "),
+				altaProducto.replace("Pieza", " "),
+				altaProducto.replace("ud", " "),
+				altaProducto.replace("true", "null")
+		}) {
+			enviarAlta("productos", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/productos/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
+
+		mvc.perform(get("/api/v1/productos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Pieza"))
+				.andExpect(jsonPath("$.unidad").value("ud"))
+				.andExpect(jsonPath("$.activo").value(true));
+	}
+
+	@Test
 	void validaCriterioYAlcanceDelControlDeCalidad() throws Exception {
 		String version = alta("versiones-producto", """
 				{"version":1}
