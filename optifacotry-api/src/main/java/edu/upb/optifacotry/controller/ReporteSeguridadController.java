@@ -1,12 +1,17 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.ImagenEvidenciaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.RegistrarSuspensionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteSeguridadRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AdjuntoResponseDto;
+import edu.upb.optifacotry.repository.dto.response.HistorialReporteSeguridadResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ImagenEvidenciaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteSeguridadResponseDto;
+import edu.upb.optifacotry.repository.dto.response.SuspensionActividadResponseDto;
 import edu.upb.optifacotry.service.AdjuntoService;
+import edu.upb.optifacotry.service.HistorialReporteSeguridadService;
 import edu.upb.optifacotry.service.ReporteSeguridadService;
+import edu.upb.optifacotry.service.SuspensionActividadService;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -39,10 +44,15 @@ public class ReporteSeguridadController {
 
     private final ReporteSeguridadService reportes;
     private final AdjuntoService adjuntos;
+    private final SuspensionActividadService suspensiones;
+    private final HistorialReporteSeguridadService historial;
 
-    public ReporteSeguridadController(ReporteSeguridadService reportes, AdjuntoService adjuntos) {
+    public ReporteSeguridadController(ReporteSeguridadService reportes, AdjuntoService adjuntos,
+                                     SuspensionActividadService suspensiones, HistorialReporteSeguridadService historial) {
         this.reportes = reportes;
         this.adjuntos = adjuntos;
+        this.suspensiones = suspensiones;
+        this.historial = historial;
     }
 
     @GetMapping
@@ -53,6 +63,25 @@ public class ReporteSeguridadController {
     @GetMapping("/{id}")
     public ReporteSeguridadResponseDto findById(@PathVariable UUID id) {
         return reportes.findById(id);
+    }
+
+    @PostMapping("/{reporteId}/suspensiones")
+    public ResponseEntity<SuspensionActividadResponseDto> suspender(
+            @PathVariable UUID reporteId, @Valid @RequestBody RegistrarSuspensionRequestDto request) {
+        var suspension = suspensiones.suspender(reporteId, request);
+        var location = ServletUriComponentsBuilder.fromCurrentContextPath()
+                .pathSegment("api", "v1", "suspensiones-actividad", suspension.id().toString()).build().toUri();
+        return ResponseEntity.created(location).body(suspension);
+    }
+
+    @PostMapping("/{reporteId}/suspensiones/{suspensionId}/reanudar")
+    public SuspensionActividadResponseDto reanudar(@PathVariable UUID reporteId, @PathVariable UUID suspensionId) {
+        return suspensiones.reanudar(reporteId, suspensionId);
+    }
+
+    @GetMapping("/{reporteId}/historial")
+    public HistorialReporteSeguridadResponseDto consultarHistorial(@PathVariable UUID reporteId) {
+        return historial.consultar(reporteId);
     }
 
     @PostMapping(consumes = APPLICATION_JSON_VALUE)

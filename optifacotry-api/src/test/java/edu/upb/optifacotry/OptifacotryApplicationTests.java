@@ -1130,6 +1130,175 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void suspendeAlcancesYConservaElHistorialCronologicoConSusActores() throws Exception {
+		String areaId = altaArea("Área de la cronología de seguridad");
+		String autor = altaUsuario("autor-historial-seguridad", areaId, true);
+		RequestPostProcessor seguridad = usuarioDeArea("seguridad-historial", areaId, "SEGURIDAD_INDUSTRIAL");
+		RequestPostProcessor autorizador = usuarioDeArea("seguridad-reanuda", areaId, "SEGURIDAD_INDUSTRIAL");
+		String suspendeId = usuarios.findTop2ByReferenciaAutenticacion("seguridad-historial").getFirst().getId().toString();
+		String reanudaId = usuarios.findTop2ByReferenciaAutenticacion("seguridad-reanuda").getFirst().getId().toString();
+		String produccionId = altaUsuario("produccion-historial-seguridad", areaId, true);
+		asignarRol(produccionId, "RESPONSABLE_MANTENIMIENTO");
+		asignarRol(produccionId, "SUPERVISION_PRODUCCION");
+		RequestPostProcessor produccion = user("produccion-historial-seguridad");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea con actividad insegura","areaId":"%s","activo":true}
+				""".formatted(areaId), produccion).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosOrden("ORD-SEGURIDAD-SUSPENSION", linea), produccion)
+				.path("id").asText();
+		String actividad = altaComo("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden), produccion).path("id").asText();
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaId), user("autor-historial-seguridad"))
+				.path("id").asText();
+		String accionId = altaComo("acciones-seguridad", """
+				{"reporteId":"%s","responsableId":"%s","accion":"Revisar resguardo","fechaObjetivo":"2000-01-01"}
+				""".formatted(reporte, autor), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		String area = """
+				{"areaId":"%s","motivo":" Resguardo suelto ","suspendidoPor":"%s","inicio":"2000-01-01T00:00:00Z"}
+				""".formatted(areaId, autor);
+		var registroArea = enviarAlta(ruta, area, seguridad).andExpect(status().isCreated())
+				.andExpect(jsonPath("$.suspendidoPor").value(suspendeId))
+				.andExpect(jsonPath("$.areaId").value(areaId))
+				.andExpect(jsonPath("$.motivo").value("Resguardo suelto"));
+		var suspensionArea = deserializar(registroArea);
+		String idArea = suspensionArea.path("id").asText();
+		registroArea.andExpect(header().string("Location", "http://localhost/api/v1/suspensiones-actividad/" + idArea));
+		enviarAlta(ruta, area, seguridad).andExpect(status().isConflict());
+		var suspensionActividad = deserializar(enviarAlta(ruta, """
+				{"operacionOrdenId":"%s","motivo":"Aislar estación"}
+				""".formatted(actividad), seguridad).andExpect(status().isCreated())
+			.andExpect(jsonPath("$.areaId").value(areaId))
+				.andExpect(jsonPath("$.lineaId").value(linea))
+				.andExpect(jsonPath("$.operacionOrdenId").value(actividad)));
+		String idActividad = suspensionActividad.path("id").asText();
+
+		String otroReporte = altaComo("reportes-seguridad", reporteEn(areaId), seguridad).path("id").asText();
+		mvc.perform(post("/api/v1/reportes-seguridad/{reporte}/suspensiones/{id}/reanudar", otroReporte, idArea)
+				.with(autorizador).with(csrf())).andExpect(status().isNotFound());
+		var reanudacionArea = deserializar(mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", idArea)
+				.with(autorizador).with(csrf())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.reanudadoPor").value(reanudaId)));
+		mvc.perform(get("/api/v1/reportes-seguridad/{id}", reporte).with(seguridad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("SUSPENDIDO"));
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", idArea).with(seguridad).with(csrf()))
+				.andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/suspensiones-actividad/{id}", idArea).with(seguridad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.reanudadoPor").value(reanudaId))
+				.andExpect(jsonPath("$.reanudadoEn").value(reanudacionArea.path("reanudadoEn").asText()));
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", idActividad).with(autorizador).with(csrf()))
+				.andExpect(status().isOk());
+
+		var historial = deserializar(mvc.perform(get("/api/v1/reportes-seguridad/{id}/historial", reporte).with(seguridad))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoActual").value("REANUDADO"))
+				.andExpect(jsonPath("$.eventos[0].actorId").value(autor))
+				.andExpect(jsonPath("$.eventos[1].actorId").value(suspendeId))
+				.andExpect(jsonPath("$.eventos[1].registroId").value(accionId))
+				.andExpect(jsonPath("$.eventos[1].accion.responsableId").value(autor))
+				.andExpect(jsonPath("$.eventos[1].accion.fechaObjetivo").value("2000-01-01"))
+				.andExpect(jsonPath("$.eventos[2].estadoReporte").value("SUSPENDIDO"))
+				.andExpect(jsonPath("$.eventos[3].suspension.operacionOrdenId").value(actividad))
+				.andExpect(jsonPath("$.eventos[4].estadoReporte").value("SUSPENDIDO"))
+				.andExpect(jsonPath("$.eventos[5].estadoReporte").value("REANUDADO"))
+				.andExpect(jsonPath("$.eventos[5].actorId").value(reanudaId)));
+		var eventos = StreamSupport.stream(historial.path("eventos").spliterator(), false).toList();
+		assertThat(eventos).extracting(evento -> evento.path("tipo").asText()).containsExactly("REPORTE_REGISTRADO",
+				"ACCION_ASIGNADA", "ACTIVIDAD_SUSPENDIDA", "ACTIVIDAD_SUSPENDIDA", "REANUDACION_AUTORIZADA", "REANUDACION_AUTORIZADA");
+		assertThat(eventos).extracting(evento -> Instant.parse(evento.path("ocurridoEn").asText()))
+				.isSorted().allSatisfy(fecha -> assertThat(fecha).isAfter(Instant.parse("2000-01-01T00:00:00Z")));
+	}
+
+	@Test
+	void protegeSuspensionesEHistorialPorRolYAmbasAreasYConservaAccionesSinFecha() throws Exception {
+		String externa = altaArea("Área externa de seguridad");
+		String autorId = altaUsuario("autor-limite-suspensiones", areaPruebas, true);
+		RequestPostProcessor autor = user("autor-limite-suspensiones");
+		RequestPostProcessor local = usuarioDeArea("seguridad-alcance-local", areaPruebas, "SEGURIDAD_INDUSTRIAL");
+		RequestPostProcessor fuera = usuarioDeArea("seguridad-alcance-ajeno", externa, "SEGURIDAD_INDUSTRIAL");
+		String cuenta = altaComo("usuarios", """
+				{"nombre":"Seguridad regional","referenciaAutenticacion":"seguridad-regional",
+				"activo":true,"areasIds":["%s","%s"]}
+				""".formatted(areaPruebas, externa), user("administrador")).path("id").asText();
+		asignarRol(cuenta, "SEGURIDAD_INDUSTRIAL");
+		RequestPostProcessor regional = user("seguridad-regional");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), autor).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		String datos = """
+				{"areaId":"%s","motivo":"Riesgo en otra área"}
+				""".formatted(externa);
+		mvc.perform(post("/api/v1/" + ruta).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isUnauthorized());
+		enviarAlta(ruta, datos, autor).andExpect(status().isForbidden());
+		enviarAlta(ruta, datos, fuera).andExpect(status().isForbidden());
+		enviarAlta(ruta, datos, local).andExpect(status().isForbidden());
+		enviarAlta(ruta, agregarCampo(datos, "lineaId", UUID.randomUUID().toString()), regional)
+				.andExpect(status().isBadRequest());
+		enviarAlta(ruta, """
+				{"motivo":"Sin alcance"}
+				""", regional).andExpect(status().isBadRequest());
+		enviarAlta(ruta, datos.replace("Riesgo en otra área", "  "), regional).andExpect(status().isBadRequest());
+		String suspension = altaComo(ruta, datos, regional).path("id").asText();
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspension).with(csrf()))
+				.andExpect(status().isUnauthorized());
+		for (var usuario : List.of(autor, local, fuera)) {
+			mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspension).with(usuario).with(csrf()))
+					.andExpect(status().isForbidden());
+		}
+		enviarAlta("suspensiones-actividad", datos, regional).andExpect(status().isForbidden());
+		mvc.perform(put("/api/v1/suspensiones-actividad/{id}", suspension).with(regional).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isForbidden());
+		mvc.perform(delete("/api/v1/suspensiones-actividad/{id}", suspension).with(regional).with(csrf()))
+				.andExpect(status().isForbidden());
+		String rutaHistorial = "/api/v1/reportes-seguridad/{id}/historial";
+		mvc.perform(get(rutaHistorial, reporte)).andExpect(status().isUnauthorized());
+		mvc.perform(get(rutaHistorial, reporte).with(autor)).andExpect(status().isForbidden());
+		mvc.perform(get(rutaHistorial, reporte).with(fuera)).andExpect(status().isNotFound());
+		UUID legado = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO acciones_seguridad (id, reporte_id, responsable_id, accion, fecha_objetivo, estado)
+				VALUES (?, ?, ?, 'Acción anterior', DATE '2020-01-01', 'PENDIENTE')
+				""", legado, UUID.fromString(reporte), UUID.fromString(autorId));
+		var historial = deserializar(mvc.perform(get(rutaHistorial, reporte).with(local)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.eventos.length()").value(2))
+				.andExpect(jsonPath("$.eventos[1].registroId").value(legado.toString()))
+				.andExpect(jsonPath("$.eventos[1].accion.responsableId").value(autorId)));
+		assertThat(historial.toString()).doesNotContain(suspension, externa);
+		assertThat(historial.path("eventos").get(1).path("ocurridoEn").isNull()).isTrue();
+		assertThat(historial.path("eventos").get(1).path("actorId").isNull()).isTrue();
+		mvc.perform(get(rutaHistorial, reporte).with(regional)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.eventos.length()").value(3))
+				.andExpect(jsonPath("$.eventos[1].registroId").value(suspension));
+	}
+
+	@Test
+	void registraUnaSolaAutorizacionAnteReanudacionesSimultaneas() throws Exception {
+		RequestPostProcessor seguridad = usuarioDeArea("seguridad-reanudacion-simultanea", areaPruebas,
+				"SEGURIDAD_INDUSTRIAL");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		String linea = altaLineaPersonal("Línea de reanudaciones simultáneas");
+		String suspension = altaComo(ruta, """
+				{"lineaId":"%s","motivo":"Resguardo pendiente"}
+				""".formatted(linea), seguridad).path("id").asText();
+		CyclicBarrier inicio = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			java.util.concurrent.Callable<Integer> reanudar = () -> {
+				inicio.await(10, TimeUnit.SECONDS);
+				return mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspension).with(seguridad).with(csrf()))
+						.andReturn().getResponse().getStatus();
+			};
+			var primera = ejecutor.submit(reanudar);
+			var segunda = ejecutor.submit(reanudar);
+			assertThat(new int[]{primera.get(15, TimeUnit.SECONDS), segunda.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+		mvc.perform(get("/api/v1/reportes-seguridad/{id}/historial", reporte).with(seguridad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.eventos.length()").value(3))
+				.andExpect(jsonPath("$.eventos[2].tipo").value("REANUDACION_AUTORIZADA"));
+	}
+
+	@Test
 	void guardaConsumoMedidoYEstimadoEnSuUnidadOriginal() throws Exception {
 		String recurso = alta("recursos-ambientales", """
 				{"codigo":"AGUA-CONSUMO","nombre":"Agua de proceso","unidad":"m3","activo":true}

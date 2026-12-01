@@ -38,6 +38,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 @Service
 public class ReporteSeguridadService {
 
+    static final String ESTADO_INICIAL = "ABIERTO";
     private static final long MAX_PIXELES = 16_000_000L;
 
     private final PermisosService permisos;
@@ -98,7 +99,7 @@ public class ReporteSeguridadService {
         reporte.setArea(area);
         reporte.setUbicacion(request.ubicacion().strip());
         reporte.setDescripcion(request.descripcion().strip());
-        reporte.setEstado("ABIERTO");
+        reporte.setEstado(ESTADO_INICIAL);
         reporte.setAutor(autor);
         reporte.setReportadoEn(fecha);
         repository.save(reporte);
