@@ -505,6 +505,55 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void listaOperacionesEnSecuenciaPorVersionYRechazaPosicionesOcupadas() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String otraVersion = alta("versiones-producto", "{\"version\":2}").path("id").asText();
+		String datosOperacion = """
+				{"versionId":"%s","nombre":"%s","secuencia":%d}
+				""";
+		String empaque = alta("operaciones-producto", datosOperacion.formatted(version, "Empaque", 2))
+				.path("id").asText();
+		alta("operaciones-producto", datosOperacion.formatted(version, "Corte", 1));
+		alta("operaciones-producto", datosOperacion.formatted(otraVersion, "Moldeo", 1));
+
+		enviarAlta("operaciones-producto", datosOperacion.formatted(version, "Revision", 1), user("operador"))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/operaciones-producto/{id}", empaque).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosOperacion.formatted(version, "Empaque", 1)))
+				.andExpect(status().isConflict());
+
+		mvc.perform(get("/api/v1/operaciones-producto").param("versionId", version).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content.length()").value(2))
+				.andExpect(jsonPath("$.content[0].nombre").value("Corte"))
+				.andExpect(jsonPath("$.content[0].secuencia").value(1))
+				.andExpect(jsonPath("$.content[1].nombre").value("Empaque"))
+				.andExpect(jsonPath("$.content[1].secuencia").value(2));
+	}
+
+	@Test
+	void rechazaOperacionesSinVersionNombreOSecuenciaPositiva() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String id = alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"Corte","secuencia":1}
+				""".formatted(version)).path("id").asText();
+
+		for (String datosInvalidos : new String[]{
+				"{\"nombre\":\"Corte\",\"secuencia\":1}",
+				"{\"versionId\":\"%s\",\"nombre\":\" \",\"secuencia\":1}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\"}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\",\"secuencia\":0}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\",\"secuencia\":-1}".formatted(version)
+		}) {
+			enviarAlta("operaciones-producto", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/operaciones-producto/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
+	}
+
+	@Test
 	void validaCriterioYAlcanceDelControlDeCalidad() throws Exception {
 		String version = alta("versiones-producto", """
 				{"version":1}
