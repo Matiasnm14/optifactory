@@ -1,19 +1,26 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.MaquinaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.MaquinaUpdateDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaResponseDto;
 import edu.upb.optifacotry.repository.entity.FuenteIntegracion;
 import edu.upb.optifacotry.repository.entity.Linea;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.repos.MaquinaRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.json.JsonMapper;
+
 import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -22,11 +29,16 @@ public class MaquinaService {
     private final MaquinaRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
+    private final JsonMapper json;
 
-    public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades) {
+    public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades,
+                         AuditoriaCambioService auditoria, JsonMapper json) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.auditoria = auditoria;
+        this.json = json;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -54,7 +66,12 @@ public class MaquinaService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        validarAsignacion(respuesta);
+        verificarAreas(guardada, actor.areas());
+        auditoria.agregarAuditoria("maquinas", guardada.getId(), "CREAR", null,
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
@@ -63,11 +80,19 @@ public class MaquinaService {
         var actor = permisos.actorActual();
         Maquina entidad = entidades.bloquear(Maquina.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        if (!Objects.equals(anterior.lineaId(), respuesta.lineaId())) {
+            validarAsignacion(respuesta);
+            verificarAreas(entidad, actor.areas());
+        }
+        auditoria.agregarAuditoria("maquinas", id, "ACTUALIZAR", json.valueToTree(anterior),
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
@@ -76,8 +101,72 @@ public class MaquinaService {
         var actor = permisos.actorActual();
         Maquina entidad = entidades.bloquear(Maquina.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.agregarAuditoria("maquinas", id, "ELIMINAR", json.valueToTree(anterior),
+                null, null, entidades.referencia(Usuario.class, actor.usuarioId()));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public ResponseEntity<?> crearMaquinaSinLinea(MaquinaRequestDto request) {
+        create(new MaquinaRequestDto(request.codigo(), null, null, request.nombre(), request.ubicacion(),
+                null, null, request.activo()));
+        return ResponseEntity.ok().build();
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public ResponseEntity<?> updateData(MaquinaUpdateDto request) {
+        Maquina actual;
+        try {
+            actual = entidades.bloquear(Maquina.class, request.id());
+        } catch (ResourceNotFoundException exception) {
+            return ResponseEntity.notFound().build();
+        }
+        verificarAreas(actual, permisos.actorActual().areas());
+        UUID lineaId = entidades.id(actual.getLinea());
+        if (request.idLine() != null) {
+            try {
+                entidades.bloquear(Linea.class, request.idLine());
+                lineaId = request.idLine();
+            } catch (ResourceNotFoundException ignored) {
+                // Se conserva la línea anterior si la solicitada no existe.
+            }
+        }
+        update(request.id(), datosActualizados(actual, lineaId, request.ubicacion()));
+        return ResponseEntity.ok().build();
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public ResponseEntity<?> asignarUbicacion(UUID id, String ubicacion) {
+        Maquina actual;
+        try {
+            actual = entidades.bloquear(Maquina.class, id);
+        } catch (ResourceNotFoundException exception) {
+            return ResponseEntity.notFound().build();
+        }
+        verificarAreas(actual, permisos.actorActual().areas());
+        update(id, datosActualizados(actual, entidades.id(actual.getLinea()), ubicacion));
+        return ResponseEntity.ok().build();
+    }
+
+    private MaquinaRequestDto datosActualizados(Maquina actual, UUID lineaId, String ubicacion) {
+        return new MaquinaRequestDto(actual.getCodigo(), lineaId, entidades.id(actual.getFuente()),
+                actual.getNombre(), ubicacion, actual.getCaracteristicas(), actual.getIdentificadorExterno(),
+                actual.getActivo());
+    }
+
+    private void validarAsignacion(MaquinaResponseDto maquina) {
+        if (maquina.lineaId() == null) {
+            return;
+        }
+        if (Boolean.FALSE.equals(maquina.activo())) {
+            throw new ConflictException("No se puede asignar una máquina desactivada a una línea.");
+        }
+        RecursosActivos.verificarLinea(entidades, maquina.lineaId());
     }
 
     private void verificarAreas(Maquina entidad, Set<UUID> areas) {

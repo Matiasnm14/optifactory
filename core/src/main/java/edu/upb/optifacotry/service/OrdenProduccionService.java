@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -58,6 +59,8 @@ public class OrdenProduccionService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
+        RecursosActivos.verificarLinea(entidades, entidades.id(guardada.getLinea()));
+        verificarAreas(guardada, actor.areas());
         return toResponse(guardada);
     }
 
@@ -67,10 +70,15 @@ public class OrdenProduccionService {
         var actor = permisos.actorActual();
         OrdenProduccion entidad = entidades.bloquear(OrdenProduccion.class, id);
         verificarAreas(entidad, actor.areas());
+        UUID lineaAnterior = entidades.id(entidad.getLinea());
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
+        if (!Objects.equals(lineaAnterior, entidades.id(entidad.getLinea()))) {
+            RecursosActivos.verificarLinea(entidades, entidades.id(entidad.getLinea()));
+            verificarAreas(entidad, actor.areas());
+        }
         return toResponse(entidad);
     }
 

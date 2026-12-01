@@ -4,6 +4,7 @@ import edu.upb.optifacotry.repository.dto.request.LineaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.LineaResponseDto;
 import edu.upb.optifacotry.repository.entity.Area;
 import edu.upb.optifacotry.repository.entity.Linea;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -11,6 +12,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Set;
 import java.util.UUID;
@@ -21,11 +24,16 @@ public class LineaService {
     private final LineaRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
+    private final JsonMapper json;
 
-    public LineaService(LineaRepository repository, PermisosService permisos, EntidadesJpa entidades) {
+    public LineaService(LineaRepository repository, PermisosService permisos, EntidadesJpa entidades,
+                         AuditoriaCambioService auditoria, JsonMapper json) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.auditoria = auditoria;
+        this.json = json;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO', 'PERSONAL', 'CALIDAD')")
@@ -53,7 +61,10 @@ public class LineaService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.agregarAuditoria("lineas", guardada.getId(), "CREAR", null,
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
@@ -62,11 +73,15 @@ public class LineaService {
         var actor = permisos.actorActual();
         Linea entidad = entidades.bloquear(Linea.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.agregarAuditoria("lineas", id, "ACTUALIZAR", json.valueToTree(anterior),
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
@@ -75,8 +90,11 @@ public class LineaService {
         var actor = permisos.actorActual();
         Linea entidad = entidades.bloquear(Linea.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.agregarAuditoria("lineas", id, "ELIMINAR", json.valueToTree(anterior),
+                null, null, entidades.referencia(Usuario.class, actor.usuarioId()));
     }
 
     private void verificarAreas(Linea entidad, Set<UUID> areas) {
