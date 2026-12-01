@@ -4,28 +4,108 @@ import edu.upb.optifacotry.repository.dto.request.LineaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.LineaResponseDto;
 import edu.upb.optifacotry.repository.entity.Area;
 import edu.upb.optifacotry.repository.entity.Linea;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
+import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
-public class LineaService extends CrudAuditableService<Linea, LineaRequestDto, LineaResponseDto> {
+public class LineaService {
 
-    public LineaService(LineaRepository repository, AuditoriaCambioService auditoria, JsonMapper json) {
-        super(repository, auditoria, json, "lineas");
+    private final LineaRepository repository;
+    private final PermisosService permisos;
+    private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
+    private final JsonMapper json;
+
+    public LineaService(LineaRepository repository, PermisosService permisos, EntidadesJpa entidades,
+                         AuditoriaCambioService auditoria, JsonMapper json) {
+        this.repository = repository;
+        this.permisos = permisos;
+        this.entidades = entidades;
+        this.auditoria = auditoria;
+        this.json = json;
     }
 
-    @Override
-    protected Linea newEntity() {
-        return new Linea();
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO', 'PERSONAL', 'CALIDAD')")
+    @Transactional(readOnly = true)
+    public Page<LineaResponseDto> findAll(Pageable pageable) {
+        return repository.findAll(
+                LineaRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
     }
 
-    @Override
-    protected void applyRequest(LineaRequestDto request, Linea entity) {
-        entity.setArea(reference(Area.class, request.areaId()));
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO', 'PERSONAL', 'CALIDAD')")
+    @Transactional(readOnly = true)
+    public LineaResponseDto findById(UUID id) {
+        var filtro = LineaRepository.visibles(permisos.actorActual().areas());
+        return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
+                .map(this::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException(id));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public LineaResponseDto create(LineaRequestDto request) {
+        var actor = permisos.actorActual();
+        Linea entidad = new Linea();
+        applyRequest(request, entidad);
+        verificarAreas(entidad, actor.areas());
+        var guardada = repository.saveAndFlush(entidad);
+        entidades.refrescar(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.agregarAuditoria("lineas", guardada.getId(), "CREAR", null,
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public LineaResponseDto update(UUID id, LineaRequestDto request) {
+        var actor = permisos.actorActual();
+        Linea entidad = entidades.bloquear(Linea.class, id);
+        verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
+        applyRequest(request, entidad);
+        verificarAreas(entidad, actor.areas());
+        repository.flush();
+        entidades.refrescar(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.agregarAuditoria("lineas", id, "ACTUALIZAR", json.valueToTree(anterior),
+                json.valueToTree(respuesta), null, entidades.referencia(Usuario.class, actor.usuarioId()));
+        return respuesta;
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
+    @Transactional
+    public void delete(UUID id) {
+        var actor = permisos.actorActual();
+        Linea entidad = entidades.bloquear(Linea.class, id);
+        verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
+        repository.delete(entidad);
+        repository.flush();
+        auditoria.agregarAuditoria("lineas", id, "ELIMINAR", json.valueToTree(anterior),
+                null, null, entidades.referencia(Usuario.class, actor.usuarioId()));
+    }
+
+    private void verificarAreas(Linea entidad, Set<UUID> areas) {
+        AmbitoAreas.verificar(areas, () -> {
+            var area = entidad.getArea();
+            return AmbitoAreas.presentes(entidades.id(area));
+        });
+    }
+
+    private void applyRequest(LineaRequestDto request, Linea entity) {
+        entity.setArea(entidades.referencia(Area.class, request.areaId()));
         entity.setNombre(request.nombre());
         entity.setUbicacion(request.ubicacion());
         entity.setCapacidad(request.capacidad());
@@ -35,16 +115,10 @@ public class LineaService extends CrudAuditableService<Linea, LineaRequestDto, L
         entity.setActivo(request.activo());
     }
 
-    private Linea obtenerLinea(UUID lineaId) {
-        Optional<Linea> linea = repository.findById(lineaId);
-        return linea.orElse(null);
-    }
-
-    @Override
-    protected LineaResponseDto toResponse(Linea entity) {
+    private LineaResponseDto toResponse(Linea entity) {
         return new LineaResponseDto(
             entity.getId(),
-            referenceId(entity.getArea()),
+            entidades.id(entity.getArea()),
             entity.getNombre(),
             entity.getUbicacion(),
             entity.getCapacidad(),

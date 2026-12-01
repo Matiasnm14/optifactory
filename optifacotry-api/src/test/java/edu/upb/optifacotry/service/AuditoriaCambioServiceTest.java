@@ -18,7 +18,7 @@ class AuditoriaCambioServiceTest {
     @Test
     void registraResponsableFechaEHistorialDeLaEntidad() {
         AuditoriaCambioRepository repository = mock(AuditoriaCambioRepository.class);
-        AuditoriaCambioService service = new AuditoriaCambioService(repository);
+        AuditoriaCambioService service = new AuditoriaCambioService(repository, mock(EntidadesJpa.class));
         Usuario actor = new Usuario();
         UUID id = UUID.randomUUID();
         var anterior = JsonNodeFactory.instance.objectNode().put("activo", true);

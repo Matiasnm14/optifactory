@@ -1,6 +1,5 @@
 package edu.upb.optifacotry.repository.entity;
 
-import jakarta.annotation.Nullable;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -22,7 +21,6 @@ public class Maquina extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "linea_id", foreignKey = @ForeignKey(name = "fk_maquinas_linea_id"))
-    @Nullable
     private Linea linea;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -34,6 +32,9 @@ public class Maquina extends BaseEntity {
 
     @Column(name = "ubicacion", columnDefinition = "text")
     private String ubicacion;
+
+    @Column(name = "caracteristicas", columnDefinition = "text")
+    private String caracteristicas;
 
     @Column(name = "identificador_externo", columnDefinition = "text")
     private String identificadorExterno;

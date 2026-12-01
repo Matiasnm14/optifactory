@@ -45,7 +45,7 @@ class RecursoCompatibleServiceTest {
 
     private static class ServicioProbado extends RecursoCompatibleService {
         ServicioProbado() {
-            super(mock(RecursoCompatibleRepository.class));
+            super(mock(RecursoCompatibleRepository.class), mock(PermisosService.class), mock(EntidadesJpa.class));
         }
 
         void aplicar(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
