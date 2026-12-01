@@ -171,24 +171,41 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
-		String linea = alta("lineas", """
-				{"nombre":"Línea de capacidad","areaId":"%s"}
-				""".formatted(areaPruebas)).path("id").asText();
+		JsonNode lineaRegistrada = alta("lineas", """
+				{"nombre":"Línea de capacidad","areaId":"%s","capacidad":"25.5",
+				 "unidadCapacidad":"unidades","periodoCapacidad":"3600 seconds","activo":true}
+				""".formatted(areaPruebas));
+		String linea = lineaRegistrada.path("id").asText();
+		assertThat(lineaRegistrada.path("capacidad").decimalValue()).isEqualByComparingTo("25.5");
+		assertThat(lineaRegistrada.path("unidadCapacidad").asText()).isEqualTo("unidades");
+		assertThat(lineaRegistrada.path("periodoCapacidad").asText()).isEqualTo("01:00:00");
 		String codigo = "CAP-" + UUID.randomUUID();
 		String datosMaquina = """
 				{"codigo":"%s","nombre":"Máquina de capacidad","lineaId":"%s","activo":true}
 				""".formatted(codigo, linea);
 		String maquina = alta("maquinas", datosMaquina).path("id").asText();
-		enviarAlta("maquinas", datosMaquina, user("operador")).andExpect(status().isConflict());
+		enviarAlta("maquinas", datosMaquina.replace(codigo, " " + codigo + " "), user("operador"))
+				.andExpect(status().isConflict());
+		enviarAlta("maquinas", datosMaquina.replace(codigo, "   "), user("operador"))
+				.andExpect(status().isBadRequest());
+		String otraMaquina = alta("maquinas", datosMaquina.replace(codigo, "OTRA-" + codigo)).path("id").asText();
+		mvc.perform(put("/api/v1/maquinas/{id}", otraMaquina).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosMaquina))
+				.andExpect(status().isConflict());
 
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String operacion = alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"Corte","secuencia":1}
+				""".formatted(version)).path("id").asText();
 		String datos = """
-				{"maquinaId":"%s","lineaId":"%s","capacidadCantidad":12.5,
+				{"operacionId":"%s","maquinaId":"%s","lineaId":"%s","capacidadCantidad":"12.5",
 				 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
-				""".formatted(maquina, linea);
+				""".formatted(operacion, maquina, linea);
 		JsonNode compatible = alta("recursos-compatibles", datos);
 		String id = compatible.path("id").asText();
 		mvc.perform(get("/api/v1/recursos-compatibles/{id}", id).with(user("operador")))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.operacionId").value(operacion))
 				.andExpect(jsonPath("$.capacidadCantidad").value(12.5))
 				.andExpect(jsonPath("$.capacidadUnidad").value("unidades"))
 				.andExpect(jsonPath("$.capacidadPeriodoSegundos").value(3600));

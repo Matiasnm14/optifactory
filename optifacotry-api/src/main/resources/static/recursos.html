@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Máquinas y capacidades | Optifactory</title>
+  <title>Líneas, máquinas y capacidades | Optifactory</title>
   <style>
     body { font: 16px system-ui, sans-serif; color: #1b2932; background: #f3f6f5; margin: 0; }
     main { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
@@ -20,9 +20,23 @@
 </head>
 <body>
 <main>
-  <h1>Máquinas y capacidades</h1>
-  <p>Registra máquinas y capacidades para las operaciones de producción.</p>
+  <h1>Líneas, máquinas y capacidades</h1>
   <div class="grid">
+    <section>
+      <h2>Registrar línea</h2>
+      <form id="linea">
+        <label>Nombre <input name="nombre" required></label>
+        <label>Identificador de área <input name="areaId" placeholder="UUID del área" required></label>
+        <label>Ubicación <input name="ubicacion"></label>
+        <label>Capacidad <input name="capacidadCantidad" type="number" min="0" step="any"></label>
+        <label>Unidad <input name="capacidadUnidad" placeholder="Ej. unidades"></label>
+        <label>Período en segundos <input name="capacidadPeriodoSegundos" type="number" min="1" max="2147483647" step="1"></label>
+        <label>Dotación mínima <input name="dotacionMinima" type="number" min="0" max="2147483647" step="1"></label>
+        <label><input type="checkbox" name="activo" checked> Activa</label>
+        <button type="submit">Registrar línea</button>
+        <output role="status" aria-live="polite"></output>
+      </form>
+    </section>
     <section>
       <h2>Registrar máquina</h2>
       <form id="maquina">
@@ -41,9 +55,9 @@
         <label>Identificador de operación <input name="operacionId" placeholder="UUID de la operación" required></label>
         <label>Identificador de máquina <input name="maquinaId" placeholder="UUID de la máquina"></label>
         <label>Identificador de línea <input name="lineaId" placeholder="UUID de la línea"></label>
-        <label>Capacidad <input name="capacidadCantidad" type="number" min="0.000000001" step="any"></label>
+        <label>Capacidad <input name="capacidadCantidad" type="number" min="0" step="any"></label>
         <label>Unidad <input name="capacidadUnidad" placeholder="Ej. unidades"></label>
-        <label>Período en segundos <input name="capacidadPeriodoSegundos" type="number" min="1" step="1"></label>
+        <label>Período en segundos <input name="capacidadPeriodoSegundos" type="number" min="1" max="2147483647" step="1"></label>
         <button type="submit">Registrar compatibilidad</button>
         <output role="status" aria-live="polite"></output>
       </form>
