@@ -141,6 +141,72 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void auditaCambiosYRechazaNuevasAsignacionesDesactivadas() throws Exception {
+		String lineaDatos = """
+				{"nombre":"Línea auditable","areaId":"%s","activo":true}
+				""".formatted(areaPruebas);
+		String linea = alta("lineas", lineaDatos).path("id").asText();
+		String maquinaDatos = """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("AUD-" + UUID.randomUUID(), linea);
+		String maquina = alta("maquinas", maquinaDatos).path("id").asText();
+		String datosCompatible = """
+				{"maquinaId":"%s","lineaId":"%s"}
+				""".formatted(maquina, linea);
+		String compatible = alta("recursos-compatibles", datosCompatible).path("id").asText();
+
+		mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(maquinaDatos.replace("true", "false")))
+				.andExpect(status().isOk());
+		enviarAlta("recursos-compatibles", datosCompatible, user("operador"))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/recursos-compatibles/{id}", compatible).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosCompatible))
+				.andExpect(status().isOk());
+
+		String actor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId().toString();
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'maquinas' AND registro_id = ?
+				AND accion = 'ACTUALIZAR' AND usuario_id = ? AND ocurrido_en IS NOT NULL
+				AND (valores_anteriores ->> 'activo')::boolean = true
+				AND (valores_nuevos ->> 'activo')::boolean = false
+				""", Long.class, UUID.fromString(maquina), UUID.fromString(actor))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'lineas' AND registro_id = ?
+				AND accion = 'CREAR' AND usuario_id = ? AND ocurrido_en IS NOT NULL
+				""", Long.class, UUID.fromString(linea), UUID.fromString(actor))).isEqualTo(1);
+		mvc.perform(put("/api/v1/lineas/{id}", linea).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(lineaDatos.replace("true", "false")))
+				.andExpect(status().isOk());
+		enviarAlta("ordenes-produccion", datosOrden("ORD-" + UUID.randomUUID(), linea), user("operador"))
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void revierteCambioDeMaquinaSiFallaLaAuditoria() throws Exception {
+		String linea = alta("lineas", """
+				{"nombre":"Línea de auditoría","areaId":"%s","activo":true}
+				""".formatted(areaPruebas)).path("id").asText();
+		String datos = """
+				{"codigo":"%s","nombre":"Máquina","lineaId":"%s","activo":true}
+				""".formatted("ROLL-" + UUID.randomUUID(), linea);
+		String maquina = alta("maquinas", datos).path("id").asText();
+		jdbc.execute("""
+				ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_rechazar_cambio_maquina
+				CHECK (registro_id IS DISTINCT FROM '%s'::uuid) NOT VALID
+				""".formatted(maquina));
+		try {
+			mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datos.replace("true", "false")))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class,
+					UUID.fromString(maquina))).isTrue();
+		} finally {
+			jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_rechazar_cambio_maquina");
+		}
+	}
+
+	@Test
 	void preservesJsonbDecimalPrecision() throws Exception {
 		String linea = alta("lineas", """
 				{"nombre":"Mediciones","areaId":"%s"}

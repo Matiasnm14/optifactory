@@ -9,6 +9,7 @@ import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import org.springframework.stereotype.Service;
+import java.util.Objects;
 
 @Service
 public class OrdenProduccionService extends CrudService<OrdenProduccion, OrdenProduccionRequestDto, OrdenProduccionResponseDto> {
@@ -38,6 +39,27 @@ public class OrdenProduccionService extends CrudService<OrdenProduccion, OrdenPr
         entity.setProgramadoEn(request.programadoEn());
         entity.setCreadoPor(reference(Usuario.class, request.creadoPor()));
         entity.setCreadoEn(request.creadoEn());
+    }
+
+    @Override
+    protected Object capturarAntesDeActualizar(OrdenProduccion entity) {
+        return referenceId(entity.getLinea());
+    }
+
+    @Override
+    protected void despuesDeCrear(OrdenProduccion entity, OrdenProduccionResponseDto response,
+                                  PermisosService.Actor actor) {
+        RecursosActivos.verificarLinea(entityManager, response.lineaId());
+        acceso(AccionPermiso.CREAR, actor).verificar(entity);
+    }
+
+    @Override
+    protected void despuesDeActualizar(OrdenProduccion entity, OrdenProduccionResponseDto response,
+                                       Object anterior, PermisosService.Actor actor) {
+        if (!Objects.equals(anterior, response.lineaId())) {
+            RecursosActivos.verificarLinea(entityManager, response.lineaId());
+            acceso(AccionPermiso.MODIFICAR, actor).verificar(entity);
+        }
     }
 
     @Override

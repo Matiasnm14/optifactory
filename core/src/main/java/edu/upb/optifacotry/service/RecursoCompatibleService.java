@@ -8,7 +8,13 @@ import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.RecursoCompatible;
 import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Service;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.UUID;
 
 @Service
 public class RecursoCompatibleService extends CrudService<RecursoCompatible, RecursoCompatibleRequestDto, RecursoCompatibleResponseDto> {
@@ -37,6 +43,54 @@ public class RecursoCompatibleService extends CrudService<RecursoCompatible, Rec
         entity.setCapacidadCantidad(request.capacidadCantidad());
         entity.setCapacidadUnidad(request.capacidadUnidad());
         entity.setCapacidadPeriodoSegundos(request.capacidadPeriodoSegundos());
+    }
+
+    @Override
+    protected Object capturarAntesDeActualizar(RecursoCompatible entity) {
+        return toResponse(entity);
+    }
+
+    @Override
+    protected void despuesDeCrear(RecursoCompatible entity, RecursoCompatibleResponseDto response,
+                                  PermisosService.Actor actor) {
+        validarAsignacion(response);
+        acceso(AccionPermiso.CREAR, actor).verificar(entity);
+    }
+
+    @Override
+    protected void despuesDeActualizar(RecursoCompatible entity, RecursoCompatibleResponseDto response,
+                                       Object anterior, PermisosService.Actor actor) {
+        RecursoCompatibleResponseDto previo = (RecursoCompatibleResponseDto) anterior;
+        if (!Objects.equals(previo.operacionId(), response.operacionId())
+                || !Objects.equals(previo.maquinaId(), response.maquinaId())
+                || !Objects.equals(previo.lineaId(), response.lineaId())) {
+            validarAsignacion(response);
+            acceso(AccionPermiso.MODIFICAR, actor).verificar(entity);
+        }
+    }
+
+    private void validarAsignacion(RecursoCompatibleResponseDto response) {
+        TreeSet<UUID> lineas = new TreeSet<>();
+        if (response.lineaId() != null) {
+            lineas.add(response.lineaId());
+        }
+        if (response.maquinaId() != null) {
+            Maquina maquina = entityManager.find(Maquina.class, response.maquinaId(), LockModeType.PESSIMISTIC_WRITE);
+            if (maquina == null) {
+                throw new ResourceNotFoundException(response.maquinaId());
+            }
+            entityManager.refresh(maquina, LockModeType.PESSIMISTIC_WRITE);
+            if (Boolean.FALSE.equals(maquina.getActivo())) {
+                throw new ConflictException("No se puede asignar una máquina desactivada.");
+            }
+            UUID lineaId = referenceId(maquina.getLinea());
+            if (lineaId != null) {
+                lineas.add(lineaId);
+            }
+        }
+        for (UUID lineaId : lineas) {
+            RecursosActivos.verificarLinea(entityManager, lineaId);
+        }
     }
 
     @Override

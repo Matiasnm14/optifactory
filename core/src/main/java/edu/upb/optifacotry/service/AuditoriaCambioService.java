@@ -36,14 +36,20 @@ public class AuditoriaCambioService extends ReadOnlyCrudService<AuditoriaCambio,
                                  JsonNode nuevo,
                                  String motivo,
                                  Usuario usuario) {
+        agregarAuditoria(entidad, null, accion, anterior, nuevo, motivo, usuario);
+    }
+
+    public void agregarAuditoria(String entidad, UUID registroId, String accion, JsonNode anterior,
+                                 JsonNode nuevo, String motivo, Usuario usuario) {
         AuditoriaCambio auditoriaCambio = new AuditoriaCambio();
         auditoriaCambio.setEntidad(entidad);
+        auditoriaCambio.setRegistroId(registroId);
         auditoriaCambio.setAccion(accion);
         auditoriaCambio.setMotivo(motivo);
         auditoriaCambio.setValoresAnteriores(anterior);
         auditoriaCambio.setValoresNuevos(nuevo);
         auditoriaCambio.setUsuario(usuario);
         auditoriaCambio.setOcurridoEn(Instant.now());
-        auditoriaCambioRepository.save(auditoriaCambio);
+        auditoriaCambioRepository.saveAndFlush(auditoriaCambio);
     }
 }

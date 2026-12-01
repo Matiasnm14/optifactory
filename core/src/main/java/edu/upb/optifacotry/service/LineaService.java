@@ -6,15 +6,16 @@ import edu.upb.optifacotry.repository.entity.Area;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Optional;
 import java.util.UUID;
 
 @Service
-public class LineaService extends CrudService<Linea, LineaRequestDto, LineaResponseDto> {
+public class LineaService extends CrudAuditableService<Linea, LineaRequestDto, LineaResponseDto> {
 
-    public LineaService(LineaRepository repository) {
-        super(repository);
+    public LineaService(LineaRepository repository, AuditoriaCambioService auditoria, JsonMapper json) {
+        super(repository, auditoria, json, "lineas");
     }
 
     @Override
