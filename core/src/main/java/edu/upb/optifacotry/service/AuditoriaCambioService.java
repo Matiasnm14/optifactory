@@ -15,8 +15,20 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Service
-public class AuditoriaCambioService {
-    private AuditoriaCambioRepository auditoriaCambioRepository;
+public class AuditoriaCambioService extends ReadOnlyCrudService<AuditoriaCambio, AuditoriaCambioResponseDto> {
+    private final AuditoriaCambioRepository auditoriaCambioRepository;
+
+    public AuditoriaCambioService(AuditoriaCambioRepository repository) {
+        super(repository);
+        this.auditoriaCambioRepository = repository;
+    }
+
+    @Override
+    protected AuditoriaCambioResponseDto toResponse(AuditoriaCambio entity) {
+        return new AuditoriaCambioResponseDto(entity.getId(), entity.getEntidad(), entity.getRegistroId(),
+                entity.getAccion(), entity.getValoresAnteriores(), entity.getValoresNuevos(),
+                entity.getMotivo(), referenceId(entity.getUsuario()), entity.getOcurridoEn());
+    }
 
     public void agregarAuditoria(String entidad,
                                  String accion,

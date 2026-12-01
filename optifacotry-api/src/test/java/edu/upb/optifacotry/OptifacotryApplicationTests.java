@@ -114,6 +114,33 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
+		String linea = alta("lineas", """
+				{"nombre":"Línea de capacidad","areaId":"%s"}
+				""".formatted(areaPruebas)).path("id").asText();
+		String codigo = "CAP-" + UUID.randomUUID();
+		String datosMaquina = """
+				{"codigo":"%s","nombre":"Máquina de capacidad","lineaId":"%s","activo":true}
+				""".formatted(codigo, linea);
+		String maquina = alta("maquinas", datosMaquina).path("id").asText();
+		enviarAlta("maquinas", datosMaquina, user("operador")).andExpect(status().isConflict());
+
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","capacidadCantidad":12.5,
+				 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
+				""".formatted(maquina, linea);
+		JsonNode compatible = alta("recursos-compatibles", datos);
+		String id = compatible.path("id").asText();
+		mvc.perform(get("/api/v1/recursos-compatibles/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.capacidadCantidad").value(12.5))
+				.andExpect(jsonPath("$.capacidadUnidad").value("unidades"))
+				.andExpect(jsonPath("$.capacidadPeriodoSegundos").value(3600));
+		enviarAlta("recursos-compatibles", datos.replace("\"capacidadUnidad\":\"unidades\"",
+				"\"capacidadUnidad\":null"), user("operador")).andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void preservesJsonbDecimalPrecision() throws Exception {
 		String linea = alta("lineas", """
 				{"nombre":"Mediciones","areaId":"%s"}

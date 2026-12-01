@@ -10,20 +10,12 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
-import org.hibernate.annotations.UuidGenerator;
-
-import java.util.UUID;
 
 @Getter
 @Setter
 @Entity
 @Table(name = "maquinas")
 public class Maquina extends BaseEntity {
-
-    //UUID COMO FORMATO DE ID ÚNICO
-    @Column(name="id", unique = true,  nullable = false)
-    @UuidGenerator
-    private UUID id;
 
     @Column(name = "codigo", columnDefinition = "text", unique = true)
     private String codigo;

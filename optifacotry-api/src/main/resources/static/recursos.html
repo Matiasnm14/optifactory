@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Máquinas y capacidades | Optifactory</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; color: #1b2932; background: #f3f6f5; margin: 0; }
+    main { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .4rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 1rem; }
+    section { background: white; border: 1px solid #d5dfdc; border-radius: 8px; padding: 1.25rem; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input { box-sizing: border-box; width: 100%; padding: .6rem; margin-top: .3rem; border: 1px solid #8b9c96; border-radius: 4px; font: inherit; }
+    input[type=checkbox] { width: auto; }
+    button { margin-top: 1.2rem; padding: .65rem 1rem; color: white; background: #18664e; border: 0; border-radius: 4px; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; }
+    output { display: block; margin-top: .8rem; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Máquinas y capacidades</h1>
+  <p>Registra máquinas y capacidades para las operaciones de producción.</p>
+  <div class="grid">
+    <section>
+      <h2>Registrar máquina</h2>
+      <form id="maquina">
+        <label>Código <input name="codigo" required maxlength="200"></label>
+        <label>Nombre <input name="nombre" required maxlength="200"></label>
+        <label>Identificador de línea <input name="lineaId" placeholder="UUID de la línea"></label>
+        <label>Ubicación <input name="ubicacion"></label>
+        <label><input type="checkbox" name="activo" checked> Activa</label>
+        <button type="submit">Registrar máquina</button>
+        <output role="status" aria-live="polite"></output>
+      </form>
+    </section>
+    <section>
+      <h2>Registrar compatibilidad</h2>
+      <form id="compatibilidad">
+        <label>Identificador de operación <input name="operacionId" placeholder="UUID de la operación" required></label>
+        <label>Identificador de máquina <input name="maquinaId" placeholder="UUID de la máquina"></label>
+        <label>Identificador de línea <input name="lineaId" placeholder="UUID de la línea"></label>
+        <label>Capacidad <input name="capacidadCantidad" type="number" min="0.000000001" step="any"></label>
+        <label>Unidad <input name="capacidadUnidad" placeholder="Ej. unidades"></label>
+        <label>Período en segundos <input name="capacidadPeriodoSegundos" type="number" min="1" step="1"></label>
+        <button type="submit">Registrar compatibilidad</button>
+        <output role="status" aria-live="polite"></output>
+      </form>
+    </section>
+  </div>
+</main>
+<script src="/recursos.js" defer></script>
+</body>
+</html>
