@@ -1,10 +1,12 @@
 package edu.upb.optifacotry.repository.dto.request;
 
+import jakarta.validation.constraints.NotBlank;
+
 public record ArticuloRequestDto(
-    String codigo,
-    String nombre,
-    String categoria,
-    String unidad,
+    @NotBlank String codigo,
+    @NotBlank String nombre,
+    @NotBlank String categoria,
+    @NotBlank String unidad,
     Boolean requiereLote,
     Boolean activo
 ) {

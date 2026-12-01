@@ -505,6 +505,40 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraArticuloConCategoriaYUnidadYRechazaDatosIncompletos() throws Exception {
+		String codigo = "ART-" + UUID.randomUUID();
+		String nombre = "Chapa de acero";
+		String categoria = "Materia prima";
+		String unidad = "kg";
+		String datosArticulo = """
+				{"codigo":"%s","nombre":"%s","categoria":"%s","unidad":"%s"}
+				""";
+		String datosValidos = datosArticulo.formatted(codigo, nombre, categoria, unidad);
+		String id = alta("articulos", datosValidos).path("id").asText();
+
+		enviarAlta("articulos", datosValidos, user("operador")).andExpect(status().isConflict());
+
+		for (String datosInvalidos : new String[]{
+				datosArticulo.formatted(" ", nombre, categoria, unidad),
+				datosArticulo.formatted(codigo, " ", categoria, unidad),
+				datosArticulo.formatted(codigo, nombre, " ", unidad),
+				datosArticulo.formatted(codigo, nombre, categoria, " ")
+		}) {
+			enviarAlta("articulos", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/articulos/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
+
+		mvc.perform(get("/api/v1/articulos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value(nombre))
+				.andExpect(jsonPath("$.categoria").value(categoria))
+				.andExpect(jsonPath("$.unidad").value(unidad));
+	}
+
+	@Test
 	void listaOperacionesEnSecuenciaPorVersionYRechazaPosicionesOcupadas() throws Exception {
 		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
 		String otraVersion = alta("versiones-producto", "{\"version\":2}").path("id").asText();
