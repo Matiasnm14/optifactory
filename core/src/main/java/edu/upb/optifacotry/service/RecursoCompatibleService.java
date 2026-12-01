@@ -8,6 +8,8 @@ import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.RecursoCompatible;
 import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
+import java.util.Objects;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
@@ -57,6 +61,8 @@ public class RecursoCompatibleService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
+        validarAsignacion(toResponse(guardada));
+        verificarAreas(guardada, actor.areas());
         return toResponse(guardada);
     }
 
@@ -66,10 +72,18 @@ public class RecursoCompatibleService {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
+        var respuesta = toResponse(entidad);
+        if (!Objects.equals(anterior.operacionId(), respuesta.operacionId())
+                || !Objects.equals(anterior.lineaId(), respuesta.lineaId())
+                || !Objects.equals(anterior.maquinaId(), respuesta.maquinaId())) {
+            validarAsignacion(respuesta);
+            verificarAreas(entidad, actor.areas());
+        }
         return toResponse(entidad);
     }
 
@@ -94,10 +108,41 @@ public class RecursoCompatibleService {
         });
     }
 
-    private void applyRequest(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
+    void applyRequest(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
+        boolean sinCapacidad = request.capacidadCantidad() == null && request.capacidadUnidad() == null
+                && request.capacidadPeriodoSegundos() == null;
+        if (!sinCapacidad && (request.capacidadCantidad() == null || request.capacidadCantidad().signum() <= 0
+                || request.capacidadUnidad() == null || request.capacidadUnidad().isBlank()
+                || request.capacidadPeriodoSegundos() == null || request.capacidadPeriodoSegundos() <= 0)) {
+            throw new InvalidRequestException("La capacidad requiere cantidad positiva, unidad y período positivo.");
+        }
         entity.setOperacion(entidades.referencia(OperacionProducto.class, request.operacionId()));
         entity.setLinea(entidades.referencia(Linea.class, request.lineaId()));
         entity.setMaquina(entidades.referencia(Maquina.class, request.maquinaId()));
+        entity.setCapacidadCantidad(request.capacidadCantidad());
+        entity.setCapacidadUnidad(request.capacidadUnidad());
+        entity.setCapacidadPeriodoSegundos(request.capacidadPeriodoSegundos());
+    }
+
+    void validarAsignacion(RecursoCompatibleResponseDto response) {
+        TreeSet<UUID> lineas = new TreeSet<>();
+        if (response.lineaId() != null) {
+            lineas.add(response.lineaId());
+        }
+        if (response.maquinaId() != null) {
+            Maquina maquina = entidades.bloquear(Maquina.class, response.maquinaId());
+            entidades.refrescar(maquina);
+            if (Boolean.FALSE.equals(maquina.getActivo())) {
+                throw new ConflictException("No se puede asignar una máquina desactivada.");
+            }
+            UUID lineaId = entidades.id(maquina.getLinea());
+            if (lineaId != null) {
+                lineas.add(lineaId);
+            }
+        }
+        for (UUID lineaId : lineas) {
+            RecursosActivos.verificarLinea(entidades, lineaId);
+        }
     }
 
     private RecursoCompatibleResponseDto toResponse(RecursoCompatible entity) {
@@ -105,7 +150,10 @@ public class RecursoCompatibleService {
             entity.getId(),
             entidades.id(entity.getOperacion()),
             entidades.id(entity.getLinea()),
-            entidades.id(entity.getMaquina())
+            entidades.id(entity.getMaquina()),
+            entity.getCapacidadCantidad(),
+            entity.getCapacidadUnidad(),
+            entity.getCapacidadPeriodoSegundos()
         );
     }
 }

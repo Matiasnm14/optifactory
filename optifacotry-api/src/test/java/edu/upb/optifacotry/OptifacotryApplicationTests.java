@@ -127,6 +127,99 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
+		String linea = alta("lineas", """
+				{"nombre":"Línea de capacidad","areaId":"%s"}
+				""".formatted(areaPruebas)).path("id").asText();
+		String codigo = "CAP-" + UUID.randomUUID();
+		String datosMaquina = """
+				{"codigo":"%s","nombre":"Máquina de capacidad","lineaId":"%s","activo":true}
+				""".formatted(codigo, linea);
+		String maquina = alta("maquinas", datosMaquina).path("id").asText();
+		enviarAlta("maquinas", datosMaquina, user("operador")).andExpect(status().isConflict());
+
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","capacidadCantidad":12.5,
+				 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
+				""".formatted(maquina, linea);
+		JsonNode compatible = alta("recursos-compatibles", datos);
+		String id = compatible.path("id").asText();
+		mvc.perform(get("/api/v1/recursos-compatibles/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.capacidadCantidad").value(12.5))
+				.andExpect(jsonPath("$.capacidadUnidad").value("unidades"))
+				.andExpect(jsonPath("$.capacidadPeriodoSegundos").value(3600));
+		enviarAlta("recursos-compatibles", datos.replace("\"capacidadUnidad\":\"unidades\"",
+				"\"capacidadUnidad\":null"), user("operador")).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void auditaCambiosYRechazaNuevasAsignacionesDesactivadas() throws Exception {
+		String lineaDatos = """
+				{"nombre":"Línea auditable","areaId":"%s","activo":true}
+				""".formatted(areaPruebas);
+		String linea = alta("lineas", lineaDatos).path("id").asText();
+		String maquinaDatos = """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("AUD-" + UUID.randomUUID(), linea);
+		String maquina = alta("maquinas", maquinaDatos).path("id").asText();
+		String datosCompatible = """
+				{"maquinaId":"%s","lineaId":"%s"}
+				""".formatted(maquina, linea);
+		String compatible = alta("recursos-compatibles", datosCompatible).path("id").asText();
+
+		mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(maquinaDatos.replace("true", "false")))
+				.andExpect(status().isOk());
+		enviarAlta("recursos-compatibles", datosCompatible, user("operador"))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/recursos-compatibles/{id}", compatible).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosCompatible))
+				.andExpect(status().isOk());
+
+		String actor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId().toString();
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'maquinas' AND registro_id = ?
+				AND accion = 'ACTUALIZAR' AND usuario_id = ? AND ocurrido_en IS NOT NULL
+				AND (valores_anteriores ->> 'activo')::boolean = true
+				AND (valores_nuevos ->> 'activo')::boolean = false
+				""", Long.class, UUID.fromString(maquina), UUID.fromString(actor))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'lineas' AND registro_id = ?
+				AND accion = 'CREAR' AND usuario_id = ? AND ocurrido_en IS NOT NULL
+				""", Long.class, UUID.fromString(linea), UUID.fromString(actor))).isEqualTo(1);
+		mvc.perform(put("/api/v1/lineas/{id}", linea).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(lineaDatos.replace("true", "false")))
+				.andExpect(status().isOk());
+		enviarAlta("ordenes-produccion", datosOrden("ORD-" + UUID.randomUUID(), linea), user("operador"))
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void revierteCambioDeMaquinaSiFallaLaAuditoria() throws Exception {
+		String linea = alta("lineas", """
+				{"nombre":"Línea de auditoría","areaId":"%s","activo":true}
+				""".formatted(areaPruebas)).path("id").asText();
+		String datos = """
+				{"codigo":"%s","nombre":"Máquina","lineaId":"%s","activo":true}
+				""".formatted("ROLL-" + UUID.randomUUID(), linea);
+		String maquina = alta("maquinas", datos).path("id").asText();
+		jdbc.execute("""
+				ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_rechazar_cambio_maquina
+				CHECK (registro_id IS DISTINCT FROM '%s'::uuid) NOT VALID
+				""".formatted(maquina));
+		try {
+			mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datos.replace("true", "false")))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class,
+					UUID.fromString(maquina))).isTrue();
+		} finally {
+			jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_rechazar_cambio_maquina");
+		}
+	}
+
+	@Test
 	@WithMockUser(username = "sin-cuenta-en-aplicacion", roles = "ADMIN")
 	void seguridadDeMetodoExigeCuentaYRolDePostgresql() {
 		assertThatThrownBy(() -> personas.findAll(PageRequest.of(0, 10))).isInstanceOf(AccessDeniedException.class);
@@ -855,6 +948,146 @@ class OptifacotryApplicationTests {
 	private static List<String> codigosAsignacion(JsonNode hallazgos) {
 		return StreamSupport.stream(hallazgos.spliterator(), false).map(hallazgo -> hallazgo.path("codigo").asText())
 				.toList();
+	}
+
+	@Test
+	void registraYActualizaDatosYEstadoDelProducto() throws Exception {
+		String codigo = "PROD-" + UUID.randomUUID();
+		String altaProducto = """
+				{"codigo":"%s","nombre":"Pieza","unidad":"ud","activo":true}
+				""".formatted(codigo);
+
+		JsonNode producto = alta("productos", altaProducto);
+		String id = producto.path("id").asText();
+		assertThat(producto.path("activo").asBoolean()).isTrue();
+
+		String bajaProducto = """
+				{"codigo":"%s","nombre":"Pieza terminada","unidad":"ud","activo":false}
+				""".formatted(codigo);
+
+		mvc.perform(put("/api/v1/productos/{id}", id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(bajaProducto))
+				.andExpect(status().isOk());
+
+		mvc.perform(get("/api/v1/productos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Pieza terminada"))
+				.andExpect(jsonPath("$.unidad").value("ud"))
+				.andExpect(jsonPath("$.activo").value(false));
+
+		enviarAlta("productos", altaProducto, user("operador")).andExpect(status().isConflict());
+	}
+
+	@Test
+	void rechazaDatosIncompletosEnAltaYActualizacionDelProducto() throws Exception {
+		String codigo = "PROD-" + UUID.randomUUID();
+		String altaProducto = """
+				{"codigo":"%s","nombre":"Pieza","unidad":"ud","activo":true}
+				""".formatted(codigo);
+		String id = alta("productos", altaProducto).path("id").asText();
+
+		for (String datosInvalidos : new String[]{
+				altaProducto.replace(codigo, " "),
+				altaProducto.replace("Pieza", " "),
+				altaProducto.replace("ud", " "),
+				altaProducto.replace("true", "null")
+		}) {
+			enviarAlta("productos", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/productos/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
+
+		mvc.perform(get("/api/v1/productos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Pieza"))
+				.andExpect(jsonPath("$.unidad").value("ud"))
+				.andExpect(jsonPath("$.activo").value(true));
+	}
+
+	@Test
+	void registraArticuloConCategoriaYUnidadYRechazaDatosIncompletos() throws Exception {
+		String codigo = "ART-" + UUID.randomUUID();
+		String nombre = "Chapa de acero";
+		String categoria = "Materia prima";
+		String unidad = "kg";
+		String datosArticulo = """
+				{"codigo":"%s","nombre":"%s","categoria":"%s","unidad":"%s"}
+				""";
+		String datosValidos = datosArticulo.formatted(codigo, nombre, categoria, unidad);
+		String id = alta("articulos", datosValidos).path("id").asText();
+
+		enviarAlta("articulos", datosValidos, user("operador")).andExpect(status().isConflict());
+
+		for (String datosInvalidos : new String[]{
+				datosArticulo.formatted(" ", nombre, categoria, unidad),
+				datosArticulo.formatted(codigo, " ", categoria, unidad),
+				datosArticulo.formatted(codigo, nombre, " ", unidad),
+				datosArticulo.formatted(codigo, nombre, categoria, " ")
+		}) {
+			enviarAlta("articulos", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/articulos/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
+
+		mvc.perform(get("/api/v1/articulos/{id}", id).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value(nombre))
+				.andExpect(jsonPath("$.categoria").value(categoria))
+				.andExpect(jsonPath("$.unidad").value(unidad));
+	}
+
+	@Test
+	void listaOperacionesEnSecuenciaPorVersionYRechazaPosicionesOcupadas() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String otraVersion = alta("versiones-producto", "{\"version\":2}").path("id").asText();
+		String datosOperacion = """
+				{"versionId":"%s","nombre":"%s","secuencia":%d}
+				""";
+		String empaque = alta("operaciones-producto", datosOperacion.formatted(version, "Empaque", 2))
+				.path("id").asText();
+		alta("operaciones-producto", datosOperacion.formatted(version, "Corte", 1));
+		alta("operaciones-producto", datosOperacion.formatted(otraVersion, "Moldeo", 1));
+
+		enviarAlta("operaciones-producto", datosOperacion.formatted(version, "Revision", 1), user("operador"))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/operaciones-producto/{id}", empaque).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosOperacion.formatted(version, "Empaque", 1)))
+				.andExpect(status().isConflict());
+
+		mvc.perform(get("/api/v1/operaciones-producto").param("versionId", version).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content.length()").value(2))
+				.andExpect(jsonPath("$.content[0].nombre").value("Corte"))
+				.andExpect(jsonPath("$.content[0].secuencia").value(1))
+				.andExpect(jsonPath("$.content[1].nombre").value("Empaque"))
+				.andExpect(jsonPath("$.content[1].secuencia").value(2));
+	}
+
+	@Test
+	void rechazaOperacionesSinVersionNombreOSecuenciaPositiva() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String id = alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"Corte","secuencia":1}
+				""".formatted(version)).path("id").asText();
+
+		for (String datosInvalidos : new String[]{
+				"{\"nombre\":\"Corte\",\"secuencia\":1}",
+				"{\"versionId\":\"%s\",\"nombre\":\" \",\"secuencia\":1}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\"}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\",\"secuencia\":0}".formatted(version),
+				"{\"versionId\":\"%s\",\"nombre\":\"Corte\",\"secuencia\":-1}".formatted(version)
+		}) {
+			enviarAlta("operaciones-producto", datosInvalidos, user("operador")).andExpect(status().isBadRequest());
+			mvc.perform(put("/api/v1/operaciones-producto/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
+					.andExpect(status().isBadRequest());
+		}
 	}
 
 	@Test

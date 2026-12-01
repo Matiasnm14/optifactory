@@ -2,6 +2,7 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.response.AuditoriaCambioResponseDto;
 import edu.upb.optifacotry.repository.entity.AuditoriaCambio;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.AuditoriaCambioRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -11,6 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
+import java.time.Instant;
+import tools.jackson.databind.JsonNode;
 
 @Service
 public class AuditoriaCambioService {
@@ -21,6 +24,20 @@ public class AuditoriaCambioService {
     public AuditoriaCambioService(AuditoriaCambioRepository repository, EntidadesJpa entidades) {
         this.repository = repository;
         this.entidades = entidades;
+    }
+
+    public void agregarAuditoria(String entidad, UUID registroId, String accion, JsonNode anterior,
+                                 JsonNode nuevo, String motivo, Usuario usuario) {
+        AuditoriaCambio cambio = new AuditoriaCambio();
+        cambio.setEntidad(entidad);
+        cambio.setRegistroId(registroId);
+        cambio.setAccion(accion);
+        cambio.setValoresAnteriores(anterior);
+        cambio.setValoresNuevos(nuevo);
+        cambio.setMotivo(motivo);
+        cambio.setUsuario(usuario);
+        cambio.setOcurridoEn(Instant.now());
+        repository.saveAndFlush(cambio);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN', 'AUDITORIA')")

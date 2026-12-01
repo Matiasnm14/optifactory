@@ -7,7 +7,9 @@ import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,8 +29,14 @@ public class OperacionProductoService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
     @Transactional(readOnly = true)
-    public Page<OperacionProductoResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(pageable).map(this::toResponse);
+    public Page<OperacionProductoResponseDto> findAll(UUID versionId, Pageable pageable) {
+        if (versionId == null) {
+            return repository.findAll(pageable).map(this::toResponse);
+        }
+
+        Pageable porSecuencia = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                Sort.by("secuencia", "id"));
+        return repository.findByVersion_Id(versionId, porSecuencia).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
