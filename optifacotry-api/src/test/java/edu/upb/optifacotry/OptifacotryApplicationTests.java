@@ -123,6 +123,53 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void defineDatosDeParadaConResponsableYUnaCausaOpcional() throws Exception {
+		String area = altaArea("Área de paradas");
+		String identidad = "parada-operador-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "SUPERVISION_PRODUCCION");
+		asignarRol(actor, "RESPONSABLE_MANTENIMIENTO");
+		RequestPostProcessor usuario = user(identidad);
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de parada","areaId":"%s","activo":true}
+				""".formatted(area), usuario).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("PAR-" + UUID.randomUUID(), linea), usuario).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosOrden("PAR-ORD-" + UUID.randomUUID(), linea), usuario)
+				.path("id").asText();
+		String otroUsuario = altaUsuario("parada-otro-" + UUID.randomUUID(), area, true);
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","ordenId":"%s",
+				 "inicio":"2026-01-01T10:30:00Z","descripcion":"  Ruido anormal  ","creadoPor":"%s"}
+				""".formatted(maquina, linea, orden, otroUsuario);
+		JsonNode parada = altaComo("paradas", datos, usuario);
+		assertThat(parada.path("maquinaId").asText()).isEqualTo(maquina);
+		assertThat(parada.path("ordenId").asText()).isEqualTo(orden);
+		assertThat(Instant.parse(parada.path("inicio").asText())).isEqualTo(Instant.parse("2026-01-01T10:30:00Z"));
+		assertThat(parada.path("descripcion").asText()).isEqualTo("Ruido anormal");
+		assertThat(parada.path("creadoPor").asText()).isEqualTo(actor);
+		assertThat(parada.path("causaId").isNull()).isTrue();
+
+		UUID causa = UUID.randomUUID();
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)",
+				causa, "CAUSA-" + causa, "Falla mecánica");
+		JsonNode conCausa = altaComo("paradas", datos.replace("\"creadoPor\"", "\"causaId\":\"" + causa + "\",\"creadoPor\""), usuario);
+		assertThat(conCausa.path("causaId").asText()).isEqualTo(causa.toString());
+		mvc.perform(put("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.creadoPor").value(actor));
+
+		enviarAlta("paradas", datos.replace("\"maquinaId\":\"" + maquina + "\",", ""), usuario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("paradas", datos.replace("\"inicio\":\"2026-01-01T10:30:00Z\",", ""), usuario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("paradas", datos.replace("  Ruido anormal  ", "   "), usuario)
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
 		String linea = alta("lineas", """
 				{"nombre":"Línea de capacidad","areaId":"%s"}

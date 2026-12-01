@@ -9,6 +9,7 @@ import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.Parada;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.ParadaRepository;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -55,6 +56,12 @@ public class ParadaService {
         Parada entidad = new Parada();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        if (request.maquinaId() == null || request.inicio() == null
+                || request.descripcion() == null || request.descripcion().isBlank()) {
+            throw new InvalidRequestException("La parada requiere máquina, inicio y descripción.");
+        }
+        entidad.setDescripcion(request.descripcion().strip());
+        entidad.setCreadoPor(entidades.referencia(Usuario.class, actor.usuarioId()));
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
@@ -108,7 +115,6 @@ public class ParadaService {
         entity.setInicio(request.inicio());
         entity.setFin(request.fin());
         entity.setDescripcion(request.descripcion());
-        entity.setCreadoPor(entidades.referencia(Usuario.class, request.creadoPor()));
     }
 
     private ParadaResponseDto toResponse(Parada entity) {
