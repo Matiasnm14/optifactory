@@ -58,13 +58,19 @@ class ConflictosAsignacionPersonal {
             bloqueos.add(hallazgo(Codigo.LINEA_INACTIVA, "La línea está inactiva."));
         }
         UUID personaId = persona.getId();
-        verificarHorario(personaId, intervalo, bloqueos);
-
         var configuracion = requisitos.consultarPorLinea(linea.getId());
-        var dotacion = dotacionRegistrada(linea.getId(), intervalo);
+        var registradas = dotacionRegistrada(linea.getId(), intervalo);
+        var horarios = consultarHorarios(personaId, registradas, intervalo);
+        var horarioPersona = horarios.getOrDefault(personaId, Horario.VACIO);
+        verificarHorario(personaId, intervalo, horarioPersona, bloqueos);
+
+        var dotacion = new ArrayList<Tramo>();
+        for (Tramo tramo : registradas) {
+            dotacion.addAll(horarios.getOrDefault(tramo.personaId(), Horario.VACIO).cobertura(tramo));
+        }
         Tramo nuevaAsignacion = new Tramo(personaId, intervalo.desde(), intervalo.hasta());
         if (Boolean.TRUE.equals(persona.getActivo())) {
-            dotacion.add(nuevaAsignacion);
+            dotacion.addAll(horarioPersona.cobertura(nuevaAsignacion));
         }
         if (configuracion.dotacionMinima() != null && configuracion.dotacionMinima() > 0) {
             int cubiertos = CoberturaPersonal.minima(intervalo, dotacion);
@@ -84,30 +90,15 @@ class ConflictosAsignacionPersonal {
                 List.copyOf(bloqueos), List.copyOf(advertencias));
     }
 
-    private void verificarHorario(UUID personaId, IntervaloConsulta intervalo, List<Hallazgo> bloqueos) {
+    private void verificarHorario(UUID personaId, IntervaloConsulta intervalo, Horario horario, List<Hallazgo> bloqueos) {
         // Se detectan también asignaciones ajenas al área sin devolver datos de esas asignaciones.
         if (asignaciones.exists(AsignacionPersonalRepository.solapadas(personaId, intervalo.desde(), intervalo.hasta()))) {
             bloqueos.add(hallazgo(Codigo.ASIGNACION_SOLAPADA, "La persona ya tiene una asignación en el intervalo."));
         }
-        var disponibles = new ArrayList<Tramo>();
-        boolean ausente = false;
-        var solapados = PeriodoPersonalRepository.solapados(personaId, intervalo.desde(), intervalo.hasta());
-        for (var periodo : periodos.findAll(solapados, Sort.by("inicio"))) {
-            String tipo = periodo.getTipo();
-            if (tipo == null || !periodo.getFin().isAfter(periodo.getInicio())) {
-                continue;
-            }
-            switch (tipo.strip().toUpperCase(Locale.ROOT)) {
-                case "AUSENCIA" -> ausente = true;
-                case "TURNO", "DISPONIBILIDAD" -> disponibles.add(
-                        new Tramo(personaId, periodo.getInicio(), periodo.getFin()));
-                default -> { }
-            }
-        }
-        if (ausente) {
+        if (!horario.ausencias().isEmpty()) {
             bloqueos.add(hallazgo(Codigo.AUSENCIA, "Hay una ausencia que se solapa con el intervalo."));
         }
-        if (CoberturaPersonal.minima(intervalo, disponibles) == 0) {
+        if (CoberturaPersonal.minima(intervalo, horario.disponibles()) == 0) {
             bloqueos.add(hallazgo(Codigo.HORARIO_INCOMPATIBLE,
                     "Los turnos y períodos de disponibilidad no cubren todo el intervalo."));
         }
@@ -116,11 +107,31 @@ class ConflictosAsignacionPersonal {
     private List<Tramo> dotacionRegistrada(UUID lineaId, IntervaloConsulta intervalo) {
         // La línea ya está autorizada. Se usan todas sus asignaciones para calcular los totales.
         var filtro = AsignacionPersonalRepository.dotacionDeLinea(lineaId, intervalo.desde(), intervalo.hasta());
-        var dotacion = new ArrayList<Tramo>();
-        for (var asignacion : asignaciones.findAll(filtro)) {
-            dotacion.add(new Tramo(entidades.id(asignacion.getPersona()), asignacion.getInicio(), asignacion.getFin()));
+        return asignaciones.findAll(filtro).stream().map(asignacion ->
+                new Tramo(entidades.id(asignacion.getPersona()), asignacion.getInicio(), asignacion.getFin())).toList();
+    }
+
+    private Map<UUID, Horario> consultarHorarios(UUID personaId, List<Tramo> dotacion, IntervaloConsulta intervalo) {
+        var personas = new HashSet<UUID>();
+        personas.add(personaId);
+        dotacion.forEach(tramo -> personas.add(tramo.personaId()));
+        var horarios = new HashMap<UUID, Horario>();
+        var filtro = PeriodoPersonalRepository.solapadosDePersonas(personas, intervalo.desde(), intervalo.hasta());
+        for (var periodo : periodos.findAll(filtro, Sort.by("inicio"))) {
+            String tipo = periodo.getTipo();
+            if (tipo == null || !periodo.getFin().isAfter(periodo.getInicio())) {
+                continue;
+            }
+            UUID titular = entidades.id(periodo.getPersona());
+            var horario = horarios.computeIfAbsent(titular, id -> new Horario(new ArrayList<>(), new ArrayList<>()));
+            var tramo = new Tramo(titular, periodo.getInicio(), periodo.getFin());
+            switch (tipo.strip().toUpperCase(Locale.ROOT)) {
+                case "AUSENCIA" -> horario.ausencias().add(tramo);
+                case "TURNO", "DISPONIBILIDAD" -> horario.disponibles().add(tramo);
+                default -> { }
+            }
         }
-        return dotacion;
+        return horarios;
     }
 
     private Map<UUID, List<PersonaCapacitacion>> vigenciasPorCapacitacion(
@@ -186,5 +197,14 @@ class ConflictosAsignacionPersonal {
 
     private static Hallazgo hallazgo(Codigo codigo, String detalle) {
         return new Hallazgo(codigo, detalle, null, null, null);
+    }
+
+    private record Horario(List<Tramo> disponibles, List<Tramo> ausencias) {
+
+        private static final Horario VACIO = new Horario(List.of(), List.of());
+
+        List<Tramo> cobertura(Tramo asignacion) {
+            return CoberturaPersonal.disponiblesEn(asignacion, disponibles, ausencias);
+        }
     }
 }

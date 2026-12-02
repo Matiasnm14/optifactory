@@ -21,9 +21,16 @@ public interface PeriodoPersonalRepository extends JpaRepository<PeriodoPersonal
     List<PeriodoPersonal> findAll(Specification<PeriodoPersonal> filtro, Sort orden);
 
     static Specification<PeriodoPersonal> solapados(UUID personaId, Instant desde, Instant hasta) {
-        return (raiz, consulta, criterios) -> criterios.and(
-                criterios.equal(raiz.get("persona").get("id"), personaId),
-                criterios.lessThan(raiz.get("inicio"), hasta),
+        return enIntervalo(desde, hasta).and(
+                (raiz, consulta, criterios) -> criterios.equal(raiz.get("persona").get("id"), personaId));
+    }
+
+    static Specification<PeriodoPersonal> solapadosDePersonas(Set<UUID> personas, Instant desde, Instant hasta) {
+        return enIntervalo(desde, hasta).and((raiz, consulta, criterios) -> raiz.get("persona").get("id").in(personas));
+    }
+
+    private static Specification<PeriodoPersonal> enIntervalo(Instant desde, Instant hasta) {
+        return (raiz, consulta, criterios) -> criterios.and(criterios.lessThan(raiz.get("inicio"), hasta),
                 criterios.greaterThan(raiz.get("fin"), desde));
     }
 

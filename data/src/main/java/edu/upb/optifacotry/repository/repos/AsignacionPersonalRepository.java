@@ -24,11 +24,13 @@ public interface AsignacionPersonalRepository extends JpaRepository<AsignacionPe
     static Specification<AsignacionPersonal> dotacionDeLinea(UUID lineaId, Instant desde, Instant hasta) {
         return (raiz, consulta, criterios) -> {
             var lineaRegistrada = raiz.join("linea", JoinType.LEFT).get("id");
-            var lineaDeTarea = raiz.join("operacionOrden", JoinType.LEFT).join("orden", JoinType.LEFT)
+            var tarea = raiz.join("operacionOrden", JoinType.LEFT);
+            var lineaDeTarea = tarea.join("orden", JoinType.LEFT)
                     .join("linea", JoinType.LEFT).get("id");
+            // La línea guardada en una asignación a tarea refleja el momento del registro.
             return criterios.and(
-                    criterios.or(criterios.equal(lineaRegistrada, lineaId),
-                            criterios.and(lineaRegistrada.isNull(), criterios.equal(lineaDeTarea, lineaId))),
+                    criterios.or(criterios.and(tarea.get("id").isNull(), criterios.equal(lineaRegistrada, lineaId)),
+                            criterios.equal(lineaDeTarea, lineaId)),
                     criterios.isTrue(raiz.get("persona").get("activo")),
                     criterios.lessThan(raiz.get("inicio"), hasta),
                     criterios.greaterThan(raiz.get("fin"), desde),

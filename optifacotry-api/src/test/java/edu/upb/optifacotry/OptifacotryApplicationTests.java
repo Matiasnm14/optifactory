@@ -738,8 +738,10 @@ class OptifacotryApplicationTests {
 				"2026-12-02T08:00:00Z", "2026-12-02T09:00:00Z"));
 		alta("periodos-personal", periodoPersona(persona, "DISPONIBILIDAD",
 				"2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"));
+		alta("periodos-personal", periodoPersona(companero, "DISPONIBILIDAD",
+				"2026-12-02T08:00:00Z", "2026-12-02T09:30:00Z"));
 		guardarAsignacionDePrueba(persona, linea, null, "2026-12-02T07:00:00Z", "2026-12-02T08:00:00Z");
-		guardarAsignacionDePrueba(companero, linea, null, "2026-12-02T08:00:00Z", "2026-12-02T09:30:00Z");
+		guardarAsignacionDePrueba(companero, linea, null, "2026-12-02T08:00:00Z", "2026-12-02T10:00:00Z");
 		guardarAsignacionDePrueba(companero, linea, null, "2026-12-02T08:30:00Z", "2026-12-02T09:00:00Z");
 
 		enviarAlta("asignaciones-personal/conflictos", propuestaAsignacion(persona, linea,
@@ -827,6 +829,7 @@ class OptifacotryApplicationTests {
 		String inicio = "2026-12-02T08:00:00Z";
 		String fin = "2026-12-02T10:00:00Z";
 		alta("periodos-personal", periodoPersona(persona, "DISPONIBILIDAD", inicio, fin));
+		altaComo("periodos-personal", periodoPersona(companero, "DISPONIBILIDAD", inicio, fin), personalExterno);
 		UUID existente = guardarAsignacionDePrueba(companero, linea, null, inicio, fin);
 		mvc.perform(get("/api/v1/asignaciones-personal/{id}", existente).with(user("operador")))
 				.andExpect(status().isNotFound());
@@ -838,6 +841,152 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.bloqueos").isEmpty())
 				.andExpect(jsonPath("$.advertencias").isEmpty());
 		enviarAlta("asignaciones-personal", propuesta, user("operador")).andExpect(status().isCreated());
+	}
+
+	@Test
+	void detectaYReparaRequisitosHistoricosInvalidos() throws Exception {
+		String duplicados = altaLineaPersonal("Línea histórica con requisitos duplicados");
+		String sinCantidad = altaLineaPersonal("Línea histórica con cantidad nula");
+		String dotacionNegativa = altaLineaPersonal("Línea histórica con dotación negativa");
+		String capacitacion = altaCapacitacionPersonal("CAP-REQUISITO-HISTORICO", true);
+		UUID capacitacionId = UUID.fromString(capacitacion);
+		jdbc.update("""
+				INSERT INTO capacitaciones_requeridas_linea (id, linea_id, capacitacion_id, cantidad_personas)
+				VALUES (?, ?, ?, 1), (?, ?, ?, 2), (?, ?, ?, NULL), (?, ?, ?, 1)
+				""", UUID.randomUUID(), UUID.fromString(duplicados), capacitacionId,
+				UUID.randomUUID(), UUID.fromString(duplicados), capacitacionId,
+				UUID.randomUUID(), UUID.fromString(sinCantidad), capacitacionId,
+				UUID.randomUUID(), UUID.fromString(dotacionNegativa), capacitacionId);
+		jdbc.update("UPDATE lineas SET dotacion_minima = -1 WHERE id = ?", UUID.fromString(dotacionNegativa));
+
+		String persona = altaPersona("CI-REQUISITOS-HISTORICOS", "Lidia", true);
+		String inicio = "2026-12-02T08:00:00Z";
+		String fin = "2026-12-02T10:00:00Z";
+		alta("periodos-personal", periodoPersona(persona, "DISPONIBILIDAD", inicio, fin));
+		altaVigenciaPersonal(persona, capacitacion, "2026-11-01", null);
+		String ruta = "/api/v1/lineas/{id}/requisitos-personal";
+		String requisitosValidos = """
+				{"dotacionMinima":1,"capacitaciones":[%s]}
+				""".formatted(requisitoCapacitacion(capacitacion, 1));
+		var operador = user("operador");
+		for (String linea : List.of(duplicados, sinCantidad, dotacionNegativa)) {
+			String propuesta = propuestaAsignacion(persona, linea, inicio, fin);
+			mvc.perform(get(ruta, linea).with(operador)).andExpect(status().isConflict());
+			enviarAlta("asignaciones-personal/conflictos", propuesta, operador).andExpect(status().isConflict());
+			enviarAlta("asignaciones-personal", propuesta, operador).andExpect(status().isConflict());
+
+			mvc.perform(put(ruta, linea).with(operador).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content(requisitosValidos)).andExpect(status().isOk());
+			mvc.perform(get(ruta, linea).with(operador)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.dotacionMinima").value(1))
+					.andExpect(jsonPath("$.capacitaciones.length()").value(1))
+					.andExpect(jsonPath("$.capacitaciones[0].capacitacionId").value(capacitacion))
+					.andExpect(jsonPath("$.capacitaciones[0].cantidadPersonas").value(1));
+			enviarAlta("asignaciones-personal/conflictos", propuesta, operador).andExpect(status().isOk())
+					.andExpect(jsonPath("$.puedeGuardar").value(true));
+		}
+		enviarAlta("asignaciones-personal", propuestaAsignacion(persona, duplicados, inicio, fin), operador)
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void descuentaLaAusenciaDelEquipoDeLaDotacionYLaCoberturaDeCapacitacion() throws Exception {
+		String candidata = altaPersona("CI-CANDIDATA-SIN-CUPO", "Marta", true);
+		String titular = altaPersona("CI-CERTIFICADO-AUSENTE", "Sonia", true);
+		String linea = altaLineaPersonal("Línea con ausencia de persona acreditada");
+		String capacitacion = altaCapacitacionPersonal("CAP-AUSENCIA-EQUIPO", true);
+		var operador = user("operador");
+		String inicio = "2026-12-02T08:00:00Z";
+		String ausenciaDesde = "2026-12-02T09:00:00Z";
+		String ausenciaHasta = "2026-12-02T09:30:00Z";
+		String fin = "2026-12-02T10:00:00Z";
+		for (String persona : List.of(candidata, titular)) {
+			alta("periodos-personal", periodoPersona(persona, "DISPONIBILIDAD", inicio, fin));
+		}
+		altaVigenciaPersonal(titular, capacitacion, "2026-11-01", null);
+		mvc.perform(put("/api/v1/lineas/{id}/requisitos-personal", linea).with(operador).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"dotacionMinima":2,"capacitaciones":[%s]}
+						""".formatted(requisitoCapacitacion(capacitacion, 1))))
+				.andExpect(status().isOk());
+		alta("asignaciones-personal", propuestaAsignacion(titular, linea, inicio, fin));
+		String propuesta = propuestaAsignacion(candidata, linea, inicio, fin);
+		enviarAlta("asignaciones-personal/conflictos", propuesta, operador).andExpect(status().isOk())
+				.andExpect(jsonPath("$.puedeGuardar").value(true));
+
+		alta("periodos-personal", periodoPersona(titular, "AUSENCIA", ausenciaDesde, ausenciaHasta));
+		enviarAlta("asignaciones-personal/conflictos", propuesta, operador).andExpect(status().isOk())
+				.andExpect(jsonPath("$.puedeGuardar").value(false))
+				.andExpect(jsonPath("$.bloqueos[0].codigo").value("CAPACITACION_FALTANTE"))
+				.andExpect(jsonPath("$.bloqueos[0].cubiertos").value(0))
+				.andExpect(jsonPath("$.advertencias[0].codigo").value("DOTACION_INSUFICIENTE"))
+				.andExpect(jsonPath("$.advertencias[0].cubiertos").value(1));
+		enviarAlta("asignaciones-personal", propuesta, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.bloqueos[0].codigo").value("CAPACITACION_FALTANTE"));
+		for (String disponible : List.of(propuestaAsignacion(candidata, linea, inicio, ausenciaDesde),
+				propuestaAsignacion(candidata, linea, ausenciaHasta, fin))) {
+			enviarAlta("asignaciones-personal/conflictos", disponible, operador).andExpect(status().isOk())
+					.andExpect(jsonPath("$.puedeGuardar").value(true))
+					.andExpect(jsonPath("$.advertencias").isEmpty());
+		}
+	}
+
+	@Test
+	void aplicaLaCoberturaDeLaTareaALaLineaActualCuandoSeTrasladaSuOrden() throws Exception {
+		String area = altaArea("Área para orden trasladada");
+		String cuenta = altaUsuario("operador-traslado-cobertura", area, true);
+		for (String rol : List.of("RESPONSABLE_MANTENIMIENTO", "SUPERVISION_PRODUCCION", "PERSONAL")) {
+			asignarRol(cuenta, rol);
+		}
+		var operador = user("operador-traslado-cobertura");
+		String datosLinea = """
+				{"nombre":"%s","areaId":"%s","activo":true}
+				""";
+		String origen = altaComo("lineas", datosLinea.formatted("Origen de la tarea", area), operador).path("id").asText();
+		String destino = altaComo("lineas", datosLinea.formatted("Destino de la tarea", area), operador).path("id").asText();
+		String datosPersona = """
+				{"identificacion":"%s","nombre":"%s","activo":true,"areaId":"%s"}
+				""";
+		String titular = altaComo("personas", datosPersona.formatted("CI-TRASLADO-TITULAR", "Hilda", area), operador)
+				.path("id").asText();
+		String candidata = altaComo("personas", datosPersona.formatted("CI-TRASLADO-CANDIDATA", "Sandra", area), operador)
+				.path("id").asText();
+		String capacitacion = altaCapacitacionPersonal("CAP-TRASLADO-TAREA", true);
+		altaComo("persona-capacitaciones", """
+				{"personaId":"%s","capacitacionId":"%s","obtenidaEn":"2026-11-01"}
+				""".formatted(titular, capacitacion), operador);
+		for (String linea : List.of(origen, destino)) {
+			mvc.perform(put("/api/v1/lineas/{id}/requisitos-personal", linea).with(operador).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content("""
+							{"dotacionMinima":2,"capacitaciones":[%s]}
+							""".formatted(requisitoCapacitacion(capacitacion, 1))))
+					.andExpect(status().isOk());
+		}
+		String codigoOrden = "ORD-TRASLADO-COBERTURA";
+		String orden = altaComo("ordenes-produccion", datosOrden(codigoOrden, origen), operador).path("id").asText();
+		String tarea = altaComo("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden), operador).path("id").asText();
+		String inicio = "2026-12-02T08:00:00Z";
+		String fin = "2026-12-02T10:00:00Z";
+		for (String persona : List.of(titular, candidata)) {
+			altaComo("periodos-personal", periodoPersona(persona, "DISPONIBILIDAD", inicio, fin), operador);
+		}
+		altaComo("asignaciones-personal", agregarCampo(propuestaAsignacion(titular, origen, inicio, fin),
+				"operacionOrdenId", tarea), operador);
+		String propuestaOrigen = propuestaAsignacion(candidata, origen, inicio, fin);
+		enviarAlta("asignaciones-personal/conflictos", propuestaOrigen, operador).andExpect(status().isOk())
+				.andExpect(jsonPath("$.puedeGuardar").value(true));
+
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(operador).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosOrden(codigoOrden, destino)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+		enviarAlta("asignaciones-personal/conflictos", propuestaOrigen, operador).andExpect(status().isOk())
+				.andExpect(jsonPath("$.puedeGuardar").value(false))
+				.andExpect(jsonPath("$.bloqueos[0].codigo").value("CAPACITACION_FALTANTE"));
+		enviarAlta("asignaciones-personal", propuestaOrigen, operador).andExpect(status().isConflict());
+		enviarAlta("asignaciones-personal", propuestaAsignacion(candidata, destino, inicio, fin), operador)
+				.andExpect(status().isCreated()).andExpect(jsonPath("$.advertencias").isEmpty());
 	}
 
 	@Test
