@@ -12,6 +12,10 @@ import java.util.UUID;
 public interface RecursoCompatibleRepository extends JpaRepository<RecursoCompatible, UUID>,
         JpaSpecificationExecutor<RecursoCompatible> {
 
+    static Specification<RecursoCompatible> deOperacion(UUID operacionId) {
+        return (raiz, consulta, criterios) -> criterios.equal(raiz.get("operacion").get("id"), operacionId);
+    }
+
     static Specification<RecursoCompatible> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {
