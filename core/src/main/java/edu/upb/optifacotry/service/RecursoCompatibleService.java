@@ -38,9 +38,12 @@ public class RecursoCompatibleService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<RecursoCompatibleResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                RecursoCompatibleRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<RecursoCompatibleResponseDto> findAll(UUID operacionId, Pageable pageable) {
+        var filtro = RecursoCompatibleRepository.visibles(permisos.actorActual().areas());
+        if (operacionId != null) {
+            filtro = filtro.and(RecursoCompatibleRepository.deOperacion(operacionId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -109,6 +112,10 @@ public class RecursoCompatibleService {
     }
 
     void applyRequest(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
+        if (request.lineaId() == null && request.maquinaId() == null) {
+            throw new InvalidRequestException("Indica una línea o una máquina compatible.");
+        }
+
         boolean sinCapacidad = request.capacidadCantidad() == null && request.capacidadUnidad() == null
                 && request.capacidadPeriodoSegundos() == null;
         if (!sinCapacidad && (request.capacidadCantidad() == null || request.capacidadCantidad().signum() <= 0

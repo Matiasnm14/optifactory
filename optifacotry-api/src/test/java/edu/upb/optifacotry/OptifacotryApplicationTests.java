@@ -127,6 +127,73 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void consultaRecursosPorOperacionSinExponerRecursosDeOtraArea() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String corte = altaOperacionProducto(version, "Corte", 1);
+		String empaque = altaOperacionProducto(version, "Empaque", 2);
+		String linea = alta("lineas", """
+				{"nombre":"Línea compatible","areaId":"%s","activo":true}
+				""".formatted(areaPruebas)).path("id").asText();
+		String datos = """
+				{"operacionId":"%s","lineaId":"%s"}
+				""";
+		String recursoCorte = alta("recursos-compatibles", datos.formatted(corte, linea)).path("id").asText();
+		alta("recursos-compatibles", datos.formatted(empaque, linea));
+
+		mvc.perform(get("/api/v1/recursos-compatibles").param("operacionId", corte).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(recursoCorte))
+				.andExpect(jsonPath("$.content[0].lineaId").value(linea));
+
+		var externo = usuarioDeArea("supervisor-recursos-externo", altaArea("Área externa para compatibilidad"),
+				"SUPERVISION_PRODUCCION");
+		mvc.perform(get("/api/v1/recursos-compatibles").param("operacionId", corte).with(externo))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+		enviarAlta("recursos-compatibles", datos.formatted(corte, linea), externo)
+				.andExpect(status().isForbidden());
+
+		String sinRecurso = "{\"operacionId\":\"%s\"}".formatted(corte);
+		enviarAlta("recursos-compatibles", sinRecurso, user("operador")).andExpect(status().isBadRequest());
+		mvc.perform(put("/api/v1/recursos-compatibles/{id}", recursoCorte).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(sinRecurso))
+				.andExpect(status().isBadRequest());
+		enviarAlta("recursos-compatibles", "{\"lineaId\":\"%s\"}".formatted(linea), user("operador"))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void consultaMaterialesPorOperacionYExigeCantidadPositiva() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String corte = altaOperacionProducto(version, "Corte", 1);
+		String empaque = altaOperacionProducto(version, "Empaque", 2);
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("MAT-" + UUID.randomUUID())).path("id").asText();
+		String datos = """
+				{"operacionId":"%s","articuloId":"%s","cantidadPorUnidad":%s}
+				""";
+		String material = alta("materiales-requeridos", datos.formatted(corte, articulo, "2.5")).path("id").asText();
+		alta("materiales-requeridos", datos.formatted(empaque, articulo, "1"));
+
+		for (String cantidadInvalida : new String[]{"null", "0", "-1"}) {
+			enviarAlta("materiales-requeridos", datos.formatted(corte, articulo, cantidadInvalida), user("operador"))
+					.andExpect(status().isBadRequest());
+		}
+		mvc.perform(put("/api/v1/materiales-requeridos/{id}", material).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datos.formatted(corte, articulo, "0")))
+				.andExpect(status().isBadRequest());
+
+		mvc.perform(get("/api/v1/materiales-requeridos").param("operacionId", corte).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(material))
+				.andExpect(jsonPath("$.content[0].articuloId").value(articulo))
+				.andExpect(jsonPath("$.content[0].cantidadPorUnidad").value(2.5));
+	}
+
+	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
 		String linea = alta("lineas", """
 				{"nombre":"Línea de capacidad","areaId":"%s"}
@@ -138,10 +205,12 @@ class OptifacotryApplicationTests {
 		String maquina = alta("maquinas", datosMaquina).path("id").asText();
 		enviarAlta("maquinas", datosMaquina, user("operador")).andExpect(status().isConflict());
 
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String operacion = altaOperacionProducto(version, "Corte", 1);
 		String datos = """
-				{"maquinaId":"%s","lineaId":"%s","capacidadCantidad":12.5,
+				{"operacionId":"%s","maquinaId":"%s","lineaId":"%s","capacidadCantidad":12.5,
 				 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
-				""".formatted(maquina, linea);
+				""".formatted(operacion, maquina, linea);
 		JsonNode compatible = alta("recursos-compatibles", datos);
 		String id = compatible.path("id").asText();
 		mvc.perform(get("/api/v1/recursos-compatibles/{id}", id).with(user("operador")))
@@ -163,9 +232,11 @@ class OptifacotryApplicationTests {
 				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
 				""".formatted("AUD-" + UUID.randomUUID(), linea);
 		String maquina = alta("maquinas", maquinaDatos).path("id").asText();
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String operacion = altaOperacionProducto(version, "Corte", 1);
 		String datosCompatible = """
-				{"maquinaId":"%s","lineaId":"%s"}
-				""".formatted(maquina, linea);
+				{"operacionId":"%s","maquinaId":"%s","lineaId":"%s"}
+				""".formatted(operacion, maquina, linea);
 		String compatible = alta("recursos-compatibles", datosCompatible).path("id").asText();
 
 		mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user("operador")).with(csrf())
@@ -2182,6 +2253,12 @@ class OptifacotryApplicationTests {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		assertThat(ImageIO.write(imagen, formato, bytes)).isTrue();
 		return bytes.toByteArray();
+	}
+
+	private String altaOperacionProducto(String version, String nombre, int secuencia) throws Exception {
+		return alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"%s","secuencia":%d}
+				""".formatted(version, nombre, secuencia)).path("id").asText();
 	}
 
 	private JsonNode alta(String recurso, String datos) throws Exception {

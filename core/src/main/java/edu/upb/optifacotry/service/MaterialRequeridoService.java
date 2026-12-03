@@ -28,8 +28,11 @@ public class MaterialRequeridoService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
     @Transactional(readOnly = true)
-    public Page<MaterialRequeridoResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(pageable).map(this::toResponse);
+    public Page<MaterialRequeridoResponseDto> findAll(UUID operacionId, Pageable pageable) {
+        var materiales = operacionId == null
+                ? repository.findAll(pageable)
+                : repository.findByOperacion_Id(operacionId, pageable);
+        return materiales.map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
