@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.service.exception.AsignacionPersonalConflictoException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -18,6 +19,16 @@ import java.sql.SQLException;
 
 @RestControllerAdvice
 public class CrudExceptionHandler {
+
+    @ExceptionHandler(AsignacionPersonalConflictoException.class)
+    ProblemDetail conflictoAsignacion(AsignacionPersonalConflictoException exception) {
+        var problema = conflict(exception);
+        var evaluacion = exception.evaluacion();
+        problema.setProperty("puedeGuardar", evaluacion.puedeGuardar());
+        problema.setProperty("bloqueos", evaluacion.bloqueos());
+        problema.setProperty("advertencias", evaluacion.advertencias());
+        return problema;
+    }
 
     @ExceptionHandler(ConflictException.class)
     ProblemDetail conflict(ConflictException exception) {

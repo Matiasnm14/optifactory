@@ -6,11 +6,14 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface AccionSeguridadRepository extends JpaRepository<AccionSeguridad, UUID>,
         JpaSpecificationExecutor<AccionSeguridad> {
+
+    List<AccionSeguridad> findByReporte_Id(UUID reporteId);
 
     static Specification<AccionSeguridad> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

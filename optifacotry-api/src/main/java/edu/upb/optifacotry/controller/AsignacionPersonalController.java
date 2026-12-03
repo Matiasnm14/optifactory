@@ -2,6 +2,8 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.AsignacionPersonalRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AsignacionPersonalResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ConflictosAsignacionPersonalResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RegistroAsignacionPersonalResponseDto;
 import edu.upb.optifacotry.service.AsignacionPersonalService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -43,15 +45,21 @@ public class AsignacionPersonalController {
         return service.findById(id);
     }
 
+    @PostMapping("/conflictos")
+    public ConflictosAsignacionPersonalResponseDto evaluar(@Valid @RequestBody AsignacionPersonalRequestDto request) {
+        return service.evaluar(request);
+    }
+
     @PostMapping
-    public ResponseEntity<AsignacionPersonalResponseDto> create(@Valid @RequestBody AsignacionPersonalRequestDto request) {
-        AsignacionPersonalResponseDto response = service.create(request);
+    public ResponseEntity<RegistroAsignacionPersonalResponseDto> create(
+            @Valid @RequestBody AsignacionPersonalRequestDto request) {
+        var response = service.create(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
-                .pathSegment(response.id().toString()).build().toUri()).body(response);
+                .pathSegment(response.asignacion().id().toString()).build().toUri()).body(response);
     }
 
     @PutMapping("/{id}")
-    public AsignacionPersonalResponseDto update(@PathVariable UUID id, @Valid @RequestBody AsignacionPersonalRequestDto request) {
+    public AsignacionPersonalResponseDto update(@PathVariable UUID id, @RequestBody AsignacionPersonalRequestDto request) {
         return service.update(id, request);
     }
 

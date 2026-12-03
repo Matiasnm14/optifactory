@@ -111,7 +111,9 @@ public class LineaService {
         entity.setCapacidad(request.capacidad());
         entity.setUnidadCapacidad(request.unidadCapacidad());
         entity.setPeriodoCapacidad(request.periodoCapacidad());
-        entity.setDotacionMinima(request.dotacionMinima());
+        if (request.dotacionMinima() != null) {
+            entity.setDotacionMinima(request.dotacionMinima());
+        }
         entity.setActivo(request.activo());
     }
 

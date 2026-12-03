@@ -100,14 +100,9 @@ public class PeriodoPersonalService {
     public Page<PeriodoPersonalResponseDto> consultar(UUID personaId, Instant desde, Instant hasta, Pageable pageable) {
         requireIntervalo(desde, hasta);
         personas.findById(personaId);
-        // Conserva las comparaciones estrictas con instantes almacenados en microsegundos.
-        Instant limiteInferior = desde.truncatedTo(ChronoUnit.MICROS);
-        Instant truncado = hasta.truncatedTo(ChronoUnit.MICROS);
-        Instant limiteSuperior = truncado.isBefore(hasta) ? truncado.plus(1, ChronoUnit.MICROS) : truncado;
-        var filtro = PeriodoPersonalRepository.visibles(permisos.actorActual().areas()).and((raiz, consulta, criterios) -> criterios.and(
-                criterios.equal(raiz.get("persona").get("id"), personaId),
-                criterios.lessThan(raiz.get("inicio"), limiteSuperior),
-                criterios.greaterThan(raiz.get("fin"), limiteInferior)));
+        var intervalo = new IntervaloConsulta(desde, hasta);
+        var filtro = PeriodoPersonalRepository.visibles(permisos.actorActual().areas())
+                .and(PeriodoPersonalRepository.solapados(personaId, intervalo.desdeExclusivo(), intervalo.hastaExclusivo()));
         return periodos.findAll(filtro, pageable).map(this::toResponse);
     }
 
