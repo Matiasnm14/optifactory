@@ -127,6 +127,99 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void conservaLaAuditoriaDeAltasEdicionesYEliminacionesDelCatalogo() throws Exception {
+		String codigo = "HIST-" + UUID.randomUUID();
+		String datosProducto = """
+				{"codigo":"%s","nombre":"%s","unidad":"ud","activo":true}
+				""";
+		String producto = alta("productos", datosProducto.formatted(codigo, "Pieza")).path("id").asText();
+		String datosVersion = "{\"productoId\":\"%s\",\"version\":%d}";
+		String version = alta("versiones-producto", datosVersion.formatted(producto, 1)).path("id").asText();
+		String operacion = altaOperacionProducto(version, "Corte", 1);
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("HIST-MAT-" + UUID.randomUUID())).path("id").asText();
+		String linea = alta("lineas", """
+				{"nombre":"Línea del historial","areaId":"%s","activo":true}
+				""".formatted(areaPruebas)).path("id").asText();
+
+		String datosMaterial = "{\"operacionId\":\"%s\",\"articuloId\":\"%s\",\"cantidadPorUnidad\":%s}";
+		String material = alta("materiales-requeridos", datosMaterial.formatted(operacion, articulo, "2.5"))
+				.path("id").asText();
+		String datosRecurso = """
+				{"operacionId":"%s","lineaId":"%s","capacidadCantidad":%d,
+				 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
+				""";
+		String recurso = alta("recursos-compatibles", datosRecurso.formatted(operacion, linea, 10)).path("id").asText();
+
+		mvc.perform(put("/api/v1/materiales-requeridos/{id}", material).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosMaterial.formatted(operacion, articulo, "0")))
+				.andExpect(status().isBadRequest());
+
+		record Caso(String endpoint, String tabla, String id, String edicion, String campo, String antes, String despues) {}
+		record Entrada(String accion, String anterior, String nuevo) {}
+		UUID actor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId();
+
+		// Borrar las asociaciones antes de la operación, la versión y el producto.
+		for (Caso caso : new Caso[]{
+				new Caso("materiales-requeridos", "materiales_requeridos", material,
+						datosMaterial.formatted(operacion, articulo, "3"), "cantidadPorUnidad", "2.5", "3"),
+				new Caso("recursos-compatibles", "recursos_compatibles", recurso,
+						datosRecurso.formatted(operacion, linea, 12), "capacidadCantidad", "10", "12"),
+				new Caso("operaciones-producto", "operaciones_producto", operacion,
+						"{\"versionId\":\"%s\",\"nombre\":\"Pulido\",\"secuencia\":1}".formatted(version),
+						"nombre", "Corte", "Pulido"),
+				new Caso("versiones-producto", "versiones_producto", version, datosVersion.formatted(producto, 2),
+						"version", "1", "2"),
+				new Caso("productos", "productos", producto, datosProducto.formatted(codigo, "Pieza lista"),
+						"nombre", "Pieza", "Pieza lista")
+		}) {
+			String ruta = "/api/v1/" + caso.endpoint() + "/{id}";
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.edicion()))
+					.andExpect(status().isOk());
+			mvc.perform(delete(ruta, caso.id()).with(user("operador")).with(csrf()))
+					.andExpect(status().isNoContent());
+
+			var entradas = jdbc.query("""
+					SELECT accion, valores_anteriores ->> ? AS anterior, valores_nuevos ->> ? AS nuevo
+					FROM auditoria_cambios
+					WHERE entidad = ? AND registro_id = ? AND usuario_id = ? AND ocurrido_en IS NOT NULL
+					""", (fila, numero) -> new Entrada(fila.getString("accion"),
+					fila.getString("anterior"), fila.getString("nuevo")),
+					caso.campo(), caso.campo(), caso.tabla(), UUID.fromString(caso.id()), actor);
+			assertThat(entradas).containsExactlyInAnyOrder(
+					new Entrada("CREAR", null, caso.antes()),
+					new Entrada("ACTUALIZAR", caso.antes(), caso.despues()),
+					new Entrada("ELIMINAR", caso.despues(), null));
+		}
+	}
+
+	@Test
+	void revierteEdicionDelProductoSiFallaElHistorial() throws Exception {
+		String codigo = "HIST-ROLL-" + UUID.randomUUID();
+		String datos = """
+				{"codigo":"%s","nombre":"Pieza","unidad":"ud","activo":true}
+				""".formatted(codigo);
+		UUID id = UUID.fromString(alta("productos", datos).path("id").asText());
+		jdbc.execute("""
+				ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_rechazar_historial_producto
+				CHECK (registro_id IS DISTINCT FROM '%s'::uuid OR accion IS DISTINCT FROM 'ACTUALIZAR') NOT VALID
+				""".formatted(id));
+		try {
+			mvc.perform(put("/api/v1/productos/{id}", id).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(datos.replace("Pieza", "Pieza editada")))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT nombre FROM productos WHERE id = ?", String.class, id))
+					.isEqualTo("Pieza");
+			assertThat(jdbc.queryForList("SELECT accion FROM auditoria_cambios WHERE registro_id = ?", String.class, id))
+					.containsExactly("CREAR");
+		} finally {
+			jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_rechazar_historial_producto");
+		}
+	}
+
+	@Test
 	void consultaRecursosPorOperacionSinExponerRecursosDeOtraArea() throws Exception {
 		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
 		String corte = altaOperacionProducto(version, "Corte", 1);

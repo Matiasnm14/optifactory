@@ -27,13 +27,16 @@ public class RecursoCompatibleService {
     private final RecursoCompatibleRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
     public RecursoCompatibleService(RecursoCompatibleRepository repository,
                                     PermisosService permisos,
-                                    EntidadesJpa entidades) {
+                                    EntidadesJpa entidades,
+                                    AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -64,9 +67,11 @@ public class RecursoCompatibleService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        validarAsignacion(toResponse(guardada));
+        var respuesta = toResponse(guardada);
+        validarAsignacion(respuesta);
         verificarAreas(guardada, actor.areas());
-        return toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -87,7 +92,8 @@ public class RecursoCompatibleService {
             validarAsignacion(respuesta);
             verificarAreas(entidad, actor.areas());
         }
-        return toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -96,8 +102,10 @@ public class RecursoCompatibleService {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ELIMINAR", anterior, null);
     }
 
     private void verificarAreas(RecursoCompatible entidad, Set<UUID> areas) {

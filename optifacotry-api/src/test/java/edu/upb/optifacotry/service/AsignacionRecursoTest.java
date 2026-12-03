@@ -17,7 +17,8 @@ import static org.mockito.Mockito.when;
 class AsignacionRecursoTest {
     private final EntidadesJpa entidades = mock(EntidadesJpa.class);
     private final RecursoCompatibleService service = new RecursoCompatibleService(
-            mock(RecursoCompatibleRepository.class), mock(PermisosService.class), entidades);
+            mock(RecursoCompatibleRepository.class), mock(PermisosService.class), entidades,
+            mock(AuditoriaCambioService.class));
 
     @Test
     void impideNuevaAsignacionDeMaquinaDesactivada() {
