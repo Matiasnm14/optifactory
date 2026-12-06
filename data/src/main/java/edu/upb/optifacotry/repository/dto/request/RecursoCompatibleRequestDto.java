@@ -1,10 +1,12 @@
 package edu.upb.optifacotry.repository.dto.request;
 
-import java.util.UUID;
+import jakarta.validation.constraints.NotNull;
+
 import java.math.BigDecimal;
+import java.util.UUID;
 
 public record RecursoCompatibleRequestDto(
-    UUID operacionId,
+    @NotNull UUID operacionId,
     UUID lineaId,
     UUID maquinaId,
     BigDecimal capacidadCantidad,

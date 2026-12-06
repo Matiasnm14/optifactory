@@ -9,21 +9,36 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.UUID;
-import java.time.Instant;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Instant;
+import java.util.UUID;
 
 @Service
 public class AuditoriaCambioService {
 
     private final AuditoriaCambioRepository repository;
     private final EntidadesJpa entidades;
+    private final PermisosService permisos;
+    private final JsonMapper json;
 
-    public AuditoriaCambioService(AuditoriaCambioRepository repository, EntidadesJpa entidades) {
+    public AuditoriaCambioService(AuditoriaCambioRepository repository, EntidadesJpa entidades,
+                                  PermisosService permisos, JsonMapper json) {
         this.repository = repository;
         this.entidades = entidades;
+        this.permisos = permisos;
+        this.json = json;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void auditarCambioDeCatalogo(String entidad, UUID id, String accion, Object anterior, Object nuevo) {
+        Usuario actor = entidades.referencia(Usuario.class, permisos.actorActual().usuarioId());
+        agregarAuditoria(entidad, id, accion,
+                anterior == null ? null : json.valueToTree(anterior),
+                nuevo == null ? null : json.valueToTree(nuevo), null, actor);
     }
 
     public void agregarAuditoria(String entidad, UUID registroId, String accion, JsonNode anterior,
