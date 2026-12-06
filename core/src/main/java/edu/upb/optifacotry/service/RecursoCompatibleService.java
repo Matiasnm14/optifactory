@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleRequestDto;
+import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleUpdateDto;
 import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Maquina;
@@ -76,12 +77,14 @@ public class RecursoCompatibleService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
-    public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleRequestDto request) {
+    public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleUpdateDto request) {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
-        applyRequest(request, entidad);
+        UUID operacionId = request.operacionId() == null ? anterior.operacionId() : request.operacionId();
+        applyRequest(new RecursoCompatibleRequestDto(operacionId, request.lineaId(), request.maquinaId(),
+                request.capacidadCantidad(), request.capacidadUnidad(), request.capacidadPeriodoSegundos()), entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);

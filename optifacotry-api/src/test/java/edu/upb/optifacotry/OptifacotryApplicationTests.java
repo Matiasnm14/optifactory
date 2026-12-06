@@ -287,6 +287,39 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void actualizaCapacidadSinVolverAEnviarLaOperacion() throws Exception {
+		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		String corte = altaOperacionProducto(version, "Corte", 1);
+		String empaque = altaOperacionProducto(version, "Empaque", 2);
+		String linea = alta("lineas", """
+				{"nombre":"Línea para editar capacidad","areaId":"%s","activo":true}
+				""".formatted(areaPruebas)).path("id").asText();
+		String compatible = alta("recursos-compatibles", """
+				{"operacionId":"%s","lineaId":"%s"}
+				""".formatted(corte, linea)).path("id").asText();
+
+		String ruta = "/api/v1/recursos-compatibles/{id}";
+		mvc.perform(put(ruta, compatible).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("""
+								{"lineaId":"%s","capacidadCantidad":12.5,
+								 "capacidadUnidad":"unidades","capacidadPeriodoSegundos":3600}
+								""".formatted(linea)))
+				.andExpect(status().isOk());
+
+		mvc.perform(get(ruta, compatible).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.operacionId").value(corte))
+				.andExpect(jsonPath("$.capacidadCantidad").value(12.5));
+
+		mvc.perform(put(ruta, compatible).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("""
+								{"operacionId":"%s","lineaId":"%s"}
+								""".formatted(empaque, linea)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.operacionId").value(empaque));
+	}
+
+	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
 		String linea = alta("lineas", """
 				{"nombre":"Línea de capacidad","areaId":"%s"}

@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleRequestDto;
+import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleUpdateDto;
 import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
 import edu.upb.optifacotry.service.RecursoCompatibleService;
 import jakarta.validation.Valid;
@@ -54,7 +55,8 @@ public class RecursoCompatibleController {
     }
 
     @PutMapping("/{id}")
-    public RecursoCompatibleResponseDto update(@PathVariable UUID id, @Valid @RequestBody RecursoCompatibleRequestDto request) {
+    public RecursoCompatibleResponseDto update(@PathVariable UUID id,
+                                               @Valid @RequestBody RecursoCompatibleUpdateDto request) {
         return service.update(id, request);
     }
 
