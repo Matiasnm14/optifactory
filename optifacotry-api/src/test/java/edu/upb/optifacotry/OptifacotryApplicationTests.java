@@ -14,7 +14,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
@@ -24,11 +23,9 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
+import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,20 +60,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
+		"spring.datasource.url=${OPTIFACTORY_API_TEST_DB_URL:jdbc:postgresql://localhost:5432/optifactory_test_api}",
 		"optifactory.security.bootstrap-admin=administrador",
 		"spring.security.user.name=administrador",
 		"spring.security.user.password=clave-de-prueba"
 })
 @AutoConfigureMockMvc
-@Testcontainers
 class OptifacotryApplicationTests {
-
-	@Container
-	@ServiceConnection
-	static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
 
 	@Autowired
 	MockMvc mvc;
+
+	@Autowired
+	DataSource dataSource;
 
 	@Autowired
 	JsonMapper jsonMapper;
@@ -2247,7 +2243,7 @@ class OptifacotryApplicationTests {
 	void migracionConservaAsignacionesAnterioresSinConcederPermisos() {
 		String esquema = "roles_legacy_test";
 		var migraciones = Flyway.configure()
-				.dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+				.dataSource(dataSource)
 				.schemas(esquema).defaultSchema(esquema)
 				.locations("classpath:db/migration");
 		migraciones.target(MigrationVersion.fromVersion("2")).load().migrate();

@@ -16,6 +16,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 import static org.springframework.security.config.Customizer.withDefaults;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.http.HttpStatus;
 
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
@@ -24,8 +27,11 @@ public class WebSecurityConfig {
     @Bean
     SecurityFilterChain seguridadHttp(HttpSecurity http, PermisosService permisos) throws Exception {
         return http.authorizeHttpRequests(autorizacion -> autorizacion.anyRequest().authenticated())
-                .formLogin(withDefaults())
+                .formLogin(login -> login.defaultSuccessUrl("/monitoreo/", true))
                 .httpBasic(withDefaults())
+                .exceptionHandling(errors -> errors.defaultAuthenticationEntryPointFor(
+                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
+                        (RequestMatcher) request -> request.getRequestURI().startsWith("/api/")))
                 .csrf(withDefaults())
                 .addFilterAfter(new OncePerRequestFilter() {
                     @Override
