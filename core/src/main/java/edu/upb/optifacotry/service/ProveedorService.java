@@ -18,10 +18,13 @@ public class ProveedorService {
 
     private final ProveedorRepository repository;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
-    public ProveedorService(ProveedorRepository repository, EntidadesJpa entidades) {
+    public ProveedorService(ProveedorRepository repository, EntidadesJpa entidades,
+                            AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -44,25 +47,32 @@ public class ProveedorService {
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("proveedores", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public ProveedorResponseDto update(UUID id, ProveedorRequestDto request) {
         Proveedor entidad = entidades.bloquear(Proveedor.class, id);
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("proveedores", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public void delete(UUID id) {
         Proveedor entidad = entidades.bloquear(Proveedor.class, id);
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("proveedores", id, "ELIMINAR", anterior, null);
     }
 
     private void applyRequest(ProveedorRequestDto request, Proveedor entity) {

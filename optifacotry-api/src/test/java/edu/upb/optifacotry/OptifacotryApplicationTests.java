@@ -1355,6 +1355,50 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void conservaProveedoresYReferenciasAnterioresAlEditarYEliminarElVinculo() throws Exception {
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("HIST-ART-" + UUID.randomUUID())).path("id").asText();
+		String datosProveedor = "{\"codigo\":\"%s\",\"nombre\":\"%s\"}";
+		String original = alta("proveedores", datosProveedor.formatted("HIST-PROV-" + UUID.randomUUID(), "Aceros"))
+				.path("id").asText();
+		String reemplazo = alta("proveedores", datosProveedor.formatted("HIST-PROV-" + UUID.randomUUID(), "Metales"))
+				.path("id").asText();
+		String datosVinculo = "{\"articuloId\":\"%s\",\"proveedorId\":\"%s\",\"referencia\":\"%s\"}";
+		String id = alta("articulo-proveedores", datosVinculo.formatted(articulo, original, "CH-001"))
+				.path("id").asText();
+
+		String ruta = "/api/v1/articulo-proveedores/{id}";
+		mvc.perform(put(ruta, id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosVinculo.formatted(articulo, UUID.randomUUID(), "INVALIDA")))
+				.andExpect(status().isConflict());
+		mvc.perform(put(ruta, id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosVinculo.formatted(articulo, reemplazo, "CH-200")))
+				.andExpect(status().isOk());
+		mvc.perform(delete(ruta, id).with(user("operador")).with(csrf()))
+				.andExpect(status().isNoContent());
+
+		record Entrada(String accion, String proveedorAnterior, String referenciaAnterior,
+					   String proveedorNuevo, String referenciaNueva) {}
+		UUID actor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId();
+		var historial = jdbc.query("""
+				SELECT accion, valores_anteriores ->> 'proveedorId', valores_anteriores ->> 'referencia',
+				       valores_nuevos ->> 'proveedorId', valores_nuevos ->> 'referencia'
+				FROM auditoria_cambios
+				WHERE entidad = 'articulo_proveedores' AND registro_id = ? AND usuario_id = ?
+				  AND ocurrido_en IS NOT NULL
+				  AND coalesce(valores_anteriores ->> 'articuloId', valores_nuevos ->> 'articuloId') = ?
+				""", (fila, numero) -> new Entrada(fila.getString(1), fila.getString(2), fila.getString(3),
+				fila.getString(4), fila.getString(5)), UUID.fromString(id), actor, articulo);
+		assertThat(historial).containsExactlyInAnyOrder(
+				new Entrada("CREAR", null, null, original, "CH-001"),
+				new Entrada("ACTUALIZAR", original, "CH-001", reemplazo, "CH-200"),
+				new Entrada("ELIMINAR", reemplazo, "CH-200", null, null));
+	}
+
+	@Test
 	void editaYDesactivaArticulosYProveedoresSinPerderSuAsociacion() throws Exception {
 		var articuloDatos = jsonMapper.createObjectNode().put("codigo", "ACT-ART-" + UUID.randomUUID())
 				.put("nombre", "Chapa").put("categoria", "Materia prima").put("unidad", "kg").put("activo", true);
@@ -1391,6 +1435,12 @@ class OptifacotryApplicationTests {
 			mvc.perform(get(ruta, caso.id()).with(user("operador")))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.activo").value(false));
+
+			assertThat(jdbc.queryForObject("""
+					SELECT count(*) FROM auditoria_cambios
+					WHERE entidad = ? AND registro_id = ? AND accion = 'ACTUALIZAR'
+					  AND valores_anteriores ->> 'activo' = 'true' AND valores_nuevos ->> 'activo' = 'false'
+					""", Long.class, caso.recurso(), UUID.fromString(caso.id()))).isEqualTo(1L);
 		}
 
 		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(user("operador")))

@@ -18,10 +18,13 @@ public class ArticuloService {
 
     private final ArticuloRepository repository;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
-    public ArticuloService(ArticuloRepository repository, EntidadesJpa entidades) {
+    public ArticuloService(ArticuloRepository repository, EntidadesJpa entidades,
+                           AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD', 'SUPERVISION_PRODUCCION')")
@@ -44,25 +47,32 @@ public class ArticuloService {
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("articulos", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public ArticuloResponseDto update(UUID id, ArticuloRequestDto request) {
         Articulo entidad = entidades.bloquear(Articulo.class, id);
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("articulos", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public void delete(UUID id) {
         Articulo entidad = entidades.bloquear(Articulo.class, id);
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("articulos", id, "ELIMINAR", anterior, null);
     }
 
     private void applyRequest(ArticuloRequestDto request, Articulo entity) {
