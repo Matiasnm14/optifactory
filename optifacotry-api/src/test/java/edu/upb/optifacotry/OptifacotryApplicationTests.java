@@ -1354,6 +1354,46 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraProveedorYLoAsociaConUnArticuloExistente() throws Exception {
+		String codigo = "PROV-" + UUID.randomUUID();
+		var inventario = user("operador");
+		String datosProveedor = "{\"codigo\":\"%s\",\"nombre\":\"Aceros del Norte\"}".formatted(codigo);
+		String proveedor = alta("proveedores", datosProveedor).path("id").asText();
+		mvc.perform(get("/api/v1/proveedores/{id}", proveedor).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Aceros del Norte"));
+		enviarAlta("proveedores", datosProveedor, inventario).andExpect(status().isConflict());
+		enviarAlta("proveedores", "{\"nombre\":\"Aceros del Norte\"}", inventario).andExpect(status().isBadRequest());
+		enviarAlta("proveedores", "{\"codigo\":\"%s-A\",\"nombre\":\" \"}".formatted(codigo), inventario)
+				.andExpect(status().isBadRequest());
+
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("CHAPA-" + UUID.randomUUID())).path("id").asText();
+		String datosAsociacion = """
+				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
+				""";
+		String asociacion = alta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor))
+				.path("id").asText();
+		enviarAlta("articulo-proveedores", "{\"articuloId\":\"%s\"}".formatted(articulo), inventario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("articulo-proveedores", "{\"proveedorId\":\"%s\"}".formatted(proveedor), inventario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("articulo-proveedores", datosAsociacion.formatted(articulo, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/articulo-proveedores/{id}", asociacion).with(inventario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"articuloId\":\"%s\"}".formatted(articulo)))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.articuloId").value(articulo))
+				.andExpect(jsonPath("$.proveedorId").value(proveedor))
+				.andExpect(jsonPath("$.referencia").value("CH-001"));
+	}
+
+	@Test
 	void registraArticuloConCategoriaYUnidadYRechazaDatosIncompletos() throws Exception {
 		String codigo = "ART-" + UUID.randomUUID();
 		String nombre = "Chapa de acero";
