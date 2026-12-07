@@ -45,6 +45,9 @@ public class ProveedorService {
     public ProveedorResponseDto create(ProveedorRequestDto request) {
         Proveedor entidad = new Proveedor();
         applyRequest(request, entidad);
+        if (entidad.getActivo() == null) {
+            entidad.setActivo(true);
+        }
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         var respuesta = toResponse(guardada);

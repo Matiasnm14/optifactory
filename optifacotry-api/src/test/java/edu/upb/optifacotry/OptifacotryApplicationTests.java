@@ -1401,7 +1401,8 @@ class OptifacotryApplicationTests {
 	@Test
 	void editaYDesactivaArticulosYProveedoresSinPerderSuAsociacion() throws Exception {
 		var articuloDatos = jsonMapper.createObjectNode().put("codigo", "ACT-ART-" + UUID.randomUUID())
-				.put("nombre", "Chapa").put("categoria", "Materia prima").put("unidad", "kg").put("activo", true);
+				.put("nombre", "Chapa").put("categoria", "Materia prima").put("unidad", "kg")
+				.put("requiereLote", true).put("activo", true);
 		var proveedorDatos = jsonMapper.createObjectNode().put("codigo", "ACT-PROV-" + UUID.randomUUID())
 				.put("nombre", "Aceros").put("activo", true);
 		String articulo = alta("articulos", articuloDatos.toString()).path("id").asText();
@@ -1410,6 +1411,7 @@ class OptifacotryApplicationTests {
 				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
 				""".formatted(articulo, proveedor)).path("id").asText();
 
+		articuloDatos.remove("requiereLote");
 		record Caso(String recurso, String id, ObjectNode datos) {}
 		for (var caso : List.of(new Caso("articulos", articulo, articuloDatos),
 				new Caso("proveedores", proveedor, proveedorDatos))) {
@@ -1443,6 +1445,9 @@ class OptifacotryApplicationTests {
 					""", Long.class, caso.recurso(), UUID.fromString(caso.id()))).isEqualTo(1L);
 		}
 
+		mvc.perform(get("/api/v1/articulos/{id}", articulo).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.requiereLote").value(true));
 		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(user("operador")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.articuloId").value(articulo))
@@ -1459,7 +1464,8 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/proveedores/{id}", proveedor).with(inventario))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.codigo").value(codigo))
-				.andExpect(jsonPath("$.nombre").value("Aceros del Norte"));
+				.andExpect(jsonPath("$.nombre").value("Aceros del Norte"))
+				.andExpect(jsonPath("$.activo").value(true));
 		enviarAlta("proveedores", datosProveedor, inventario).andExpect(status().isConflict());
 		enviarAlta("proveedores", "{\"nombre\":\"Aceros del Norte\"}", inventario).andExpect(status().isBadRequest());
 		enviarAlta("proveedores", "{\"codigo\":\"%s-A\",\"nombre\":\" \"}".formatted(codigo), inventario)
@@ -1468,11 +1474,27 @@ class OptifacotryApplicationTests {
 		String articulo = alta("articulos", """
 				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
 				""".formatted("CHAPA-" + UUID.randomUUID())).path("id").asText();
+		mvc.perform(get("/api/v1/articulos/{id}", articulo).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.activo").value(true))
+				.andExpect(jsonPath("$.requiereLote").value(false));
 		String datosAsociacion = """
 				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
 				""";
 		String asociacion = alta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor))
 				.path("id").asText();
+		enviarAlta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor), inventario)
+				.andExpect(status().isConflict());
+
+		String otroProveedor = alta("proveedores", """
+				{"codigo":"%s","nombre":"Otro proveedor"}
+				""".formatted("PROV-" + UUID.randomUUID())).path("id").asText();
+		String otraAsociacion = alta("articulo-proveedores", datosAsociacion.formatted(articulo, otroProveedor))
+				.path("id").asText();
+		mvc.perform(put("/api/v1/articulo-proveedores/{id}", otraAsociacion).with(inventario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosAsociacion.formatted(articulo, proveedor)))
+				.andExpect(status().isConflict());
+
 		enviarAlta("articulo-proveedores", "{\"articuloId\":\"%s\"}".formatted(articulo), inventario)
 				.andExpect(status().isBadRequest());
 		enviarAlta("articulo-proveedores", "{\"proveedorId\":\"%s\"}".formatted(proveedor), inventario)

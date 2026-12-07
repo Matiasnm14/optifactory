@@ -45,6 +45,12 @@ public class ArticuloService {
     public ArticuloResponseDto create(ArticuloRequestDto request) {
         Articulo entidad = new Articulo();
         applyRequest(request, entidad);
+        if (entidad.getActivo() == null) {
+            entidad.setActivo(true);
+        }
+        if (entidad.getRequiereLote() == null) {
+            entidad.setRequiereLote(false);
+        }
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         var respuesta = toResponse(guardada);
@@ -80,7 +86,9 @@ public class ArticuloService {
         entity.setNombre(request.nombre());
         entity.setCategoria(request.categoria());
         entity.setUnidad(request.unidad());
-        entity.setRequiereLote(request.requiereLote());
+        if (request.requiereLote() != null) {
+            entity.setRequiereLote(request.requiereLote());
+        }
         if (request.activo() != null) {
             entity.setActivo(request.activo());
         }
