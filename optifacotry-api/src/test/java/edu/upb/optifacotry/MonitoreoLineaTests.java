@@ -5,12 +5,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -29,12 +32,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=${OPTIFACTORY_HU01_TEST_DB_URL:jdbc:postgresql://localhost:5432/optifactory_test_hu01}",
         "optifactory.monitoreo.vigencia-segundos=300"
 })
 @AutoConfigureMockMvc
 @Transactional(isolation = Isolation.REPEATABLE_READ)
 class MonitoreoLineaTests {
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
+
+    @DynamicPropertySource
+    static void postgres(DynamicPropertyRegistry registry) {
+        TestPostgres.configure(registry, "OPTIFACTORY_HU01_TEST_DB_URL", postgres);
+    }
+
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
 

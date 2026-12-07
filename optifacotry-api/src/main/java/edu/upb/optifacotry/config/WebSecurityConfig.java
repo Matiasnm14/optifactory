@@ -27,7 +27,7 @@ public class WebSecurityConfig {
     @Bean
     SecurityFilterChain seguridadHttp(HttpSecurity http, PermisosService permisos) throws Exception {
         return http.authorizeHttpRequests(autorizacion -> autorizacion.anyRequest().authenticated())
-                .formLogin(login -> login.defaultSuccessUrl("/monitoreo/", true))
+                .formLogin(withDefaults())
                 .httpBasic(withDefaults())
                 .exceptionHandling(errors -> errors.defaultAuthenticationEntryPointFor(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),

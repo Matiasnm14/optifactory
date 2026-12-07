@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -46,6 +49,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -60,13 +64,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
-		"spring.datasource.url=${OPTIFACTORY_API_TEST_DB_URL:jdbc:postgresql://localhost:5432/optifactory_test_api}",
 		"optifactory.security.bootstrap-admin=administrador",
 		"spring.security.user.name=administrador",
 		"spring.security.user.password=clave-de-prueba"
 })
 @AutoConfigureMockMvc
 class OptifacotryApplicationTests {
+	static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
+
+	@DynamicPropertySource
+	static void postgres(DynamicPropertyRegistry registry) {
+		TestPostgres.configure(registry, "OPTIFACTORY_API_TEST_DB_URL", postgres);
+	}
 
 	@Autowired
 	MockMvc mvc;
@@ -121,6 +130,34 @@ class OptifacotryApplicationTests {
 	@Test
 	void contextLoads() {
 	}
+
+	@Test
+	void conservaDestinoSolicitadoTrasLogin() throws Exception {
+		var acceso = mvc.perform(get("/recursos.html").accept(MediaType.TEXT_HTML))
+				.andExpect(status().is3xxRedirection()).andReturn();
+		var sesion = (MockHttpSession) acceso.getRequest().getSession(false);
+		assertThat(sesion).isNotNull();
+		mvc.perform(post("/login").session(sesion).with(csrf())
+					.param("username", "administrador").param("password", "clave-de-prueba"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(header().string("Location", endsWith("/recursos.html?continue")));
+		var monitoreo = mvc.perform(get("/monitoreo/").accept(MediaType.TEXT_HTML))
+				.andExpect(status().is3xxRedirection()).andReturn();
+		var sesionMonitoreo = (MockHttpSession) monitoreo.getRequest().getSession(false);
+		mvc.perform(post("/login").session(sesionMonitoreo).with(csrf())
+					.param("username", "administrador").param("password", "clave-de-prueba"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(header().string("Location", endsWith("/monitoreo/?continue")));
+	}
+
+	@Test
+	void empaquetaArchivosDeMonitoreo() throws Exception {
+		for (String archivo : new String[]{"index.html", "app.js", "app.css"}) {
+			mvc.perform(get("/monitoreo/" + archivo).with(user("administrador")))
+					.andExpect(status().isOk());
+		}
+	}
+
 
 	@Test
 	void conservaLaAuditoriaDeAltasEdicionesYEliminacionesDelCatalogo() throws Exception {
@@ -2241,28 +2278,32 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void migracionConservaAsignacionesAnterioresSinConcederPermisos() {
-		String esquema = "roles_legacy_test";
+		String esquema = "roles_legacy_" + UUID.randomUUID().toString().replace("-", "");
 		var migraciones = Flyway.configure()
 				.dataSource(dataSource)
 				.schemas(esquema).defaultSchema(esquema)
 				.locations("classpath:db/migration");
+		try {
 		migraciones.target(MigrationVersion.fromVersion("2")).load().migrate();
 		UUID usuario = UUID.randomUUID();
 		UUID rol = UUID.randomUUID();
-		jdbc.update("INSERT INTO roles_legacy_test.usuarios (id, activo) VALUES (?, true)", usuario);
-		jdbc.update("INSERT INTO roles_legacy_test.roles (id, codigo) VALUES (?, 'ADMIN')", rol);
+		jdbc.update("INSERT INTO " + esquema + ".usuarios (id, activo) VALUES (?, true)", usuario);
+		jdbc.update("INSERT INTO " + esquema + ".roles (id, codigo) VALUES (?, 'ADMIN')", rol);
 		for (int i = 0; i < 2; i++) {
 			jdbc.update("""
-					INSERT INTO roles_legacy_test.usuario_roles (id, usuario_id, rol_id, asignado_en)
+					INSERT INTO %s.usuario_roles (id, usuario_id, rol_id, asignado_en)
 					VALUES (?, ?, ?, current_timestamp)
-					""", UUID.randomUUID(), usuario, rol);
+					""".formatted(esquema), UUID.randomUUID(), usuario, rol);
 		}
 
 		migraciones.target(MigrationVersion.LATEST).load().migrate();
-		assertThat(jdbc.queryForObject("SELECT count(*) FROM roles_legacy_test.usuario_roles", Long.class)).isEqualTo(2);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM " + esquema + ".usuario_roles", Long.class)).isEqualTo(2);
 		assertThat(jdbc.queryForObject("""
-				SELECT count(*) FROM roles_legacy_test.usuario_roles WHERE retirado_en IS NULL
-				""", Long.class)).isZero();
+				SELECT count(*) FROM %s.usuario_roles WHERE retirado_en IS NULL
+				""".formatted(esquema), Long.class)).isZero();
+		} finally {
+			jdbc.execute("DROP SCHEMA IF EXISTS " + esquema + " CASCADE");
+		}
 	}
 
 	@Test

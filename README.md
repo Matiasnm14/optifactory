@@ -124,7 +124,11 @@ En la terminal donde ejecutaste el script de inicio de tu sistema, pulsa `Ctrl+C
 - **pgAdmin no abre:** es independiente del servidor y de la aplicación; la demo puede ejecutarse sin pgAdmin.
 - **Linux: `sudo -u postgres` falla:** revisa que PostgreSQL Server haya creado el usuario del sistema `postgres` y que tu cuenta tenga permiso para usar `sudo`. Si tu instalación usa otra forma de administrar PostgreSQL, prepara manualmente el rol y la base indicados arriba.
 
-## Pruebas automatizadas (opcional)
+## Pruebas automatizadas
+
+La verificación Maven habitual (./mvnw verify en Linux o .\mvnw.cmd verify en Windows) usa PostgreSQL 18 en contenedores desechables. Requiere Docker y no modifica bases locales. Maven también compila la vista React al empaquetar el JAR.
+
+### PostgreSQL local (opcional)
 
 Las pruebas no son necesarias para usar la demo. En Windows, si quieres ejecutarlas, primero prepara también las bases locales de prueba con este comando y la contraseña de `postgres`:
 
