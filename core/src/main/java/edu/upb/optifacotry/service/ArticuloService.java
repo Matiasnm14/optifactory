@@ -71,7 +71,9 @@ public class ArticuloService {
         entity.setCategoria(request.categoria());
         entity.setUnidad(request.unidad());
         entity.setRequiereLote(request.requiereLote());
-        entity.setActivo(request.activo());
+        if (request.activo() != null) {
+            entity.setActivo(request.activo());
+        }
     }
 
     private ArticuloResponseDto toResponse(Articulo entity) {

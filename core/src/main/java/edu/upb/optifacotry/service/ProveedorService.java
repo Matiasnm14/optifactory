@@ -69,7 +69,9 @@ public class ProveedorService {
         entity.setCodigo(request.codigo());
         entity.setNombre(request.nombre());
         entity.setContacto(request.contacto());
-        entity.setActivo(request.activo());
+        if (request.activo() != null) {
+            entity.setActivo(request.activo());
+        }
     }
 
     private ProveedorResponseDto toResponse(Proveedor entity) {

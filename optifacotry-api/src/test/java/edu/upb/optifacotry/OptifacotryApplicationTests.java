@@ -31,6 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -1351,6 +1352,52 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.nombre").value("Pieza"))
 				.andExpect(jsonPath("$.unidad").value("ud"))
 				.andExpect(jsonPath("$.activo").value(true));
+	}
+
+	@Test
+	void editaYDesactivaArticulosYProveedoresSinPerderSuAsociacion() throws Exception {
+		var articuloDatos = jsonMapper.createObjectNode().put("codigo", "ACT-ART-" + UUID.randomUUID())
+				.put("nombre", "Chapa").put("categoria", "Materia prima").put("unidad", "kg").put("activo", true);
+		var proveedorDatos = jsonMapper.createObjectNode().put("codigo", "ACT-PROV-" + UUID.randomUUID())
+				.put("nombre", "Aceros").put("activo", true);
+		String articulo = alta("articulos", articuloDatos.toString()).path("id").asText();
+		String proveedor = alta("proveedores", proveedorDatos.toString()).path("id").asText();
+		String asociacion = alta("articulo-proveedores", """
+				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
+				""".formatted(articulo, proveedor)).path("id").asText();
+
+		record Caso(String recurso, String id, ObjectNode datos) {}
+		for (var caso : List.of(new Caso("articulos", articulo, articuloDatos),
+				new Caso("proveedores", proveedor, proveedorDatos))) {
+			String ruta = "/api/v1/" + caso.recurso() + "/{id}";
+			caso.datos().put("nombre", "Nombre actualizado");
+			caso.datos().remove("activo");
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.nombre").value("Nombre actualizado"))
+					.andExpect(jsonPath("$.activo").value(true));
+
+			caso.datos().put("activo", false);
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.activo").value(false));
+
+			caso.datos().remove("activo");
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk());
+			mvc.perform(get(ruta, caso.id()).with(user("operador")))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.activo").value(false));
+		}
+
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.articuloId").value(articulo))
+				.andExpect(jsonPath("$.proveedorId").value(proveedor))
+				.andExpect(jsonPath("$.referencia").value("CH-001"));
 	}
 
 	@Test
