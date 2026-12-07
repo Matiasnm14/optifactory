@@ -191,6 +191,53 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void conservaHistorialAlConfirmarYCorregirCausaDeParada() throws Exception {
+		String area = altaArea("Área de causas");
+		String identidad = "causas-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "SUPERVISION_PRODUCCION");
+		asignarRol(actor, "RESPONSABLE_MANTENIMIENTO");
+		RequestPostProcessor usuario = user(identidad);
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea","areaId":"%s","activo":true}
+				""".formatted(area), usuario).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("HIS-" + UUID.randomUUID(), linea), usuario).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:30:00Z","descripcion":"Parada"}
+				""".formatted(maquina, linea);
+		String parada = altaComo("paradas", datos, usuario).path("id").asText();
+		UUID causaUno = UUID.randomUUID();
+		UUID causaDos = UUID.randomUUID();
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)", causaUno, causaUno.toString(), "Mecánica");
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)", causaDos, causaDos.toString(), "Eléctrica");
+		String ruta = "/api/v1/paradas/" + parada + "/causa";
+		mvc.perform(post(ruta).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaUno + "\",\"motivo\":\"Confirmación\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.causaId").value(causaUno.toString()));
+		mvc.perform(post(ruta).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaDos + "\",\"motivo\":\"Corrección\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.causaId").value(causaDos.toString()));
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_causas_parada
+				WHERE parada_id = ? AND causa_anterior_id IS NULL AND causa_nueva_id = ?
+				AND responsable_id = ? AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(parada), causaUno, UUID.fromString(actor))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_causas_parada
+				WHERE parada_id = ? AND causa_anterior_id = ? AND causa_nueva_id = ?
+				AND responsable_id = ? AND motivo = 'Corrección' AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(parada), causaUno, causaDos, UUID.fromString(actor))).isEqualTo(1);
+		mvc.perform(put("/api/v1/paradas/{id}", parada).with(usuario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(ruta).with(user("sin-rol")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaUno + "\"}"))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
 		JsonNode lineaRegistrada = alta("lineas", """
 				{"nombre":"Línea de capacidad","areaId":"%s","capacidad":"25.5",

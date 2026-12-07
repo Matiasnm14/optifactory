@@ -2,6 +2,7 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.ParadaRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReanudacionParadaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CambioCausaParadaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.ParadaResponseDto;
 import edu.upb.optifacotry.service.ParadaService;
 import jakarta.validation.Valid;
@@ -59,6 +60,11 @@ public class ParadaController {
     @PostMapping("/{id}/reanudacion")
     public ParadaResponseDto reanudar(@PathVariable UUID id, @Valid @RequestBody ReanudacionParadaRequestDto request) {
         return service.reanudar(id, request);
+    }
+
+    @PostMapping("/{id}/causa")
+    public ParadaResponseDto cambiarCausa(@PathVariable UUID id, @Valid @RequestBody CambioCausaParadaRequestDto request) {
+        return service.cambiarCausa(id, request);
     }
 
     @DeleteMapping("/{id}")
