@@ -12,6 +12,7 @@ public record ParadaResponseDto(
     Instant inicio,
     Instant fin,
     String descripcion,
-    UUID creadoPor
+    UUID creadoPor,
+    boolean activa
 ) {
 }

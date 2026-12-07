@@ -53,6 +53,9 @@ public class ParadaService {
     @Transactional
     public ParadaResponseDto create(ParadaRequestDto request) {
         var actor = permisos.actorActual();
+        if (request.fin() != null) {
+            throw new InvalidRequestException("Una parada nueva debe registrarse activa, sin fecha de fin.");
+        }
         Parada entidad = new Parada();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
@@ -73,6 +76,9 @@ public class ParadaService {
         var actor = permisos.actorActual();
         Parada entidad = entidades.bloquear(Parada.class, id);
         verificarAreas(entidad, actor.areas());
+        if (!java.util.Objects.equals(request.fin(), entidad.getFin())) {
+            throw new InvalidRequestException("La fecha de fin no se puede cambiar mediante esta operación.");
+        }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
@@ -127,7 +133,8 @@ public class ParadaService {
             entity.getInicio(),
             entity.getFin(),
             entity.getDescripcion(),
-            entidades.id(entity.getCreadoPor())
+            entidades.id(entity.getCreadoPor()),
+            entity.getFin() == null
         );
     }
 }

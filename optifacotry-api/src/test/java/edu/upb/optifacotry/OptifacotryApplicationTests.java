@@ -150,6 +150,15 @@ class OptifacotryApplicationTests {
 		assertThat(parada.path("descripcion").asText()).isEqualTo("Ruido anormal");
 		assertThat(parada.path("creadoPor").asText()).isEqualTo(actor);
 		assertThat(parada.path("causaId").isNull()).isTrue();
+		assertThat(parada.path("activa").asBoolean()).isTrue();
+		mvc.perform(get("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activa").value(true));
+		enviarAlta("paradas", datos.replace("\"descripcion\":", "\"fin\":\"2026-01-01T11:00:00Z\",\"descripcion\":"), usuario)
+				.andExpect(status().isBadRequest());
+		mvc.perform(put("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datos.replace("\"descripcion\":", "\"fin\":\"2026-01-01T11:00:00Z\",\"descripcion\":")))
+				.andExpect(status().isBadRequest());
 
 		UUID causa = UUID.randomUUID();
 		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)",
