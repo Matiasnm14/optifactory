@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.service.OrdenProduccionService;
@@ -44,7 +45,7 @@ public class OrdenProduccionController {
     }
 
     @PostMapping
-    public ResponseEntity<OrdenProduccionResponseDto> create(@Valid @RequestBody OrdenProduccionRequestDto request) {
+    public ResponseEntity<OrdenProduccionResponseDto> create(@Valid @RequestBody CrearOrdenProduccionRequestDto request) {
         OrdenProduccionResponseDto response = service.create(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .pathSegment(response.id().toString()).build().toUri()).body(response);

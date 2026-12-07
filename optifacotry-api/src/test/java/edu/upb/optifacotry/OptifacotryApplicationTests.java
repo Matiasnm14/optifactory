@@ -38,6 +38,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -388,7 +389,9 @@ class OptifacotryApplicationTests {
 		mvc.perform(put("/api/v1/lineas/{id}", linea).with(user("operador")).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(lineaDatos.replace("true", "false")))
 				.andExpect(status().isOk());
-		enviarAlta("ordenes-produccion", datosOrden("ORD-" + UUID.randomUUID(), linea), user("operador"))
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de origen para la orden"));
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(user("operador")).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(linea)))
 				.andExpect(status().isConflict());
 	}
 
@@ -680,7 +683,7 @@ class OptifacotryApplicationTests {
 								""".formatted(areaPruebas)))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.dotacionMinima").value(3));
 
-		String orden = alta("ordenes-produccion", datosOrden("ORD-REQUISITOS-PERSONAL", linea)).path("id").asText();
+		String orden = guardarOrdenProgramada(linea);
 		String tarea = alta("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden)).path("id").asText();
@@ -745,7 +748,7 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.capacitaciones.length()").value(1))
 				.andExpect(jsonPath("$.capacitaciones[0].capacitacionId").value(capacitacion));
 
-		String ordenPropia = alta("ordenes-produccion", datosOrden("ORD-REQ-VALIDACION", linea)).path("id").asText();
+		String ordenPropia = guardarOrdenProgramada(linea);
 		String tareaPropia = alta("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(ordenPropia)).path("id").asText();
@@ -753,7 +756,8 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isNotFound());
 		UUID ordenSinLinea = UUID.randomUUID();
 		UUID tareaSinLinea = UUID.randomUUID();
-		jdbc.update("INSERT INTO ordenes_produccion (id, codigo) VALUES (?, 'ORD-SIN-LINEA-REQ')", ordenSinLinea);
+		jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenSinLinea,
+				UUID.fromString(areaPruebas));
 		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", tareaSinLinea, ordenSinLinea);
 		mvc.perform(get("/api/v1/operaciones-orden/{id}/requisitos-personal", tareaSinLinea).with(supervisor))
 				.andExpect(status().isNotFound());
@@ -802,10 +806,9 @@ class OptifacotryApplicationTests {
 		guardarAsignacionDePrueba(persona, linea, null, "2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z");
 		String areaAjena = altaArea("Área ajena de disponibilidad");
 		UUID lineaAjena = UUID.randomUUID();
-		UUID ordenAjena = UUID.randomUUID();
 		UUID tareaAjena = UUID.randomUUID();
 		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", lineaAjena, UUID.fromString(areaAjena));
-		jdbc.update("INSERT INTO ordenes_produccion (id, linea_id) VALUES (?, ?)", ordenAjena, lineaAjena);
+		UUID ordenAjena = UUID.fromString(guardarOrdenProgramada(lineaAjena.toString()));
 		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", tareaAjena, ordenAjena);
 		guardarAsignacionDePrueba(persona, linea, tareaAjena, "2026-12-02T04:00:00Z", "2026-12-02T05:00:00Z");
 
@@ -1159,8 +1162,7 @@ class OptifacotryApplicationTests {
 							""".formatted(requisitoCapacitacion(capacitacion, 1))))
 					.andExpect(status().isOk());
 		}
-		String codigoOrden = "ORD-TRASLADO-COBERTURA";
-		String orden = altaComo("ordenes-produccion", datosOrden(codigoOrden, origen), operador).path("id").asText();
+		String orden = guardarOrdenProgramada(origen);
 		String tarea = altaComo("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden), operador).path("id").asText();
@@ -1176,7 +1178,10 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.puedeGuardar").value(true));
 
 		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(operador).with(csrf())
-				.contentType(MediaType.APPLICATION_JSON).content(datosOrden(codigoOrden, destino)))
+				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(operador).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{}"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
 		enviarAlta("asignaciones-personal/conflictos", propuestaOrigen, operador).andExpect(status().isOk())
 				.andExpect(jsonPath("$.puedeGuardar").value(false))
@@ -1190,7 +1195,7 @@ class OptifacotryApplicationTests {
 	void registraTareaConResponsableAutenticadoYDevuelveAdvertencias() throws Exception {
 		String persona = altaPersona("CI-REGISTRO-TAREA", "Elena", true);
 		String linea = altaLineaPersonal("Línea de registro por tarea");
-		String orden = alta("ordenes-produccion", datosOrden("ORD-REGISTRO-PERSONAL", linea)).path("id").asText();
+		String orden = guardarOrdenProgramada(linea);
 		String tarea = alta("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden)).path("id").asText();
@@ -1723,8 +1728,7 @@ class OptifacotryApplicationTests {
 		String linea = altaComo("lineas", """
 				{"nombre":"Línea con actividad insegura","areaId":"%s","activo":true}
 				""".formatted(areaId), produccion).path("id").asText();
-		String orden = altaComo("ordenes-produccion", datosOrden("ORD-SEGURIDAD-SUSPENSION", linea), produccion)
-				.path("id").asText();
+		String orden = guardarOrdenProgramada(linea);
 		String actividad = altaComo("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden), produccion).path("id").asText();
@@ -2270,64 +2274,219 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void creaOrdenBorradorConDatosDelServidorYLaConsultaPorArea() throws Exception {
+		String area = altaArea("Área para alta de borrador");
+		String autor = altaUsuario("supervisor-alta-borrador", area, true);
+		String otraCuenta = altaUsuario("otra-cuenta-orden", area, true);
+		asignarRol(autor, "SUPERVISION_PRODUCCION");
+		var supervisor = user("supervisor-alta-borrador");
+		var operador = usuarioDeArea("operador-lectura-borrador", area, "OPERACION");
+		var supervisorAjeno = usuarioDeArea("supervisor-ajeno-borrador", areaPruebas, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		String idEnviado = UUID.randomUUID().toString();
+		Instant antes = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		var resultado = enviarAlta("ordenes-produccion", """
+				{"areaId":"%s","versionId":"%s","cantidadObjetivo":12.5,"fechaObjetivo":"2026-12-15",
+				 "id":"%s","codigo":"CODIGO-CLIENTE","estado":"PROGRAMADA","creadoPor":"%s",
+				 "creadoEn":"2000-01-01T00:00:00Z","lineaId":"%s"}
+				""".formatted(area, version, idEnviado, otraCuenta, UUID.randomUUID()), supervisor)
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.areaId").value(area))
+				.andExpect(jsonPath("$.versionId").value(version))
+				.andExpect(jsonPath("$.cantidadObjetivo").value(12.5))
+				.andExpect(jsonPath("$.fechaObjetivo").value("2026-12-15"))
+				.andExpect(jsonPath("$.estado").value("BORRADOR"))
+				.andExpect(jsonPath("$.creadoPor").value(autor))
+				.andExpect(jsonPath("$.lineaId").isEmpty());
+		var borrador = deserializar(resultado);
+		String id = borrador.path("id").asText();
+		assertThat(UUID.fromString(id).toString()).isEqualTo(id).isNotEqualTo(idEnviado);
+		assertThat(borrador.path("codigo").asText()).matches("OP-[0-9]{6,}");
+		assertThat(Instant.parse(borrador.path("creadoEn").asText())).isBetween(antes, Instant.now());
+		String ruta = "/api/v1/ordenes-produccion/" + id;
+		resultado.andExpect(header().string("Location", "http://localhost" + ruta));
+		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
+				.isEqualTo(borrador);
+		mvc.perform(get("/api/v1/ordenes-produccion").with(operador))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(id));
+		mvc.perform(get(ruta).with(supervisorAjeno)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void rechazaAltasDeOrdenInvalidasSinPersistirBorradores() throws Exception {
+		String area = altaArea("Área para validación de órdenes");
+		var supervisor = usuarioDeArea("supervisor-orden-invalida", area, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		String versionInactiva = altaVersionParaOrden(false);
+		String versionSinProducto = alta("versiones-producto", "{\"version\":1}").path("id").asText();
+		var datosValidos = jsonMapper.createObjectNode()
+				.put("areaId", area)
+				.put("versionId", version)
+				.put("cantidadObjetivo", 12.5)
+				.put("fechaObjetivo", "2026-12-15");
+		for (String campo : List.of("areaId", "versionId", "cantidadObjetivo", "fechaObjetivo")) {
+			var incompleto = datosValidos.deepCopy();
+			incompleto.remove(campo);
+			enviarAlta("ordenes-produccion", incompleto.toString(), supervisor).andExpect(status().isBadRequest());
+		}
+		for (var invalido : List.of(datosValidos.deepCopy().put("cantidadObjetivo", 0),
+				datosValidos.deepCopy().put("cantidadObjetivo", -1),
+				datosValidos.deepCopy().put("fechaObjetivo", "2026-13-01"))) {
+			enviarAlta("ordenes-produccion", invalido.toString(), supervisor).andExpect(status().isBadRequest());
+		}
+		enviarAlta("ordenes-produccion", datosAltaOrden(area, UUID.randomUUID().toString()), supervisor)
+				.andExpect(status().isNotFound());
+		for (String sinProductoActivo : List.of(versionSinProducto, versionInactiva)) {
+			enviarAlta("ordenes-produccion", datosAltaOrden(area, sinProductoActivo), supervisor)
+					.andExpect(status().isBadRequest());
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE area_id = ?", Long.class,
+				UUID.fromString(area))).isZero();
+	}
+
+	@Test
+	void generaIdentificadoresYCodigosDistintosParaAltasConcurrentesDeOrdenes() throws Exception {
+		record Solicitud(RequestPostProcessor supervisor, String datos) {}
+		String area = altaArea("Área para altas concurrentes de órdenes");
+		var primerSupervisor = usuarioDeArea("supervisor-orden-concurrente-1", area, "SUPERVISION_PRODUCCION");
+		var segundoSupervisor = usuarioDeArea("supervisor-orden-concurrente-2", area, "SUPERVISION_PRODUCCION");
+		var altas = List.of(new Solicitud(primerSupervisor, datosAltaOrden(area, altaVersionParaOrden(true))),
+				new Solicitud(segundoSupervisor, datosAltaOrden(area, altaVersionParaOrden(true))));
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var solicitudes = ejecutor.invokeAll(altas.stream()
+					.<java.util.concurrent.Callable<JsonNode>>map(solicitud -> () -> {
+						barrera.await(10, TimeUnit.SECONDS);
+						return altaComo("ordenes-produccion", solicitud.datos(), solicitud.supervisor());
+					}).toList(), 15, TimeUnit.SECONDS);
+			var guardadas = List.of(solicitudes.get(0).get(), solicitudes.get(1).get());
+			assertThat(guardadas).extracting(orden -> UUID.fromString(orden.path("id").asText()))
+					.doesNotHaveDuplicates();
+			assertThat(guardadas).extracting(orden -> orden.path("codigo").asText())
+					.allMatch(codigo -> codigo.matches("OP-[0-9]{6,}")).doesNotHaveDuplicates();
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE area_id = ?", Long.class,
+				UUID.fromString(area))).isEqualTo(2L);
+	}
+
+	@Test
+	void protegeDatosReservadosAlEditarUnaOrdenBorrador() throws Exception {
+		String area = altaArea("Área para edición de borrador");
+		String otraArea = altaArea("Área ajena para edición de borrador");
+		String otraCuenta = altaUsuario("cuenta-ajena-edicion-orden", otraArea, true);
+		var supervisor = usuarioDeArea("supervisor-edicion-borrador", area, "SUPERVISION_PRODUCCION");
+		var creada = altaComo("ordenes-produccion", datosAltaOrden(area, altaVersionParaOrden(true)), supervisor);
+		String ruta = "/api/v1/ordenes-produccion/" + creada.path("id").asText();
+		var editada = deserializar(mvc.perform(put(ruta).with(supervisor).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("""
+								{"id":"%s","areaId":"%s","codigo":"OTRO-CODIGO","estado":"PROGRAMADA",
+								 "creadoPor":"%s","creadoEn":"2000-01-01T00:00:00Z"}
+								""".formatted(UUID.randomUUID(), otraArea, otraCuenta)))
+				.andExpect(status().isOk()));
+		assertThat(editada).isEqualTo(creada);
+		assertThat(deserializar(mvc.perform(get(ruta).with(supervisor)).andExpect(status().isOk())))
+				.isEqualTo(creada);
+	}
+
+	@Test
 	void aplicaRolYAreaATotalesIdentificadoresYEscrituras() throws Exception {
+		String areaPropia = altaArea("Área de órdenes propia");
 		String otraArea = altaArea("Área de órdenes ajena");
+		String supervisorPropio = altaUsuario("supervisor-area-orden", areaPropia, true);
+		asignarRol(supervisorPropio, "SUPERVISION_PRODUCCION");
+		asignarRol(supervisorPropio, "RESPONSABLE_MANTENIMIENTO");
 		String supervisor = altaUsuario("supervisor-otra-area", otraArea, true);
 		asignarRol(supervisor, "SUPERVISION_PRODUCCION");
 		asignarRol(supervisor, "RESPONSABLE_MANTENIMIENTO");
-		String operador = altaUsuario("solo-operacion", areaPruebas, true);
-		asignarRol(operador, "OPERACION");
-		String lineaPropia = alta("lineas", """
-				{"nombre":"Línea propia","areaId":"%s"}
-				""".formatted(areaPruebas)).path("id").asText();
+		RequestPostProcessor operador = usuarioDeArea("solo-operacion", areaPropia, "OPERACION");
+		RequestPostProcessor supervisorLocal = user("supervisor-area-orden");
 		RequestPostProcessor supervisorAjeno = user("supervisor-otra-area");
-		String lineaAjena = deserializar(enviarAlta("lineas", """
+		String lineaPropia = altaComo("lineas", """
+				{"nombre":"Línea propia","areaId":"%s"}
+				""".formatted(areaPropia), supervisorLocal).path("id").asText();
+		String lineaAjena = altaComo("lineas", """
 				{"nombre":"Línea ajena","areaId":"%s"}
-				""".formatted(otraArea), supervisorAjeno).andExpect(status().isCreated())).path("id").asText();
-		String propia = alta("ordenes-produccion", datosOrden("PROPIA", lineaPropia)).path("id").asText();
-		String ajena = deserializar(enviarAlta("ordenes-produccion", datosOrden("AJENA", lineaAjena), supervisorAjeno)
-				.andExpect(status().isCreated())).path("id").asText();
+				""".formatted(otraArea), supervisorAjeno).path("id").asText();
+		String propia = guardarOrdenProgramada(lineaPropia);
+		String ajena = guardarOrdenProgramada(lineaAjena);
+		String version = altaVersionParaOrden(true);
 		mvc.perform(get("/api/v1/ordenes-produccion").accept(MediaType.APPLICATION_JSON))
 				.andExpect(status().isUnauthorized());
-		mvc.perform(get("/api/v1/ordenes-produccion").with(user("solo-operacion")).param("size", "1"))
+		mvc.perform(get("/api/v1/ordenes-produccion").with(operador).param("size", "1"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.page.totalElements").value(1))
 				.andExpect(jsonPath("$.content[0].id").value(propia));
-		mvc.perform(get("/api/v1/ordenes-produccion/{id}", ajena).with(user("solo-operacion")))
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", ajena).with(operador))
 				.andExpect(status().isNotFound());
-		enviarAlta("ordenes-produccion", datosOrden("SIN-ROL", lineaPropia), user("solo-operacion"))
+		enviarAlta("ordenes-produccion", datosAltaOrden(areaPropia, version), operador)
 				.andExpect(status().isForbidden());
-		enviarAlta("ordenes-produccion", datosOrden("SIN-AREA", lineaAjena), user("operador"))
+		enviarAlta("ordenes-produccion", datosAltaOrden(otraArea, version), supervisorLocal)
 				.andExpect(status().isForbidden());
-		enviarAlta("ordenes-produccion", datosOrden("SIN-LINEA-VALIDA", UUID.randomUUID().toString()), user("operador"))
-				.andExpect(status().isConflict());
-		mvc.perform(put("/api/v1/ordenes-produccion/{id}", ajena).with(user("operador")).with(csrf())
-						.contentType(MediaType.APPLICATION_JSON).content(datosOrden("AJENA", lineaPropia)))
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorLocal).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(UUID.randomUUID().toString())))
+				.andExpect(status().isNotFound());
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", ajena).with(supervisorLocal).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(lineaPropia)))
 				.andExpect(status().isForbidden());
-		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(user("operador")).with(csrf())
-						.contentType(MediaType.APPLICATION_JSON).content(datosOrden("PROPIA", lineaAjena)))
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorLocal).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(lineaAjena)))
+				.andExpect(status().isForbidden());
+		String cuentaRegional = altaComo("usuarios", """
+				{"nombre":"Supervisor regional de órdenes","referenciaAutenticacion":"supervisor-regional-orden",
+				 "activo":true,"areasIds":["%s","%s"]}
+				""".formatted(areaPropia, otraArea), user("administrador")).path("id").asText();
+		asignarRol(cuentaRegional, "SUPERVISION_PRODUCCION");
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(user("supervisor-regional-orden")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(lineaAjena)))
 				.andExpect(status().isForbidden());
 
 		String avance = deserializar(enviarAlta("registros-produccion", """
 				{"lineaId":"%s","total":4}
-				""".formatted(lineaPropia), user("solo-operacion")).andExpect(status().isCreated())).path("id").asText();
-		mvc.perform(delete("/api/v1/registros-produccion/{id}", avance).with(user("solo-operacion")).with(csrf()))
+				""".formatted(lineaPropia), operador).andExpect(status().isCreated())).path("id").asText();
+		mvc.perform(delete("/api/v1/registros-produccion/{id}", avance).with(operador).with(csrf()))
 				.andExpect(status().isForbidden());
 
 		String parada = UUID.randomUUID().toString();
 		jdbc.update("INSERT INTO paradas (id, linea_id, orden_id) VALUES (?, ?, ?)",
 				UUID.fromString(parada), UUID.fromString(lineaPropia), UUID.fromString(ajena));
-		mvc.perform(get("/api/v1/paradas/{id}", parada).with(user("operador")))
+		mvc.perform(get("/api/v1/paradas/{id}", parada).with(supervisorLocal))
 				.andExpect(status().isNotFound());
 		enviarAlta("paradas", """
 				{"lineaId":"%s","ordenId":"%s"}
-				""".formatted(lineaPropia, ajena), user("operador")).andExpect(status().isForbidden());
+				""".formatted(lineaPropia, ajena), supervisorLocal).andExpect(status().isForbidden());
 	}
 
-	private static String datosOrden(String codigo, String linea) {
+	private String guardarOrdenProgramada(String linea) {
+		UUID id = UUID.randomUUID();
+		int filas = jdbc.update("""
+				INSERT INTO ordenes_produccion (id, codigo, area_id, linea_id, estado)
+				SELECT ?, ?, area_id, id, 'PROGRAMADA' FROM lineas WHERE id = ?
+				""", id, "PRUEBA-" + id, UUID.fromString(linea));
+		assertThat(filas).isEqualTo(1);
+		return id.toString();
+	}
+
+	private String altaVersionParaOrden(boolean productoActivo) throws Exception {
+		String producto = alta("productos", """
+				{"codigo":"%s","nombre":"Producto de orden de prueba","unidad":"ud","activo":%b}
+				""".formatted("PROD-ORDEN-" + UUID.randomUUID(), productoActivo)).path("id").asText();
+		return alta("versiones-producto", """
+				{"productoId":"%s","version":1}
+				""".formatted(producto)).path("id").asText();
+	}
+
+	private static String datosAltaOrden(String area, String version) {
 		return """
-				{"codigo":"%s","lineaId":"%s"}
-				""".formatted(codigo, linea);
+				{"areaId":"%s","versionId":"%s","cantidadObjetivo":12.5,"fechaObjetivo":"2026-12-15"}
+				""".formatted(area, version);
+	}
+
+	private static String datosTrasladoOrden(String linea) {
+		return """
+				{"lineaId":"%s"}
+				""".formatted(linea);
 	}
 
 	private String altaArea(String nombre) throws Exception {

@@ -39,6 +39,10 @@ public class OrdenProduccion extends BaseEntity {
     @Column(name = "estado", columnDefinition = "text")
     private String estado;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "area_id", nullable = false, foreignKey = @ForeignKey(name = "fk_ordenes_produccion_area_id"))
+    private Area area;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "linea_id", foreignKey = @ForeignKey(name = "fk_ordenes_produccion_linea_id"))
     private Linea linea;
