@@ -151,6 +151,7 @@ class OptifacotryApplicationTests {
 		assertThat(parada.path("creadoPor").asText()).isEqualTo(actor);
 		assertThat(parada.path("causaId").isNull()).isTrue();
 		assertThat(parada.path("activa").asBoolean()).isTrue();
+		assertThat(parada.path("duracionSegundos").isNull()).isTrue();
 		mvc.perform(get("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.activa").value(true));
 		enviarAlta("paradas", datos.replace("\"descripcion\":", "\"fin\":\"2026-01-01T11:00:00Z\",\"descripcion\":"), usuario)
@@ -176,6 +177,17 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isBadRequest());
 		enviarAlta("paradas", datos.replace("  Ruido anormal  ", "   "), usuario)
 				.andExpect(status().isBadRequest());
+		String urlReanudacion = "/api/v1/paradas/" + parada.path("id").asText() + "/reanudacion";
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T10:29:59Z\"}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activa").value(false))
+				.andExpect(jsonPath("$.duracionSegundos").value(1800));
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isConflict());
 	}
 
 	@Test

@@ -13,6 +13,7 @@ public record ParadaResponseDto(
     Instant fin,
     String descripcion,
     UUID creadoPor,
-    boolean activa
+    boolean activa,
+    Long duracionSegundos
 ) {
 }

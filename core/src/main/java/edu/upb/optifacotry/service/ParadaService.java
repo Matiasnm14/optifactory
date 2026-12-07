@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.ParadaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ReanudacionParadaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.ParadaResponseDto;
 import edu.upb.optifacotry.repository.entity.CausaParada;
 import edu.upb.optifacotry.repository.entity.Linea;
@@ -10,6 +11,7 @@ import edu.upb.optifacotry.repository.entity.Parada;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.ParadaRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
 import java.util.UUID;
+import java.time.Duration;
 
 @Service
 public class ParadaService {
@@ -79,11 +82,31 @@ public class ParadaService {
         if (!java.util.Objects.equals(request.fin(), entidad.getFin())) {
             throw new InvalidRequestException("La fecha de fin no se puede cambiar mediante esta operación.");
         }
+        if (entidad.getFin() != null && (request.inicio() == null || request.inicio().isAfter(entidad.getFin()))) {
+            throw new InvalidRequestException("El inicio debe ser anterior o igual al fin.");
+        }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
+    @Transactional
+    public ParadaResponseDto reanudar(UUID id, ReanudacionParadaRequestDto request) {
+        var actor = permisos.actorActual();
+        Parada parada = entidades.bloquear(Parada.class, id);
+        verificarAreas(parada, actor.areas());
+        if (parada.getFin() != null) {
+            throw new ConflictException("La parada ya fue reanudada.");
+        }
+        if (request.fin() == null || parada.getInicio() == null || request.fin().isBefore(parada.getInicio())) {
+            throw new InvalidRequestException("El fin debe ser posterior o igual al inicio de la parada.");
+        }
+        parada.setFin(request.fin());
+        repository.flush();
+        return toResponse(parada);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -134,7 +157,9 @@ public class ParadaService {
             entity.getFin(),
             entity.getDescripcion(),
             entidades.id(entity.getCreadoPor()),
-            entity.getFin() == null
+            entity.getFin() == null,
+            entity.getInicio() == null || entity.getFin() == null ? null
+                    : Duration.between(entity.getInicio(), entity.getFin()).getSeconds()
         );
     }
 }
