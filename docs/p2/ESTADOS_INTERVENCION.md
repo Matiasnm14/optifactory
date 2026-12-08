@@ -36,4 +36,10 @@ Una transición al mismo estado o a otro estado no indicado se rechaza. `COMPLET
 
 ## Alcance de esta definición
 
-El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas para que las operaciones posteriores reutilicen el mismo contrato. El CRUD existente todavía acepta texto libre y no aplica estas reglas ni registra automáticamente el historial; su adaptación, las validaciones de los datos y las transacciones corresponden a las issues #37, #38 y #39. Antes de aplicar restricciones a registros existentes, se debe revisar cómo tratar valores históricos nulos o distintos a estos códigos.
+El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas para que las operaciones posteriores reutilicen el mismo contrato. La issue #37 implementa el alta asignada y registra sus dos estados iniciales. El registro del trabajo y las transiciones posteriores corresponden a #38 y #39. Antes de aplicar restricciones a registros existentes, se debe revisar cómo tratar valores históricos nulos o distintos a estos códigos.
+
+## Alta y asignación
+
+`POST /api/v1/intervenciones` requiere `maquinaId`, `solicitudId`, `tecnicoId`, `prioridad` y `fechaObjetivo`. El técnico debe estar activo y ser visible en las áreas del usuario; la máquina también debe ser visible y corresponder a la máquina de la solicitud o de su parada. Si ambas relaciones existen, las dos deben corresponder. Los roles `MANTENIMIENTO` y `RESPONSABLE_MANTENIMIENTO` pueden realizar el alta dentro de su alcance.
+
+El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa: permite ajustar los datos de asignación dentro del alcance, pero no modifica el estado ni los datos de trabajo; para preservar esos valores deben incluirse como están registrados. Los flujos de trabajo y de cierre se implementarán en las issues correspondientes.
