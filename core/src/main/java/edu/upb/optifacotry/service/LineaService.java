@@ -6,6 +6,8 @@ import edu.upb.optifacotry.repository.entity.Area;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,14 +24,16 @@ import java.util.UUID;
 public class LineaService {
 
     private final LineaRepository repository;
+    private final OrdenProduccionRepository ordenes;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
     private final JsonMapper json;
 
-    public LineaService(LineaRepository repository, PermisosService permisos, EntidadesJpa entidades,
-                         AuditoriaCambioService auditoria, JsonMapper json) {
+    public LineaService(LineaRepository repository, OrdenProduccionRepository ordenes, PermisosService permisos,
+                         EntidadesJpa entidades, AuditoriaCambioService auditoria, JsonMapper json) {
         this.repository = repository;
+        this.ordenes = ordenes;
         this.permisos = permisos;
         this.entidades = entidades;
         this.auditoria = auditoria;
@@ -74,8 +78,12 @@ public class LineaService {
         Linea entidad = entidades.bloquear(Linea.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
+        UUID areaSolicitada = request.areaId();
+        AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(areaSolicitada));
+        if (!anterior.areaId().equals(areaSolicitada) && ordenes.existsByLinea_Id(id)) {
+            throw new ConflictException("No se puede cambiar el área de una línea con órdenes asignadas.");
+        }
         applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
         var respuesta = toResponse(entidad);
