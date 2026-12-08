@@ -1486,14 +1486,18 @@ class OptifacotryApplicationTests {
 		enviarAlta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor), inventario)
 				.andExpect(status().isConflict());
 
-		String otroProveedor = alta("proveedores", """
-				{"codigo":"%s","nombre":"Otro proveedor"}
-				""".formatted("PROV-" + UUID.randomUUID())).path("id").asText();
-		String otraAsociacion = alta("articulo-proveedores", datosAsociacion.formatted(articulo, otroProveedor))
-				.path("id").asText();
+		String otraReferencia = datosAsociacion.formatted(articulo, proveedor).replace("CH-001", "CH-200");
+		String otraAsociacion = alta("articulo-proveedores", otraReferencia).path("id").asText();
 		mvc.perform(put("/api/v1/articulo-proveedores/{id}", otraAsociacion).with(inventario).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosAsociacion.formatted(articulo, proveedor)))
 				.andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", otraAsociacion).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.referencia").value("CH-200"));
+
+		String sinReferencia = "{\"articuloId\":\"%s\",\"proveedorId\":\"%s\"}".formatted(articulo, proveedor);
+		alta("articulo-proveedores", sinReferencia);
+		enviarAlta("articulo-proveedores", sinReferencia, inventario).andExpect(status().isConflict());
 
 		enviarAlta("articulo-proveedores", "{\"articuloId\":\"%s\"}".formatted(articulo), inventario)
 				.andExpect(status().isBadRequest());
