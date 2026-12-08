@@ -32,7 +32,7 @@ $$;
 '@
     & $psql @psqlArgs -c $roleSql
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo autenticar como postgres o preparar el usuario optifactory_demo.' }
-    $databases = @('optifactory_demo_hu01')
+    $databases = @('optifactory_demo_hu01_v13')
     if (-not $SoloDemo) { $databases += @('optifactory_test_api', 'optifactory_test_hu01') }
     foreach ($database in $databases) {
         $databaseOwner = (& $psql @psqlArgs -A -t -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$database'")

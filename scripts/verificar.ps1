@@ -35,7 +35,7 @@ try {
         & $psql -X -v ON_ERROR_STOP=1 -h localhost -p 5432 -U optifactory_demo -d $database -c 'CREATE SCHEMA public AUTHORIZATION optifactory_demo'
         if ($LASTEXITCODE -ne 0) { throw "No se pudo preparar el esquema de $database." }
     }
-    Write-Host 'Ejecutando las pruebas contra bases locales separadas de optifactory_demo_hu01...'
+    Write-Host 'Ejecutando las pruebas contra bases locales separadas de optifactory_demo_hu01_v13...'
     # La demo puede mantener abierto el JAR de la API. Las pruebas no necesitan
     # volver a empaquetar el ejecutable, así que se omite solo ese paso Maven.
     & .\mvnw.cmd -B -ntp '-Dspring-boot.repackage.skip=true' verify

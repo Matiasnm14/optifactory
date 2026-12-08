@@ -23,7 +23,7 @@ try {
         try {
             $ErrorActionPreference = 'Continue'
             $env:PGPASSWORD = $dbPassword
-            $result = & $psql -X -A -t -v ON_ERROR_STOP=1 -h localhost -p 5432 -U optifactory_demo -d optifactory_demo_hu01 -c 'SELECT 1' 2>$null
+            $result = & $psql -X -A -t -v ON_ERROR_STOP=1 -h localhost -p 5432 -U optifactory_demo -d optifactory_demo_hu01_v13 -c 'SELECT 1' 2>$null
             $querySucceeded = $LASTEXITCODE -eq 0 -and [string]::Join('', @($result)).Trim() -eq '1'
             return $querySucceeded
         } finally {
@@ -39,7 +39,7 @@ try {
         & (Join-Path $PSScriptRoot 'preparar-postgres-local.ps1') -SoloDemo
         if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar PostgreSQL para la demo.' }
         if (-not (Test-DemoDatabaseConnection)) {
-            throw 'PostgreSQL se preparó, pero la aplicación no pudo conectarse a optifactory_demo_hu01.'
+            throw 'PostgreSQL se preparó, pero la aplicación no pudo conectarse a optifactory_demo_hu01_v13.'
         }
     }
 

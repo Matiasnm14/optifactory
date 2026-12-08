@@ -51,7 +51,7 @@ En **Linux / Bash**, pega:
 bash ./scripts/iniciar-demo-linux.sh
 ```
 
-La primera vez se prepara la base local. Windows te pedirá la contraseña que elegiste para `postgres`; Linux puede solicitar la contraseña de `sudo`. Si la base ya está preparada y el usuario de la aplicación conecta correctamente, no vuelve a pedirla. En los siguientes arranques pega el mismo comando. La base anterior `optifactory_demo`, si existe, queda intacta: la demo actual usa `optifactory_demo_hu01` para aplicar sin conflicto las migraciones V6/V7 del equipo y V11/V12 de HU-01; después de integrar #210 y #211, V8–V10 corresponderán a esos PR.
+La primera vez se prepara la base local. Windows te pedirá la contraseña que elegiste para `postgres`; Linux puede solicitar la contraseña de `sudo`. Si la base ya está preparada y el usuario de la aplicación conecta correctamente, no vuelve a pedirla. En los siguientes arranques pega el mismo comando. Las bases anteriores `optifactory_demo` y `optifactory_demo_hu01`, si existen, quedan intactas. La demo actual usa `optifactory_demo_hu01_v13`: aplica V10 de #211 y V13/V14 de HU-01; V11/V12 quedan reservadas para #210 cuando se integre. Esta base nueva evita reutilizar el historial Flyway de las migraciones antiguas de HU-01.
 
 El script instala las dependencias de la vista, la compila, empaqueta el backend y lo inicia. Al iniciar, la aplicación aplica las migraciones y carga los datos de ejemplo de HU-01. Cada compañero ejecuta el comando en su computadora: el código, las migraciones y los datos demo vienen del repo; la base PostgreSQL queda local en cada equipo. No se comparte una base de datos entre compañeros.
 
@@ -61,7 +61,7 @@ El programa usa estas credenciales locales para conectarse a la base. No son la 
 | --- | --- |
 | Host | `localhost` |
 | Puerto | `5432` |
-| Base | `optifactory_demo_hu01` |
+| Base | `optifactory_demo_hu01_v13` |
 | Usuario | `optifactory_demo` |
 | Contraseña | `demo-local-hu01` |
 
@@ -90,8 +90,8 @@ El contrato de aceptación, API, reglas y cobertura de subtareas está en [docs/
 Abre pgAdmin y selecciona **Add New Server**:
 
 1. En **General → Name**, escribe `Optifactory local`.
-2. En **Connection**, configura Host `localhost`, Port `5432`, Maintenance database `optifactory_demo_hu01`, Username `optifactory_demo` y Password `demo-local-hu01`.
-3. Pulsa **Save**. En el árbol, expande **Servers → Optifactory local → Databases → optifactory_demo_hu01 → Schemas → public → Tables**.
+2. En **Connection**, configura Host `localhost`, Port `5432`, Maintenance database `optifactory_demo_hu01_v13`, Username `optifactory_demo` y Password `demo-local-hu01`.
+3. Pulsa **Save**. En el árbol, expande **Servers → Optifactory local → Databases → optifactory_demo_hu01_v13 → Schemas → public → Tables**.
 
 Las tablas clave incluyen `lineas`, `areas`, `historial_estados_operativos`, `ordenes_produccion`, `fuentes_integracion`, `mensajes_recibidos`, `usuarios` y `usuario_roles`. Para ver los registros, abre **Tools → Query Tool** y ejecuta, por ejemplo:
 
@@ -118,7 +118,7 @@ En la terminal donde ejecutaste el script de inicio de tu sistema, pulsa `Ctrl+C
 - **No se encuentra `psql.exe`:** vuelve a ejecutar el instalador de PostgreSQL y confirma que esté seleccionado **Command Line Tools**.
 - **No se puede conectar como `postgres`:** el script solicita la contraseña creada durante la instalación. No es la contraseña de pgAdmin ni la del usuario `optifactory_demo`.
 - **El puerto 5432 está ocupado o el servicio no inicia:** revisa el servicio `postgresql-x64-18` en Servicios de Windows antes de arrancar la demo.
-- **No se puede conectar a `optifactory_demo_hu01`:** confirma que el servidor esté `Running` y vuelve a ejecutar el comando único. Si solicita la contraseña, escribe la de `postgres`.
+- **No se puede conectar a `optifactory_demo_hu01_v13`:** confirma que el servidor esté `Running` y vuelve a ejecutar el comando único. Si solicita la contraseña, escribe la de `postgres`.
 - **El puerto 8080 está ocupado:** cierra la instancia anterior de Optifactory con `Ctrl+C` en su terminal.
 - **Falla Maven por descarga o red:** vuelve a ejecutar el comando de inicio cuando haya conexión a Internet; no reinstales PostgreSQL.
 - **pgAdmin no abre:** es independiente del servidor y de la aplicación; la demo puede ejecutarse sin pgAdmin.
@@ -136,7 +136,7 @@ Las pruebas no son necesarias para usar la demo. En Windows, si quieres ejecutar
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\preparar-postgres-local.ps1"
 ```
 
-Después ejecuta la verificación. Usa bases separadas de `optifactory_demo_hu01`; **borra y recrea sus esquemas**. No guardes ahí datos que quieras conservar.
+Después ejecuta la verificación. Usa bases separadas de `optifactory_demo_hu01_v13`; **borra y recrea sus esquemas**. No guardes ahí datos que quieras conservar.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\verificar.ps1"
