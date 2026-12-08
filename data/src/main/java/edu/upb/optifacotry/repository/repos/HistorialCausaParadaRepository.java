@@ -24,11 +24,13 @@ public interface HistorialCausaParadaRepository extends JpaRepository<HistorialC
             var lineaMaquinaParada = maquinaParada.join("linea", JoinType.LEFT);
             var areaLineaMaquinaParada = lineaMaquinaParada.join("area", JoinType.LEFT);
             var ordenParada = parada.join("orden", JoinType.LEFT);
+            var areaOrdenParada = ordenParada.join("area", JoinType.LEFT);
             var lineaOrdenParada = ordenParada.join("linea", JoinType.LEFT);
             var areaLineaOrdenParada = lineaOrdenParada.join("area", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
                     AmbitoConsulta.area(areaLineaParada.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaParada.get("id"), areas),
+                    AmbitoConsulta.area(areaOrdenParada.get("id"), areas),
                     AmbitoConsulta.area(areaLineaOrdenParada.get("id"), areas));
         };
     }
