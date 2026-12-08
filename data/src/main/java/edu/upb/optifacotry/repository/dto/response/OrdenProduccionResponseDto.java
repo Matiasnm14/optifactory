@@ -13,6 +13,7 @@ public record OrdenProduccionResponseDto(
     String prioridad,
     LocalDate fechaObjetivo,
     String estado,
+    UUID areaId,
     UUID lineaId,
     UUID turnoId,
     Instant inicioProgramado,

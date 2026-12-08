@@ -167,11 +167,13 @@ public class ParadaService {
             var lineaMaquina = maquina == null ? null : maquina.getLinea();
             var areaLineaMaquina = lineaMaquina == null ? null : lineaMaquina.getArea();
             var orden = entidad.getOrden();
+            var areaOrden = orden == null ? null : orden.getArea();
             var lineaOrden = orden == null ? null : orden.getLinea();
             var areaLineaOrden = lineaOrden == null ? null : lineaOrden.getArea();
             return AmbitoAreas.presentes(
                     entidades.id(areaLinea),
                     entidades.id(areaLineaMaquina),
+                    entidades.id(areaOrden),
                     entidades.id(areaLineaOrden));
         });
     }

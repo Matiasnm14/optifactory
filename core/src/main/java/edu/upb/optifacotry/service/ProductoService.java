@@ -19,10 +19,13 @@ public class ProductoService {
 
     private final ProductoRepository repository;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
-    public ProductoService(ProductoRepository repository, EntidadesJpa entidades) {
+    public ProductoService(ProductoRepository repository, EntidadesJpa entidades,
+                                AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
@@ -45,25 +48,32 @@ public class ProductoService {
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("productos", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public ProductoResponseDto update(UUID id, ProductoRequestDto request) {
         Producto entidad = entidades.bloquear(Producto.class, id);
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("productos", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public void delete(UUID id) {
         Producto entidad = entidades.bloquear(Producto.class, id);
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("productos", id, "ELIMINAR", anterior, null);
     }
 
     private void applyRequest(ProductoRequestDto request, Producto entity) {

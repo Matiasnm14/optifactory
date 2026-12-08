@@ -1,7 +1,9 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.PersonaRequestDto;
+import edu.upb.optifacotry.repository.dto.response.DisponibilidadPersonalResponseDto;
 import edu.upb.optifacotry.repository.dto.response.PersonaResponseDto;
+import edu.upb.optifacotry.service.DisponibilidadPersonalService;
 import edu.upb.optifacotry.service.PersonaService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -15,10 +17,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.NO_CONTENT;
@@ -28,9 +32,11 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class PersonaController {
 
     private final PersonaService service;
+    private final DisponibilidadPersonalService disponibilidad;
 
-    public PersonaController(PersonaService service) {
+    public PersonaController(PersonaService service, DisponibilidadPersonalService disponibilidad) {
         this.service = service;
+        this.disponibilidad = disponibilidad;
     }
 
     @GetMapping
@@ -41,6 +47,12 @@ public class PersonaController {
     @GetMapping("/{id}")
     public PersonaResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/disponibilidad")
+    public DisponibilidadPersonalResponseDto consultarDisponibilidad(
+            @PathVariable UUID id, @RequestParam Instant desde, @RequestParam Instant hasta) {
+        return disponibilidad.consultar(id, desde, hasta);
     }
 
     @PostMapping

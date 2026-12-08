@@ -1,5 +1,7 @@
 package edu.upb.optifacotry.repository.dto.request;
 
+import jakarta.validation.constraints.PositiveOrZero;
+
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -10,7 +12,7 @@ public record LineaRequestDto(
     BigDecimal capacidad,
     String unidadCapacidad,
     String periodoCapacidad,
-    Integer dotacionMinima,
+    @PositiveOrZero Integer dotacionMinima,
     Boolean activo
 ) {
 }

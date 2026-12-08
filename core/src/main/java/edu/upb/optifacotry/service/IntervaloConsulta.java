@@ -17,6 +17,10 @@ record IntervaloConsulta(Instant desde, Instant hasta) {
         return redondearHaciaArriba(desde);
     }
 
+    Instant desdeExclusivo() {
+        return desde == null ? null : desde.truncatedTo(ChronoUnit.MICROS);
+    }
+
     Instant hastaExclusivo() {
         return redondearHaciaArriba(hasta);
     }

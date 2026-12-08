@@ -1,7 +1,10 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.LineaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.RequisitosPersonalRequestDto;
 import edu.upb.optifacotry.repository.dto.response.LineaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RequisitosPersonalResponseDto;
+import edu.upb.optifacotry.service.CapacitacionRequeridaLineaService;
 import edu.upb.optifacotry.service.LineaService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -28,9 +31,11 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class LineaController {
 
     private final LineaService service;
+    private final CapacitacionRequeridaLineaService requisitosPersonal;
 
-    public LineaController(LineaService service) {
+    public LineaController(LineaService service, CapacitacionRequeridaLineaService requisitosPersonal) {
         this.service = service;
+        this.requisitosPersonal = requisitosPersonal;
     }
 
     @GetMapping
@@ -41,6 +46,17 @@ public class LineaController {
     @GetMapping("/{id}")
     public LineaResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/requisitos-personal")
+    public RequisitosPersonalResponseDto consultarRequisitosPersonal(@PathVariable UUID id) {
+        return requisitosPersonal.consultarPorLinea(id);
+    }
+
+    @PutMapping("/{id}/requisitos-personal")
+    public RequisitosPersonalResponseDto actualizarRequisitosPersonal(
+            @PathVariable UUID id, @Valid @RequestBody RequisitosPersonalRequestDto request) {
+        return requisitosPersonal.actualizarPorLinea(id, request);
     }
 
     @PostMapping

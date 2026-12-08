@@ -12,6 +12,28 @@ import java.util.UUID;
 public interface SuspensionActividadRepository extends JpaRepository<SuspensionActividad, UUID>,
         JpaSpecificationExecutor<SuspensionActividad> {
 
+    boolean existsByReporte_IdAndReanudadoEnIsNull(UUID reporteId);
+
+    static Specification<SuspensionActividad> delReporte(UUID reporteId) {
+        return (raiz, consulta, criterios) -> criterios.equal(raiz.get("reporte").get("id"), reporteId);
+    }
+
+    static Specification<SuspensionActividad> activaEn(UUID reporteId, UUID areaId, UUID lineaId, UUID operacionId) {
+        return delReporte(reporteId).and((raiz, consulta, criterios) -> {
+            var vigente = criterios.isNull(raiz.get("reanudadoEn"));
+            var operacion = raiz.get("operacionOrden");
+            var linea = raiz.get("linea");
+            if (operacionId != null) {
+                return criterios.and(vigente, criterios.equal(operacion.get("id"), operacionId));
+            }
+            if (lineaId != null) {
+                return criterios.and(vigente, operacion.isNull(), criterios.equal(linea.get("id"), lineaId));
+            }
+            return criterios.and(vigente, operacion.isNull(), linea.isNull(),
+                    criterios.equal(raiz.get("area").get("id"), areaId));
+        });
+    }
+
     static Specification<SuspensionActividad> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

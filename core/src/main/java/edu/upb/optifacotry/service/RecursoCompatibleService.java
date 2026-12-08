@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleRequestDto;
+import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleUpdateDto;
 import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Maquina;
@@ -27,20 +28,26 @@ public class RecursoCompatibleService {
     private final RecursoCompatibleRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
     public RecursoCompatibleService(RecursoCompatibleRepository repository,
                                     PermisosService permisos,
-                                    EntidadesJpa entidades) {
+                                    EntidadesJpa entidades,
+                                    AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<RecursoCompatibleResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                RecursoCompatibleRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<RecursoCompatibleResponseDto> findAll(UUID operacionId, Pageable pageable) {
+        var filtro = RecursoCompatibleRepository.visibles(permisos.actorActual().areas());
+        if (operacionId != null) {
+            filtro = filtro.and(RecursoCompatibleRepository.deOperacion(operacionId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -61,19 +68,23 @@ public class RecursoCompatibleService {
         verificarAreas(entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        validarAsignacion(toResponse(guardada));
+        var respuesta = toResponse(guardada);
+        validarAsignacion(respuesta);
         verificarAreas(guardada, actor.areas());
-        return toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
-    public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleRequestDto request) {
+    public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleUpdateDto request) {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
-        applyRequest(request, entidad);
+        UUID operacionId = request.operacionId() == null ? anterior.operacionId() : request.operacionId();
+        applyRequest(new RecursoCompatibleRequestDto(operacionId, request.lineaId(), request.maquinaId(),
+                request.capacidadCantidad(), request.capacidadUnidad(), request.capacidadPeriodoSegundos()), entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
@@ -84,7 +95,8 @@ public class RecursoCompatibleService {
             validarAsignacion(respuesta);
             verificarAreas(entidad, actor.areas());
         }
-        return toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -93,8 +105,10 @@ public class RecursoCompatibleService {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ELIMINAR", anterior, null);
     }
 
     private void verificarAreas(RecursoCompatible entidad, Set<UUID> areas) {
@@ -109,6 +123,10 @@ public class RecursoCompatibleService {
     }
 
     void applyRequest(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
+        if (request.lineaId() == null && request.maquinaId() == null) {
+            throw new InvalidRequestException("Indica una línea o una máquina compatible.");
+        }
+
         boolean sinCapacidad = request.capacidadCantidad() == null && request.capacidadUnidad() == null
                 && request.capacidadPeriodoSegundos() == null;
         if (!sinCapacidad && (request.capacidadCantidad() == null || request.capacidadCantidad().signum() <= 0

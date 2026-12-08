@@ -16,6 +16,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
@@ -26,17 +28,20 @@ public class AccionSeguridadService {
     private final ReporteSeguridadRepository reportes;
     private final UsuarioRepository usuarios;
     private final AccionSeguridadRepository repository;
+    private final AuditoriaSeguridad auditoria;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public AccionSeguridadService(AccionSeguridadRepository repository,
                                   ReporteSeguridadRepository reportes,
                                   UsuarioRepository usuarios,
+                                  AuditoriaSeguridad auditoria,
                                   PermisosService permisos,
                                   EntidadesJpa entidades) {
         this.repository = repository;
         this.reportes = reportes;
         this.usuarios = usuarios;
+        this.auditoria = auditoria;
         this.permisos = permisos;
         this.entidades = entidades;
     }
@@ -65,7 +70,10 @@ public class AccionSeguridadService {
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         completarEscritura(request, entidad);
-        var guardada = repository.saveAndFlush(entidad);
+        var guardada = repository.save(entidad);
+        auditoria.registrarAsignacion(guardada.getId(), entidades.referencia(Usuario.class, actor.usuarioId()),
+                Instant.now().truncatedTo(ChronoUnit.MICROS));
+        repository.flush();
         entidades.refrescar(guardada);
         return toResponse(guardada);
     }

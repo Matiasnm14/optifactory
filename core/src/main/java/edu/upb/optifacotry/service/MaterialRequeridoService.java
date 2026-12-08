@@ -20,16 +20,22 @@ public class MaterialRequeridoService {
 
     private final MaterialRequeridoRepository repository;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
-    public MaterialRequeridoService(MaterialRequeridoRepository repository, EntidadesJpa entidades) {
+    public MaterialRequeridoService(MaterialRequeridoRepository repository, EntidadesJpa entidades,
+                                AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
     @Transactional(readOnly = true)
-    public Page<MaterialRequeridoResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(pageable).map(this::toResponse);
+    public Page<MaterialRequeridoResponseDto> findAll(UUID operacionId, Pageable pageable) {
+        var materiales = operacionId == null
+                ? repository.findAll(pageable)
+                : repository.findByOperacion_Id(operacionId, pageable);
+        return materiales.map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
@@ -46,25 +52,32 @@ public class MaterialRequeridoService {
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("materiales_requeridos", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public MaterialRequeridoResponseDto update(UUID id, MaterialRequeridoRequestDto request) {
         MaterialRequerido entidad = entidades.bloquear(MaterialRequerido.class, id);
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("materiales_requeridos", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public void delete(UUID id) {
         MaterialRequerido entidad = entidades.bloquear(MaterialRequerido.class, id);
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("materiales_requeridos", id, "ELIMINAR", anterior, null);
     }
 
     private void applyRequest(MaterialRequeridoRequestDto request, MaterialRequerido entity) {

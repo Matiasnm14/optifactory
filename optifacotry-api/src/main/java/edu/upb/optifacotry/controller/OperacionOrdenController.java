@@ -2,6 +2,8 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.OperacionOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.OperacionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RequisitosPersonalResponseDto;
+import edu.upb.optifacotry.service.CapacitacionRequeridaLineaService;
 import edu.upb.optifacotry.service.OperacionOrdenService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -28,9 +30,11 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class OperacionOrdenController {
 
     private final OperacionOrdenService service;
+    private final CapacitacionRequeridaLineaService requisitosPersonal;
 
-    public OperacionOrdenController(OperacionOrdenService service) {
+    public OperacionOrdenController(OperacionOrdenService service, CapacitacionRequeridaLineaService requisitosPersonal) {
         this.service = service;
+        this.requisitosPersonal = requisitosPersonal;
     }
 
     @GetMapping
@@ -41,6 +45,11 @@ public class OperacionOrdenController {
     @GetMapping("/{id}")
     public OperacionOrdenResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/requisitos-personal")
+    public RequisitosPersonalResponseDto consultarRequisitosPersonal(@PathVariable UUID id) {
+        return requisitosPersonal.consultarPorOperacion(id);
     }
 
     @PostMapping

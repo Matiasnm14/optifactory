@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.AuditoriaCambioRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Instant;
@@ -18,7 +19,8 @@ class AuditoriaCambioServiceTest {
     @Test
     void registraResponsableFechaEHistorialDeLaEntidad() {
         AuditoriaCambioRepository repository = mock(AuditoriaCambioRepository.class);
-        AuditoriaCambioService service = new AuditoriaCambioService(repository, mock(EntidadesJpa.class));
+        AuditoriaCambioService service = new AuditoriaCambioService(repository, mock(EntidadesJpa.class),
+                mock(PermisosService.class), JsonMapper.builder().build());
         Usuario actor = new Usuario();
         UUID id = UUID.randomUUID();
         var anterior = JsonNodeFactory.instance.objectNode().put("activo", true);
