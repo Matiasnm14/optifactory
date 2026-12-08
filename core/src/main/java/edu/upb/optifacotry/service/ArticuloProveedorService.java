@@ -20,10 +20,13 @@ public class ArticuloProveedorService {
 
     private final ArticuloProveedorRepository repository;
     private final EntidadesJpa entidades;
+    private final AuditoriaCambioService auditoria;
 
-    public ArticuloProveedorService(ArticuloProveedorRepository repository, EntidadesJpa entidades) {
+    public ArticuloProveedorService(ArticuloProveedorRepository repository, EntidadesJpa entidades,
+                                    AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.entidades = entidades;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -46,25 +49,32 @@ public class ArticuloProveedorService {
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
-        return toResponse(guardada);
+        var respuesta = toResponse(guardada);
+        auditoria.auditarCambioDeCatalogo("articulo_proveedores", respuesta.id(), "CREAR", null, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public ArticuloProveedorResponseDto update(UUID id, ArticuloProveedorRequestDto request) {
         ArticuloProveedor entidad = entidades.bloquear(ArticuloProveedor.class, id);
+        var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var respuesta = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("articulo_proveedores", id, "ACTUALIZAR", anterior, respuesta);
+        return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public void delete(UUID id) {
         ArticuloProveedor entidad = entidades.bloquear(ArticuloProveedor.class, id);
+        var anterior = toResponse(entidad);
         repository.delete(entidad);
         repository.flush();
+        auditoria.auditarCambioDeCatalogo("articulo_proveedores", id, "ELIMINAR", anterior, null);
     }
 
     private void applyRequest(ArticuloProveedorRequestDto request, ArticuloProveedor entity) {
