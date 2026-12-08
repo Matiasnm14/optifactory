@@ -31,6 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -1635,6 +1636,168 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.nombre").value("Pieza"))
 				.andExpect(jsonPath("$.unidad").value("ud"))
 				.andExpect(jsonPath("$.activo").value(true));
+	}
+
+	@Test
+	void conservaProveedoresYReferenciasAnterioresAlEditarYEliminarElVinculo() throws Exception {
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("HIST-ART-" + UUID.randomUUID())).path("id").asText();
+		String datosProveedor = "{\"codigo\":\"%s\",\"nombre\":\"%s\"}";
+		String original = alta("proveedores", datosProveedor.formatted("HIST-PROV-" + UUID.randomUUID(), "Aceros"))
+				.path("id").asText();
+		String reemplazo = alta("proveedores", datosProveedor.formatted("HIST-PROV-" + UUID.randomUUID(), "Metales"))
+				.path("id").asText();
+		String datosVinculo = "{\"articuloId\":\"%s\",\"proveedorId\":\"%s\",\"referencia\":\"%s\"}";
+		String id = alta("articulo-proveedores", datosVinculo.formatted(articulo, original, "CH-001"))
+				.path("id").asText();
+
+		String ruta = "/api/v1/articulo-proveedores/{id}";
+		mvc.perform(put(ruta, id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosVinculo.formatted(articulo, UUID.randomUUID(), "INVALIDA")))
+				.andExpect(status().isConflict());
+		mvc.perform(put(ruta, id).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosVinculo.formatted(articulo, reemplazo, "CH-200")))
+				.andExpect(status().isOk());
+		mvc.perform(delete(ruta, id).with(user("operador")).with(csrf()))
+				.andExpect(status().isNoContent());
+
+		record Entrada(String accion, String proveedorAnterior, String referenciaAnterior,
+					   String proveedorNuevo, String referenciaNueva) {}
+		UUID actor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId();
+		var historial = jdbc.query("""
+				SELECT accion, valores_anteriores ->> 'proveedorId', valores_anteriores ->> 'referencia',
+				       valores_nuevos ->> 'proveedorId', valores_nuevos ->> 'referencia'
+				FROM auditoria_cambios
+				WHERE entidad = 'articulo_proveedores' AND registro_id = ? AND usuario_id = ?
+				  AND ocurrido_en IS NOT NULL
+				  AND coalesce(valores_anteriores ->> 'articuloId', valores_nuevos ->> 'articuloId') = ?
+				""", (fila, numero) -> new Entrada(fila.getString(1), fila.getString(2), fila.getString(3),
+				fila.getString(4), fila.getString(5)), UUID.fromString(id), actor, articulo);
+		assertThat(historial).containsExactlyInAnyOrder(
+				new Entrada("CREAR", null, null, original, "CH-001"),
+				new Entrada("ACTUALIZAR", original, "CH-001", reemplazo, "CH-200"),
+				new Entrada("ELIMINAR", reemplazo, "CH-200", null, null));
+	}
+
+	@Test
+	void editaYDesactivaArticulosYProveedoresSinPerderSuAsociacion() throws Exception {
+		var articuloDatos = jsonMapper.createObjectNode().put("codigo", "ACT-ART-" + UUID.randomUUID())
+				.put("nombre", "Chapa").put("categoria", "Materia prima").put("unidad", "kg")
+				.put("requiereLote", true).put("activo", true);
+		var proveedorDatos = jsonMapper.createObjectNode().put("codigo", "ACT-PROV-" + UUID.randomUUID())
+				.put("nombre", "Aceros").put("activo", true);
+		String articulo = alta("articulos", articuloDatos.toString()).path("id").asText();
+		String proveedor = alta("proveedores", proveedorDatos.toString()).path("id").asText();
+		String asociacion = alta("articulo-proveedores", """
+				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
+				""".formatted(articulo, proveedor)).path("id").asText();
+
+		articuloDatos.remove("requiereLote");
+		record Caso(String recurso, String id, ObjectNode datos) {}
+		for (var caso : List.of(new Caso("articulos", articulo, articuloDatos),
+				new Caso("proveedores", proveedor, proveedorDatos))) {
+			String ruta = "/api/v1/" + caso.recurso() + "/{id}";
+			caso.datos().put("nombre", "Nombre actualizado");
+			caso.datos().remove("activo");
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.nombre").value("Nombre actualizado"))
+					.andExpect(jsonPath("$.activo").value(true));
+
+			caso.datos().put("activo", false);
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.activo").value(false));
+
+			caso.datos().remove("activo");
+			mvc.perform(put(ruta, caso.id()).with(user("operador")).with(csrf())
+							.contentType(MediaType.APPLICATION_JSON).content(caso.datos().toString()))
+					.andExpect(status().isOk());
+			mvc.perform(get(ruta, caso.id()).with(user("operador")))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.activo").value(false));
+
+			assertThat(jdbc.queryForObject("""
+					SELECT count(*) FROM auditoria_cambios
+					WHERE entidad = ? AND registro_id = ? AND accion = 'ACTUALIZAR'
+					  AND valores_anteriores ->> 'activo' = 'true' AND valores_nuevos ->> 'activo' = 'false'
+					""", Long.class, caso.recurso(), UUID.fromString(caso.id()))).isEqualTo(1L);
+		}
+
+		mvc.perform(get("/api/v1/articulos/{id}", articulo).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.requiereLote").value(true));
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(user("operador")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.articuloId").value(articulo))
+				.andExpect(jsonPath("$.proveedorId").value(proveedor))
+				.andExpect(jsonPath("$.referencia").value("CH-001"));
+	}
+
+	@Test
+	void registraProveedorYLoAsociaConUnArticuloExistente() throws Exception {
+		String codigo = "PROV-" + UUID.randomUUID();
+		var inventario = user("operador");
+		String datosProveedor = "{\"codigo\":\"%s\",\"nombre\":\"Aceros del Norte\"}".formatted(codigo);
+		String proveedor = alta("proveedores", datosProveedor).path("id").asText();
+		mvc.perform(get("/api/v1/proveedores/{id}", proveedor).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(codigo))
+				.andExpect(jsonPath("$.nombre").value("Aceros del Norte"))
+				.andExpect(jsonPath("$.activo").value(true));
+		enviarAlta("proveedores", datosProveedor, inventario).andExpect(status().isConflict());
+		enviarAlta("proveedores", "{\"nombre\":\"Aceros del Norte\"}", inventario).andExpect(status().isBadRequest());
+		enviarAlta("proveedores", "{\"codigo\":\"%s-A\",\"nombre\":\" \"}".formatted(codigo), inventario)
+				.andExpect(status().isBadRequest());
+
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Chapa","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("CHAPA-" + UUID.randomUUID())).path("id").asText();
+		mvc.perform(get("/api/v1/articulos/{id}", articulo).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.activo").value(true))
+				.andExpect(jsonPath("$.requiereLote").value(false));
+		String datosAsociacion = """
+				{"articuloId":"%s","proveedorId":"%s","referencia":"CH-001"}
+				""";
+		String asociacion = alta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor))
+				.path("id").asText();
+		enviarAlta("articulo-proveedores", datosAsociacion.formatted(articulo, proveedor), inventario)
+				.andExpect(status().isConflict());
+
+		String otraReferencia = datosAsociacion.formatted(articulo, proveedor).replace("CH-001", "CH-200");
+		String otraAsociacion = alta("articulo-proveedores", otraReferencia).path("id").asText();
+		mvc.perform(put("/api/v1/articulo-proveedores/{id}", otraAsociacion).with(inventario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosAsociacion.formatted(articulo, proveedor)))
+				.andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", otraAsociacion).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.referencia").value("CH-200"));
+
+		String sinReferencia = "{\"articuloId\":\"%s\",\"proveedorId\":\"%s\"}".formatted(articulo, proveedor);
+		alta("articulo-proveedores", sinReferencia);
+		enviarAlta("articulo-proveedores", sinReferencia, inventario).andExpect(status().isConflict());
+
+		enviarAlta("articulo-proveedores", "{\"articuloId\":\"%s\"}".formatted(articulo), inventario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("articulo-proveedores", "{\"proveedorId\":\"%s\"}".formatted(proveedor), inventario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("articulo-proveedores", datosAsociacion.formatted(articulo, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/articulo-proveedores/{id}", asociacion).with(inventario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"articuloId\":\"%s\"}".formatted(articulo)))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/articulo-proveedores/{id}", asociacion).with(inventario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.articuloId").value(articulo))
+				.andExpect(jsonPath("$.proveedorId").value(proveedor))
+				.andExpect(jsonPath("$.referencia").value("CH-001"));
 	}
 
 	@Test
