@@ -40,7 +40,7 @@ class OrdenProduccionMigracionTests {
                     UUID.randomUUID(), codigo, linea);
         }
 
-        migrar(esquema, "8");
+        migrar(esquema, "10");
 
         assertThat(jdbc.queryForObject("SELECT area_id FROM ordenes_produccion WHERE id = ?", UUID.class, orden))
                 .isEqualTo(area);
@@ -57,7 +57,7 @@ class OrdenProduccionMigracionTests {
     @Test
     void arrancaEnUnoYAdmiteBorradoresSinLineaEnUnaBaseNueva() {
         String esquema = "ordenes_base_nueva";
-        migrar(esquema, "8");
+        migrar(esquema, "10");
         var jdbc = jdbc(esquema);
         UUID area = UUID.randomUUID();
         UUID orden = UUID.randomUUID();
@@ -82,7 +82,7 @@ class OrdenProduccionMigracionTests {
         jdbc.update("INSERT INTO ordenes_produccion (id, codigo, linea_id) VALUES (?, ?, ?)",
                 UUID.randomUUID(), "SIN-AREA", linea);
 
-        assertThatThrownBy(() -> migrar(esquema, "8"))
+        assertThatThrownBy(() -> migrar(esquema, "10"))
                 .isInstanceOf(FlywayException.class)
                 .hasRootCauseInstanceOf(SQLException.class)
                 .hasStackTraceContaining("No se puede inferir el área de todas las órdenes de producción existentes.");

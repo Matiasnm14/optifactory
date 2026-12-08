@@ -23,7 +23,7 @@ BEGIN
             ERRCODE = '23502',
             MESSAGE = 'No se puede inferir el área de todas las órdenes de producción existentes.',
             DETAIL = format('%s órdenes no tienen una línea con área.', ordenes_sin_area),
-            HINT = 'Asigne a esas órdenes una línea con área antes de volver a ejecutar V8.';
+            HINT = 'Asigne a esas órdenes una línea con área antes de volver a ejecutar V10.';
     END IF;
 END;
 $$;
@@ -60,7 +60,7 @@ BEGIN
         RAISE EXCEPTION USING
             ERRCODE = '22003',
             MESSAGE = 'La secuencia de folios de producción no tiene números disponibles.',
-            HINT = 'Revise el folio OP-9223372036854775807 antes de volver a ejecutar V8.';
+            HINT = 'Revise el folio OP-9223372036854775807 antes de volver a ejecutar V10.';
     ELSIF mayor_numero IS NOT NULL THEN
         PERFORM setval('ordenes_produccion_codigo_seq', mayor_numero, true);
     END IF;
