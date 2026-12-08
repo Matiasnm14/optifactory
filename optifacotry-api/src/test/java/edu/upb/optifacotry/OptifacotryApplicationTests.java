@@ -219,6 +219,172 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void operarioRegistraParadaYUnaEdicionIncompletaNoImpideReanudarla() throws Exception {
+		String area = altaArea("Área de parada operativa");
+		String areaAjena = altaArea("Área ajena a parada operativa");
+		var supervisor = usuarioDeArea("supervisor-parada-" + UUID.randomUUID(), area, "SUPERVISION_PRODUCCION");
+		var responsable = usuarioDeArea("responsable-parada-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "operacion-parada-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "OPERACION");
+		var operario = user(identidad);
+		var operarioAjeno = usuarioDeArea("operacion-ajena-" + UUID.randomUUID(), areaAjena, "OPERACION");
+		var sinRol = usuarioDeArea("personal-parada-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea operativa","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("OP-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:30:00Z","descripcion":"Detenida"}
+				""".formatted(maquina, linea);
+		enviarAlta("paradas", datos, operarioAjeno).andExpect(status().isForbidden());
+		enviarAlta("paradas", datos, sinRol).andExpect(status().isForbidden());
+		JsonNode creada = altaComo("paradas", datos, operario);
+		assertThat(creada.path("creadoPor").asText()).isEqualTo(actor);
+		String id = creada.path("id").asText();
+		mvc.perform(put("/api/v1/paradas/{id}", id).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"lineaId":"%s","descripcion":"Descripción nueva"}
+						""".formatted(linea)))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/paradas/{id}", id).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.maquinaId").value(maquina))
+				.andExpect(jsonPath("$.inicio").value("2026-01-01T10:30:00Z"))
+				.andExpect(jsonPath("$.descripcion").value("Detenida"));
+		mvc.perform(post("/api/v1/paradas/{id}/reanudacion", id).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.duracionSegundos").value(1800));
+	}
+
+	@Test
+	void defineDatosDeParadaConResponsableYUnaCausaOpcional() throws Exception {
+		String area = altaArea("Área de paradas");
+		String identidad = "parada-operador-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "SUPERVISION_PRODUCCION");
+		asignarRol(actor, "RESPONSABLE_MANTENIMIENTO");
+		RequestPostProcessor usuario = user(identidad);
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de parada","areaId":"%s","activo":true}
+				""".formatted(area), usuario).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("PAR-" + UUID.randomUUID(), linea), usuario).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, altaVersionParaOrden(true)), usuario)
+				.path("id").asText();
+		String otroUsuario = altaUsuario("parada-otro-" + UUID.randomUUID(), area, true);
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","ordenId":"%s",
+				 "inicio":"2026-01-01T10:30:00Z","descripcion":"  Ruido anormal  ","creadoPor":"%s"}
+				""".formatted(maquina, linea, orden, otroUsuario);
+		JsonNode parada = altaComo("paradas", datos, usuario);
+		assertThat(parada.path("maquinaId").asText()).isEqualTo(maquina);
+		assertThat(parada.path("ordenId").asText()).isEqualTo(orden);
+		assertThat(Instant.parse(parada.path("inicio").asText())).isEqualTo(Instant.parse("2026-01-01T10:30:00Z"));
+		assertThat(parada.path("descripcion").asText()).isEqualTo("Ruido anormal");
+		assertThat(parada.path("creadoPor").asText()).isEqualTo(actor);
+		assertThat(parada.path("causaId").isNull()).isTrue();
+		assertThat(parada.path("activa").asBoolean()).isTrue();
+		assertThat(parada.path("duracionSegundos").isNull()).isTrue();
+		mvc.perform(get("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activa").value(true));
+		enviarAlta("paradas", datos.replace("\"descripcion\":", "\"fin\":\"2026-01-01T11:00:00Z\",\"descripcion\":"), usuario)
+				.andExpect(status().isBadRequest());
+		mvc.perform(put("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datos.replace("\"descripcion\":", "\"fin\":\"2026-01-01T11:00:00Z\",\"descripcion\":")))
+				.andExpect(status().isBadRequest());
+
+		UUID causa = UUID.randomUUID();
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)",
+				causa, "CAUSA-" + causa, "Falla mecánica");
+		JsonNode conCausa = altaComo("paradas", datos.replace("\"creadoPor\"", "\"causaId\":\"" + causa + "\",\"creadoPor\""), usuario);
+		assertThat(conCausa.path("causaId").asText()).isEqualTo(causa.toString());
+		mvc.perform(put("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.creadoPor").value(actor));
+
+		enviarAlta("paradas", datos.replace("\"maquinaId\":\"" + maquina + "\",", ""), usuario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("paradas", datos.replace("\"inicio\":\"2026-01-01T10:30:00Z\",", ""), usuario)
+				.andExpect(status().isBadRequest());
+		enviarAlta("paradas", datos.replace("  Ruido anormal  ", "   "), usuario)
+				.andExpect(status().isBadRequest());
+		String urlReanudacion = "/api/v1/paradas/" + parada.path("id").asText() + "/reanudacion";
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T10:29:59Z\"}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activa").value(false))
+				.andExpect(jsonPath("$.duracionSegundos").value(1800));
+		mvc.perform(post(urlReanudacion).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isConflict());
+		String areaAjena = altaArea("Área ajena de la orden");
+		jdbc.update("UPDATE ordenes_produccion SET area_id = ?, linea_id = NULL WHERE id = ?",
+				UUID.fromString(areaAjena), UUID.fromString(orden));
+		mvc.perform(get("/api/v1/paradas/{id}", parada.path("id").asText()).with(usuario))
+				.andExpect(status().isNotFound());
+		enviarAlta("paradas", datos, usuario).andExpect(status().isForbidden());
+		UUID historialId = UUID.randomUUID();
+		jdbc.update("INSERT INTO historial_causas_parada (id, parada_id, causa_nueva_id) VALUES (?, ?, ?)",
+				historialId, UUID.fromString(parada.path("id").asText()), causa);
+		mvc.perform(get("/api/v1/historial-causas-parada/{id}", historialId).with(usuario))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void conservaHistorialAlConfirmarYCorregirCausaDeParada() throws Exception {
+		String area = altaArea("Área de causas");
+		String identidad = "causas-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "SUPERVISION_PRODUCCION");
+		asignarRol(actor, "RESPONSABLE_MANTENIMIENTO");
+		RequestPostProcessor usuario = user(identidad);
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea","areaId":"%s","activo":true}
+				""".formatted(area), usuario).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("HIS-" + UUID.randomUUID(), linea), usuario).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:30:00Z","descripcion":"Parada"}
+				""".formatted(maquina, linea);
+		String parada = altaComo("paradas", datos, usuario).path("id").asText();
+		UUID causaUno = UUID.randomUUID();
+		UUID causaDos = UUID.randomUUID();
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)", causaUno, causaUno.toString(), "Mecánica");
+		jdbc.update("INSERT INTO causas_parada (id, codigo, nombre, activo) VALUES (?, ?, ?, true)", causaDos, causaDos.toString(), "Eléctrica");
+		String ruta = "/api/v1/paradas/" + parada + "/causa";
+		mvc.perform(post(ruta).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaUno + "\",\"motivo\":\"Confirmación\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.causaId").value(causaUno.toString()));
+		mvc.perform(post(ruta).with(usuario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaDos + "\",\"motivo\":\"Corrección\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.causaId").value(causaDos.toString()));
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_causas_parada
+				WHERE parada_id = ? AND causa_anterior_id IS NULL AND causa_nueva_id = ?
+				AND responsable_id = ? AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(parada), causaUno, UUID.fromString(actor))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_causas_parada
+				WHERE parada_id = ? AND causa_anterior_id = ? AND causa_nueva_id = ?
+				AND responsable_id = ? AND motivo = 'Corrección' AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(parada), causaUno, causaDos, UUID.fromString(actor))).isEqualTo(1);
+		mvc.perform(put("/api/v1/paradas/{id}", parada).with(usuario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(ruta).with(user("sin-rol")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"causaId\":\"" + causaUno + "\"}"))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
 	void conservaLaAuditoriaDeAltasEdicionesYEliminacionesDelCatalogo() throws Exception {
 		String codigo = "HIST-" + UUID.randomUUID();
 		String datosProducto = """
@@ -413,15 +579,27 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void registraCapacidadCompatibleYRechazaCodigoDeMaquinaDuplicado() throws Exception {
-		String linea = alta("lineas", """
-				{"nombre":"Línea de capacidad","areaId":"%s"}
-				""".formatted(areaPruebas)).path("id").asText();
+		JsonNode lineaRegistrada = alta("lineas", """
+				{"nombre":"Línea de capacidad","areaId":"%s","capacidad":"25.5",
+				 "unidadCapacidad":"unidades","periodoCapacidad":"3600 seconds","activo":true}
+				""".formatted(areaPruebas));
+		String linea = lineaRegistrada.path("id").asText();
+		assertThat(lineaRegistrada.path("capacidad").decimalValue()).isEqualByComparingTo("25.5");
+		assertThat(lineaRegistrada.path("unidadCapacidad").asText()).isEqualTo("unidades");
+		assertThat(lineaRegistrada.path("periodoCapacidad").asText()).isEqualTo("01:00:00");
 		String codigo = "CAP-" + UUID.randomUUID();
 		String datosMaquina = """
 				{"codigo":"%s","nombre":"Máquina de capacidad","lineaId":"%s","activo":true}
 				""".formatted(codigo, linea);
 		String maquina = alta("maquinas", datosMaquina).path("id").asText();
-		enviarAlta("maquinas", datosMaquina, user("operador")).andExpect(status().isConflict());
+		enviarAlta("maquinas", datosMaquina.replace(codigo, " " + codigo + " "), user("operador"))
+				.andExpect(status().isConflict());
+		enviarAlta("maquinas", datosMaquina.replace(codigo, "   "), user("operador"))
+				.andExpect(status().isBadRequest());
+		String otraMaquina = alta("maquinas", datosMaquina.replace(codigo, "OTRA-" + codigo)).path("id").asText();
+		mvc.perform(put("/api/v1/maquinas/{id}", otraMaquina).with(user("operador")).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosMaquina))
+				.andExpect(status().isConflict());
 
 		String version = alta("versiones-producto", "{\"version\":1}").path("id").asText();
 		String operacion = altaOperacionProducto(version, "Corte", 1);
@@ -433,6 +611,7 @@ class OptifacotryApplicationTests {
 		String id = compatible.path("id").asText();
 		mvc.perform(get("/api/v1/recursos-compatibles/{id}", id).with(user("operador")))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.operacionId").value(operacion))
 				.andExpect(jsonPath("$.capacidadCantidad").value(12.5))
 				.andExpect(jsonPath("$.capacidadUnidad").value("unidades"))
 				.andExpect(jsonPath("$.capacidadPeriodoSegundos").value(3600));
