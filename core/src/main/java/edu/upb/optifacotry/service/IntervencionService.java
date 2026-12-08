@@ -99,6 +99,7 @@ public class IntervencionService {
             var areaLineaMaquinaParadaSolicitud = lineaMaquinaParadaSolicitud == null
                     ? null : lineaMaquinaParadaSolicitud.getArea();
             var ordenParadaSolicitud = paradaSolicitud == null ? null : paradaSolicitud.getOrden();
+            var areaOrdenParadaSolicitud = ordenParadaSolicitud == null ? null : ordenParadaSolicitud.getArea();
             var lineaOrdenParadaSolicitud = ordenParadaSolicitud == null ? null : ordenParadaSolicitud.getLinea();
             var areaLineaOrdenParadaSolicitud = lineaOrdenParadaSolicitud == null
                     ? null : lineaOrdenParadaSolicitud.getArea();
@@ -108,6 +109,7 @@ public class IntervencionService {
                     entidades.id(areaLineaMaquinaSolicitud),
                     entidades.id(areaLineaParadaSolicitud),
                     entidades.id(areaLineaMaquinaParadaSolicitud),
+                    entidades.id(areaOrdenParadaSolicitud),
                     entidades.id(areaLineaOrdenParadaSolicitud)));
             return areasEncontradas;
         });
