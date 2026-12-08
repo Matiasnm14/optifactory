@@ -22,11 +22,13 @@ public interface ParadaRepository extends JpaRepository<Parada, UUID>, JpaSpecif
             var lineaMaquina = maquina.join("linea", JoinType.LEFT);
             var areaLineaMaquina = lineaMaquina.join("area", JoinType.LEFT);
             var orden = raiz.join("orden", JoinType.LEFT);
+            var areaOrden = orden.join("area", JoinType.LEFT);
             var lineaOrden = orden.join("linea", JoinType.LEFT);
             var areaLineaOrden = lineaOrden.join("area", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
                     AmbitoConsulta.area(areaLinea.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquina.get("id"), areas),
+                    AmbitoConsulta.area(areaOrden.get("id"), areas),
                     AmbitoConsulta.area(areaLineaOrden.get("id"), areas));
         };
     }
