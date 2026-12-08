@@ -15,6 +15,8 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
     @Query(value = "select nextval('ordenes_produccion_codigo_seq')", nativeQuery = true)
     long siguienteNumeroCodigo();
 
+    boolean existsByLinea_Id(UUID lineaId);
+
     static Specification<OrdenProduccion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

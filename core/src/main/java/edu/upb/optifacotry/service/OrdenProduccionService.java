@@ -2,6 +2,7 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto.CampoProgramacion;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
@@ -91,8 +92,9 @@ public class OrdenProduccionService {
         UUID areaId = entidades.id(entidad.getArea());
         verificarArea(actor.areas(), areaId);
         actualizarDatosEditables(request, entidad);
-        if (request.lineaId() != null && !request.lineaId().equals(entidades.id(entidad.getLinea()))) {
-            entidad.setLinea(lineaParaArea(request.lineaId(), areaId));
+        UUID lineaId = request.getLineaId();
+        if (lineaId != null && !lineaId.equals(entidades.id(entidad.getLinea()))) {
+            entidad.setLinea(lineaParaArea(lineaId, areaId));
         }
         repository.flush();
         entidades.refrescar(entidad);
@@ -132,24 +134,36 @@ public class OrdenProduccionService {
     }
 
     private void actualizarDatosEditables(OrdenProduccionRequestDto request, OrdenProduccion entity) {
-        if (request.versionId() != null && !request.versionId().equals(entidades.id(entity.getVersion()))) {
-            entity.setVersion(versionActiva(request.versionId()));
+        if (request.getVersionId() != null && !request.getVersionId().equals(entidades.id(entity.getVersion()))) {
+            entity.setVersion(versionActiva(request.getVersionId()));
         }
-        if (request.cantidadObjetivo() != null) {
-            if (request.cantidadObjetivo().signum() <= 0) {
+        if (request.getCantidadObjetivo() != null) {
+            if (request.getCantidadObjetivo().signum() <= 0) {
                 throw new InvalidRequestException("La cantidad objetivo debe ser mayor que cero.");
             }
-            entity.setCantidadObjetivo(request.cantidadObjetivo());
+            entity.setCantidadObjetivo(request.getCantidadObjetivo());
         }
-        if (request.fechaObjetivo() != null) {
-            entity.setFechaObjetivo(request.fechaObjetivo());
+        if (request.getFechaObjetivo() != null) {
+            entity.setFechaObjetivo(request.getFechaObjetivo());
         }
-        entity.setPrioridad(request.prioridad());
-        entity.setTurno(entidades.referencia(Turno.class, request.turnoId()));
-        entity.setInicioProgramado(request.inicioProgramado());
-        entity.setFinProgramado(request.finProgramado());
-        entity.setProgramadoPor(entidades.referencia(Usuario.class, request.programadoPor()));
-        entity.setProgramadoEn(request.programadoEn());
+        if (request.incluye(CampoProgramacion.PRIORIDAD)) {
+            entity.setPrioridad(request.getPrioridad());
+        }
+        if (request.incluye(CampoProgramacion.TURNO)) {
+            entity.setTurno(entidades.referencia(Turno.class, request.getTurnoId()));
+        }
+        if (request.incluye(CampoProgramacion.INICIO)) {
+            entity.setInicioProgramado(request.getInicioProgramado());
+        }
+        if (request.incluye(CampoProgramacion.FIN)) {
+            entity.setFinProgramado(request.getFinProgramado());
+        }
+        if (request.incluye(CampoProgramacion.PROGRAMADO_POR)) {
+            entity.setProgramadoPor(entidades.referencia(Usuario.class, request.getProgramadoPor()));
+        }
+        if (request.incluye(CampoProgramacion.PROGRAMADO_EN)) {
+            entity.setProgramadoEn(request.getProgramadoEn());
+        }
     }
 
     private OrdenProduccionResponseDto toResponse(OrdenProduccion entity) {

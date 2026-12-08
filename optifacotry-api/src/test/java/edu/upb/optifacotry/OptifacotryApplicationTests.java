@@ -2391,6 +2391,94 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void conservaLaProgramacionAlCambiarSoloLaLineaDeUnaOrden() throws Exception {
+		String origen = altaLineaPersonal("Línea de origen de la orden programada");
+		String destino = altaLineaPersonal("Línea de destino de la orden programada");
+		String orden = guardarOrdenProgramada(origen);
+		String turno = alta("turnos", """
+				{"nombre":"Turno de orden trasladada","inicio":"08:00:00","fin":"16:00:00"}
+				""").path("id").asText();
+		String programador = altaUsuario("programador-orden-trasladada", areaPruebas, true);
+		String inicio = "2026-12-14T12:00:00Z";
+		String fin = "2026-12-14T20:00:00Z";
+		String programadoEn = "2026-12-10T15:00:00Z";
+		jdbc.update("""
+				UPDATE ordenes_produccion
+				SET prioridad = 'ALTA', turno_id = ?, inicio_programado = ?, fin_programado = ?,
+				    programado_por = ?, programado_en = ?
+				WHERE id = ?
+				""", UUID.fromString(turno), Timestamp.from(Instant.parse(inicio)), Timestamp.from(Instant.parse(fin)),
+				UUID.fromString(programador), Timestamp.from(Instant.parse(programadoEn)), UUID.fromString(orden));
+
+		String ruta = "/api/v1/ordenes-produccion/" + orden;
+		var operador = user("operador");
+		var trasladada = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.lineaId").value(destino))
+				.andExpect(jsonPath("$.areaId").value(areaPruebas))
+				.andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+				.andExpect(jsonPath("$.prioridad").value("ALTA"))
+				.andExpect(jsonPath("$.turnoId").value(turno))
+				.andExpect(jsonPath("$.inicioProgramado").value(inicio))
+				.andExpect(jsonPath("$.finProgramado").value(fin))
+				.andExpect(jsonPath("$.programadoPor").value(programador))
+				.andExpect(jsonPath("$.programadoEn").value(programadoEn)));
+		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
+				.isEqualTo(trasladada);
+
+		var sinPrioridad = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("{\"prioridad\":null}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.prioridad").isEmpty()));
+		for (String campo : List.of("lineaId", "turnoId", "inicioProgramado", "finProgramado",
+				"programadoPor", "programadoEn")) {
+			assertThat(sinPrioridad.path(campo)).isEqualTo(trasladada.path(campo));
+		}
+		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
+				.isEqualTo(sinPrioridad);
+	}
+
+	@Test
+	void permiteCambiarAreaDeUnaLineaSoloSiNoTieneOrdenes() throws Exception {
+		String areaOriginal = altaArea("Área original de líneas trasladables");
+		String areaDestino = altaArea("Área de destino de líneas trasladables");
+		String cuenta = altaComo("usuarios", """
+				{"nombre":"Responsable de líneas trasladables","referenciaAutenticacion":"responsable-traslado-linea",
+				 "activo":true,"areasIds":["%s","%s"]}
+				""".formatted(areaOriginal, areaDestino), user("administrador")).path("id").asText();
+		asignarRol(cuenta, "RESPONSABLE_MANTENIMIENTO");
+		asignarRol(cuenta, "SUPERVISION_PRODUCCION");
+		var responsable = user("responsable-traslado-linea");
+		String datosLinea = """
+				{"nombre":"%s","areaId":"%s","activo":true}
+				""";
+		String ocupada = altaComo("lineas", datosLinea.formatted("Línea con orden", areaOriginal), responsable)
+				.path("id").asText();
+		String libre = altaComo("lineas", datosLinea.formatted("Línea sin órdenes", areaOriginal), responsable)
+				.path("id").asText();
+		String orden = guardarOrdenProgramada(ocupada);
+
+		mvc.perform(put("/api/v1/lineas/{id}", ocupada).with(responsable).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosLinea.formatted("Línea con orden", areaDestino)))
+				.andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/lineas/{id}", ocupada).with(responsable))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaOriginal));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(responsable))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.areaId").value(areaOriginal))
+				.andExpect(jsonPath("$.lineaId").value(ocupada));
+
+		mvc.perform(put("/api/v1/lineas/{id}", libre).with(responsable).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(datosLinea.formatted("Línea sin órdenes", areaDestino)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+		mvc.perform(get("/api/v1/lineas/{id}", libre).with(responsable))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+	}
+
+	@Test
 	void aplicaRolYAreaATotalesIdentificadoresYEscrituras() throws Exception {
 		String areaPropia = altaArea("Área de órdenes propia");
 		String otraArea = altaArea("Área de órdenes ajena");
