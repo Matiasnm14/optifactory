@@ -15,6 +15,10 @@ final class RecursosActivos {
         }
         Linea linea = entidades.bloquear(Linea.class, id);
         entidades.refrescar(linea);
+        verificarLineaActiva(linea);
+    }
+
+    static void verificarLineaActiva(Linea linea) {
         if (Boolean.FALSE.equals(linea.getActivo())) {
             throw new ConflictException("No se puede asignar una línea desactivada.");
         }
