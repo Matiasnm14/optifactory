@@ -153,8 +153,9 @@ class OptifacotryApplicationTests {
 		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, parada_id) VALUES (?, ?)", solicitud, parada);
 		UUID solicitudAjena = UUID.randomUUID();
 		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, parada_id) VALUES (?, ?)", solicitudAjena, paradaAjena);
+		UUID intervencionPropia = UUID.randomUUID();
 		jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado, diagnostico) VALUES (?, ?, ?, ?)",
-				UUID.randomUUID(), UUID.fromString(maquina), "REALIZADA", "Cambio de pieza");
+				intervencionPropia, UUID.fromString(maquina), "REALIZADA", "Cambio de pieza");
 		jdbc.update("INSERT INTO intervenciones (id, solicitud_id, estado) VALUES (?, ?, ?)",
 				UUID.randomUUID(), solicitud, "PENDIENTE");
 		jdbc.update("INSERT INTO intervenciones (id, solicitud_id, estado) VALUES (?, ?, ?)",
@@ -169,6 +170,14 @@ class OptifacotryApplicationTests {
 		mvc.perform(get(ruta + "paradas").with(ajeno)).andExpect(status().isNotFound());
 		mvc.perform(get(ruta + "intervenciones").with(ajeno)).andExpect(status().isNotFound());
 		mvc.perform(get(ruta + "paradas").accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+		String intento = """
+				{"maquinaId":"%s","solicitudId":"%s","estado":"PENDIENTE"}
+				""".formatted(maquina, solicitudAjena);
+		enviarAlta("intervenciones", intento, tecnico).andExpect(status().isForbidden());
+		mvc.perform(put("/api/v1/intervenciones/{id}", intervencionPropia).with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(intento)).andExpect(status().isForbidden());
+		assertThat(jdbc.queryForObject("SELECT solicitud_id FROM intervenciones WHERE id = ?", UUID.class,
+				intervencionPropia)).isNull();
 	}
 
 	@Test

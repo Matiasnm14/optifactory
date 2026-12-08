@@ -5,6 +5,8 @@ const anterior = document.querySelector('#anterior');
 const siguiente = document.querySelector('#siguiente');
 let pagina = 0;
 let busqueda = '';
+let ultimaBusqueda = 0;
+let ultimaFicha = 0;
 
 function texto(valor) { return valor === null || valor === undefined || valor === '' ? 'No registrado' : String(valor); }
 function estado(valor) { return valor === true ? 'Activa' : valor === false ? 'Desactivada' : 'No registrado'; }
@@ -14,12 +16,14 @@ async function leer(url) {
   return respuesta.json();
 }
 async function buscar() {
+  const solicitud = ++ultimaBusqueda;
   mensaje.textContent = 'Consultando…';
   resultados.replaceChildren();
   anterior.disabled = siguiente.disabled = true;
   try {
     const params = new URLSearchParams({ buscar: busqueda, page: String(pagina), size: '20', sort: 'codigo,asc' });
     const datos = await leer(`/api/v1/maquinas?${params}`);
+    if (solicitud !== ultimaBusqueda) return;
     for (const maquina of datos.content || []) {
       const fila = document.createElement('tr');
       for (const valor of [maquina.codigo, maquina.nombre, estado(maquina.activo)]) {
@@ -33,7 +37,7 @@ async function buscar() {
     mensaje.textContent = info.totalElements ? `${info.totalElements} máquina(s) encontradas.` : 'No se encontraron máquinas.';
     document.querySelector('#pagina').textContent = `Página ${info.number + 1} de ${Math.max(1, info.totalPages)}`;
     anterior.disabled = info.number <= 0; siguiente.disabled = info.number + 1 >= info.totalPages;
-  } catch (error) { mensaje.textContent = error.message; }
+  } catch (error) { if (solicitud === ultimaBusqueda) mensaje.textContent = error.message; }
 }
 function campo(lista, titulo, valor) {
   const dt = document.createElement('dt'); dt.textContent = titulo;
@@ -70,10 +74,12 @@ function antecedentes(detalle, id, tipo, titulo, descripcion) {
   detalle.append(seccion); cargar();
 }
 async function abrir(id) {
+  const solicitud = ++ultimaFicha;
   const panel = document.querySelector('#ficha'); const detalle = document.querySelector('#detalle');
   panel.hidden = false; detalle.textContent = 'Cargando ficha…';
   try {
     const ficha = await leer(`/api/v1/maquinas/${encodeURIComponent(id)}/ficha`);
+    if (solicitud !== ultimaFicha) return;
     const m = ficha.maquina; detalle.replaceChildren();
     const lista = document.createElement('dl');
     for (const [nombre, valor] of [['Código', m.codigo], ['Nombre', m.nombre], ['Identificador', m.id],
@@ -98,9 +104,12 @@ async function abrir(id) {
       `Inicio: ${texto(p.inicio)}; fin: ${texto(p.fin)}; descripción: ${texto(p.descripcion)}; causa: ${texto(p.causa)}`);
     antecedentes(detalle, id, 'intervenciones', 'Intervenciones de mantenimiento', i =>
       `Estado: ${texto(i.estado)}; inicio: ${texto(i.inicioIndisponibilidad)}; fin: ${texto(i.finIndisponibilidad)}; diagnóstico: ${texto(i.diagnostico)}; actividades: ${texto(i.actividades)}; resultado: ${texto(i.resultado)}; verificación: ${texto(i.verificacion)}`);
-  } catch (error) { detalle.textContent = error.message; }
+  } catch (error) { if (solicitud === ultimaFicha) detalle.textContent = error.message; }
 }
-form.addEventListener('submit', event => { event.preventDefault(); busqueda = document.querySelector('#buscar').value.trim(); pagina = 0; buscar(); });
+form.addEventListener('submit', event => {
+  event.preventDefault(); busqueda = document.querySelector('#buscar').value.trim(); pagina = 0;
+  ultimaFicha++; document.querySelector('#ficha').hidden = true; buscar();
+});
 anterior.addEventListener('click', () => { if (pagina > 0) { pagina--; buscar(); } });
 siguiente.addEventListener('click', () => { pagina++; buscar(); });
 buscar();
