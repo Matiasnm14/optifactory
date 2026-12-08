@@ -3,6 +3,8 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.MaquinaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FichaMaquinaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.AntecedenteParadaDto;
+import edu.upb.optifacotry.repository.dto.response.AntecedenteIntervencionDto;
 import edu.upb.optifacotry.service.MaquinaService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +46,18 @@ public class MaquinaController {
     @GetMapping("/{id}/ficha")
     public FichaMaquinaResponseDto ficha(@PathVariable UUID id) {
         return service.ficha(id);
+    }
+
+    @GetMapping("/{id}/antecedentes/paradas")
+    public PagedModel<AntecedenteParadaDto> antecedentesParadas(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.antecedentesParadas(id, pageable));
+    }
+
+    @GetMapping("/{id}/antecedentes/intervenciones")
+    public PagedModel<AntecedenteIntervencionDto> antecedentesIntervenciones(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.antecedentesIntervenciones(id, pageable));
     }
 
     @GetMapping("/{id}")

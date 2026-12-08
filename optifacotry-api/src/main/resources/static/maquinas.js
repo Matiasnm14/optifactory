@@ -39,6 +39,36 @@ function campo(lista, titulo, valor) {
   const dt = document.createElement('dt'); dt.textContent = titulo;
   const dd = document.createElement('dd'); dd.textContent = texto(valor); lista.append(dt, dd);
 }
+
+function antecedentes(detalle, id, tipo, titulo, descripcion) {
+  const seccion = document.createElement('section');
+  const encabezado = document.createElement('h3'); encabezado.textContent = titulo;
+  const mensajeSeccion = document.createElement('p'); mensajeSeccion.setAttribute('role', 'status');
+  const lista = document.createElement('ul');
+  const anterior = document.createElement('button'); anterior.type = 'button'; anterior.textContent = 'Anterior';
+  const siguiente = document.createElement('button'); siguiente.type = 'button'; siguiente.textContent = 'Siguiente';
+  const paginaTexto = document.createElement('span');
+  let paginaActual = 0;
+  async function cargar() {
+    anterior.disabled = siguiente.disabled = true;
+    mensajeSeccion.textContent = 'Consultando…'; lista.replaceChildren();
+    try {
+      const params = new URLSearchParams({ page: String(paginaActual), size: '20' });
+      const datos = await leer(`/api/v1/maquinas/${encodeURIComponent(id)}/antecedentes/${tipo}?${params}`);
+      for (const item of datos.content || []) {
+        const elemento = document.createElement('li'); elemento.textContent = descripcion(item); lista.append(elemento);
+      }
+      const info = datos.page;
+      mensajeSeccion.textContent = info.totalElements ? `${info.totalElements} registro(s).` : 'Sin antecedentes registrados.';
+      paginaTexto.textContent = ` Página ${info.number + 1} de ${Math.max(1, info.totalPages)} `;
+      anterior.disabled = info.number === 0; siguiente.disabled = info.number + 1 >= info.totalPages;
+    } catch (error) { mensajeSeccion.textContent = error.message; }
+  }
+  anterior.addEventListener('click', () => { if (paginaActual > 0) { paginaActual--; cargar(); } });
+  siguiente.addEventListener('click', () => { paginaActual++; cargar(); });
+  seccion.append(encabezado, mensajeSeccion, lista, anterior, paginaTexto, siguiente);
+  detalle.append(seccion); cargar();
+}
 async function abrir(id) {
   const panel = document.querySelector('#ficha'); const detalle = document.querySelector('#detalle');
   panel.hidden = false; detalle.textContent = 'Cargando ficha…';
@@ -64,6 +94,10 @@ async function abrir(id) {
     if (!ficha.documentos.length) { const li = document.createElement('li'); li.textContent = 'Sin documentos registrados.'; docs.append(li); }
     else for (const d of ficha.documentos) { const li = document.createElement('li'); li.textContent = `${texto(d.nombre)} — ${texto(d.archivo)}`; docs.append(li); }
     detalle.append(docs);
+    antecedentes(detalle, id, 'paradas', 'Fallas y paradas', p =>
+      `Inicio: ${texto(p.inicio)}; fin: ${texto(p.fin)}; descripción: ${texto(p.descripcion)}; causa: ${texto(p.causa)}`);
+    antecedentes(detalle, id, 'intervenciones', 'Intervenciones de mantenimiento', i =>
+      `Estado: ${texto(i.estado)}; inicio: ${texto(i.inicioIndisponibilidad)}; fin: ${texto(i.finIndisponibilidad)}; diagnóstico: ${texto(i.diagnostico)}; actividades: ${texto(i.actividades)}; resultado: ${texto(i.resultado)}; verificación: ${texto(i.verificacion)}`);
   } catch (error) { detalle.textContent = error.message; }
 }
 form.addEventListener('submit', event => { event.preventDefault(); busqueda = document.querySelector('#buscar').value.trim(); pagina = 0; buscar(); });

@@ -31,6 +31,7 @@ public interface IntervencionRepository extends JpaRepository<Intervencion, UUID
             var lineaMaquinaParadaSolicitud = maquinaParadaSolicitud.join("linea", JoinType.LEFT);
             var areaLineaMaquinaParadaSolicitud = lineaMaquinaParadaSolicitud.join("area", JoinType.LEFT);
             var ordenParadaSolicitud = paradaSolicitud.join("orden", JoinType.LEFT);
+            var areaOrdenParadaSolicitud = ordenParadaSolicitud.join("area", JoinType.LEFT);
             var lineaOrdenParadaSolicitud = ordenParadaSolicitud.join("linea", JoinType.LEFT);
             var areaLineaOrdenParadaSolicitud = lineaOrdenParadaSolicitud.join("area", JoinType.LEFT);
             var tecnico = raiz.join("tecnico", JoinType.LEFT);
@@ -41,6 +42,7 @@ public interface IntervencionRepository extends JpaRepository<Intervencion, UUID
                     AmbitoConsulta.area(areaLineaMaquinaSolicitud.get("id"), areas),
                     AmbitoConsulta.area(areaLineaParadaSolicitud.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaParadaSolicitud.get("id"), areas),
+                    AmbitoConsulta.area(areaOrdenParadaSolicitud.get("id"), areas),
                     AmbitoConsulta.area(areaLineaOrdenParadaSolicitud.get("id"), areas),
                     AmbitoConsulta.persona(criterios, areaTecnico.get("id"), usuarioTecnico.get("areasIds"), areas));
         };

@@ -7,6 +7,8 @@ import edu.upb.optifacotry.repository.dto.response.FichaMaquinaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DocumentoMaquinaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EstadoOperativoResponseDto;
+import edu.upb.optifacotry.repository.dto.response.AntecedenteParadaDto;
+import edu.upb.optifacotry.repository.dto.response.AntecedenteIntervencionDto;
 import edu.upb.optifacotry.repository.entity.FuenteIntegracion;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Usuario;
@@ -15,6 +17,9 @@ import edu.upb.optifacotry.repository.repos.MaquinaRepository;
 import edu.upb.optifacotry.repository.repos.DocumentoMaquinaRepository;
 import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
+import edu.upb.optifacotry.repository.repos.ParadaRepository;
+import edu.upb.optifacotry.repository.repos.IntervencionRepository;
+import jakarta.persistence.criteria.JoinType;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import org.springframework.data.domain.Page;
@@ -43,11 +48,14 @@ public class MaquinaService {
     private final DocumentoMaquinaRepository documentos;
     private final RecursoCompatibleRepository recursos;
     private final EstadoOperativoRepository estados;
+    private final ParadaRepository paradas;
+    private final IntervencionRepository intervenciones;
 
     public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades,
                          AuditoriaCambioService auditoria, JsonMapper json,
                          DocumentoMaquinaRepository documentos, RecursoCompatibleRepository recursos,
-                         EstadoOperativoRepository estados) {
+                         EstadoOperativoRepository estados, ParadaRepository paradas,
+                         IntervencionRepository intervenciones) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -56,6 +64,8 @@ public class MaquinaService {
         this.documentos = documentos;
         this.recursos = recursos;
         this.estados = estados;
+        this.paradas = paradas;
+        this.intervenciones = intervenciones;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -108,6 +118,39 @@ public class MaquinaService {
         return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException(id));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public Page<AntecedenteParadaDto> antecedentesParadas(UUID id, Pageable pageable) {
+        var actor = permisos.actorActual();
+        comprobarMaquinaVisible(id, actor.areas());
+        return paradas.findAll(ParadaRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id)), pageable)
+                .map(p -> new AntecedenteParadaDto(p.getId(), p.getInicio(), p.getFin(), p.getDescripcion(),
+                        entidades.id(p.getCausa()), p.getCausa() == null ? null : p.getCausa().getNombre()));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public Page<AntecedenteIntervencionDto> antecedentesIntervenciones(UUID id, Pageable pageable) {
+        var actor = permisos.actorActual();
+        comprobarMaquinaVisible(id, actor.areas());
+        return intervenciones.findAll(IntervencionRepository.visibles(actor.areas()).and((r, q, c) -> {
+            var solicitud = r.join("solicitud", JoinType.LEFT);
+            var parada = solicitud.join("parada", JoinType.LEFT);
+            return c.or(c.equal(r.join("maquina", JoinType.LEFT).get("id"), id),
+                    c.equal(solicitud.join("maquina", JoinType.LEFT).get("id"), id),
+                    c.equal(parada.join("maquina", JoinType.LEFT).get("id"), id));
+        }), pageable).map(i -> new AntecedenteIntervencionDto(i.getId(), entidades.id(i.getSolicitud()),
+                i.getEstado(), i.getDiagnostico(), i.getActividades(), i.getResultado(), i.getVerificacion(),
+                i.getInicioIndisponibilidad(), i.getFinIndisponibilidad()));
+    }
+
+    private void comprobarMaquinaVisible(UUID id, Set<UUID> areas) {
+        if (!repository.exists(MaquinaRepository.visibles(areas).and((r, q, c) -> c.equal(r.get("id"), id)))) {
+            throw new ResourceNotFoundException(id);
+        }
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
