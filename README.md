@@ -51,7 +51,7 @@ En **Linux / Bash**, pega:
 bash ./scripts/iniciar-demo-linux.sh
 ```
 
-La primera vez se prepara la base local. Windows te pedirá la contraseña que elegiste para `postgres`; Linux puede solicitar la contraseña de `sudo`. Si la base ya está preparada y el usuario de la aplicación conecta correctamente, no vuelve a pedirla. En los siguientes arranques pega el mismo comando. La base anterior `optifactory_demo`, si existe, queda intacta: la demo actual usa `optifactory_demo_hu01` para aplicar sin conflicto las migraciones V6–V9 del repositorio actualizado.
+La primera vez se prepara la base local. Windows te pedirá la contraseña que elegiste para `postgres`; Linux puede solicitar la contraseña de `sudo`. Si la base ya está preparada y el usuario de la aplicación conecta correctamente, no vuelve a pedirla. En los siguientes arranques pega el mismo comando. La base anterior `optifactory_demo`, si existe, queda intacta: la demo actual usa `optifactory_demo_hu01` para aplicar sin conflicto las migraciones V6/V7 del equipo y V11/V12 de HU-01; después de integrar #210 y #211, V8–V10 corresponderán a esos PR.
 
 El script instala las dependencias de la vista, la compila, empaqueta el backend y lo inicia. Al iniciar, la aplicación aplica las migraciones y carga los datos de ejemplo de HU-01. Cada compañero ejecuta el comando en su computadora: el código, las migraciones y los datos demo vienen del repo; la base PostgreSQL queda local en cada equipo. No se comparte una base de datos entre compañeros.
 

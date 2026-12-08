@@ -15,7 +15,7 @@ La consulta admite observaciones manuales y observaciones integradas ya guardada
 | Requisito | Implementación | Comprobación |
 | --- | --- | --- |
 | Consultar líneas con estado, orden activa, última actualización y fuente | API paginada y pantalla `/monitoreo/`; estado `SIN_DATOS` cuando no existe una observación válida | Abrir la pantalla y revisar las filas y el detalle |
-| #2 Definir estados y reglas de actualización | Enum de estados para escrituras manuales, reglas de selección del último dato válido y restricción PostgreSQL V9 | Registrar los tres códigos permitidos; consultar observaciones antiguas, inválidas y fuera de orden |
+| #2 Definir estados y reglas de actualización | Enum de estados para escrituras manuales, reglas de selección del último dato válido y restricción PostgreSQL V12 | Registrar los tres códigos permitidos; consultar observaciones antiguas, inválidas y fuera de orden |
 | #3 Diseñar la vista general | Pantalla React con tabla, detalle, carga, error, lista vacía, actualización y registro manual | Iniciar sesión, abrir filas, recargar y usar el enlace del detalle |
 | #4 Filtrar por área | `areaId` opcional; el filtro solicitado se intersecta con las áreas autorizadas antes de contar y paginar | Elegir áreas permitidas y comprobar que una selección sin resultados devuelve lista vacía |
 | #5 Mostrar fuente y vigencia | Se muestran fuente, fecha de origen, recepción, vigencia y comunicación según el registro persistido | Comparar observación vigente, antigua, manual e integrada |
@@ -43,7 +43,7 @@ La consulta selecciona el registro de `historial_estados_operativos` asociado ex
 
 Los códigos de estado para esta entrega se fijaron bajo la autorización de `sebas-sst`; no se afirma una aprobación formal del resto del equipo. Los productores de P2 y HU-22 deben escribir o normalizar estos códigos al integrarse. Para consolidar estados de varias máquinas en una línea, el productor debe definir explícitamente una regla de agregación; HU-01 no asume que una máquina representa toda la línea.
 
-La migración V9 restringe nuevos registros de línea a los estados y fuentes admitidos, incluso si se insertan directamente en PostgreSQL. Se usa `NOT VALID` para no revalidar ni reescribir el historial legado al aplicar la migración; la lectura descarta registros antiguos que no cumplan las reglas. Las rutas genéricas de edición y eliminación de estados siguen denegadas. Una observación manual nueva agrega una fila y conserva las anteriores.
+La migración V12 restringe nuevos registros de línea a los estados y fuentes admitidos, incluso si se insertan directamente en PostgreSQL. Se usa `NOT VALID` para no revalidar ni reescribir el historial legado al aplicar la migración; la lectura descarta registros antiguos que no cumplan las reglas. Las rutas genéricas de edición y eliminación de estados siguen denegadas. Una observación manual nueva agrega una fila y conserva las anteriores.
 
 ## Fuente, vigencia y comunicación — subtarea #5
 
@@ -122,7 +122,7 @@ La interfaz diferencia carga, error, lista sin resultados, `SIN_DATOS`, estado v
 
 El alcance del actor se aplica en el servidor antes de paginar; ocultar opciones en React no sustituye esta verificación. El registro manual exige el mismo permiso y área, CSRF y una línea activa. La identidad del responsable viene de la sesión autenticada.
 
-La lectura del listado usa una transacción `REPEATABLE_READ`; consulta estados y órdenes por lotes para las líneas de la página. La migración V8 añade índices de consulta sin reescribir datos.
+La lectura del listado usa una transacción `REPEATABLE_READ`; consulta estados y órdenes por lotes para las líneas de la página. La migración V11 añade índices de consulta sin reescribir datos.
 
 ## Archivos principales
 
@@ -132,7 +132,7 @@ La lectura del listado usa una transacción `REPEATABLE_READ`; consulta estados 
 | Consulta y vigencia | `core/src/main/java/edu/upb/optifacotry/service/MonitoreoLineaService.java` |
 | Registro manual | `core/src/main/java/edu/upb/optifacotry/service/RegistroEstadoLineaService.java` |
 | Consultas PostgreSQL | `data/src/main/java/edu/upb/optifacotry/repository/repos/EstadoOperativoRepository.java` |
-| Restricciones e índices | `data/src/main/resources/db/migration/V8__consulta_estados_lineas.sql` y `V9__contrato_estados_lineas.sql` |
+| Restricciones e índices | `data/src/main/resources/db/migration/V11__consulta_estados_lineas.sql` y `V12__contrato_estados_lineas.sql` |
 | Datos de demo | `optifacotry-api/src/main/resources/demo/monitoreo.sql` |
 | Pantalla | `frontend/src/main.jsx` y `frontend/src/style.css` |
 
@@ -164,4 +164,6 @@ La base local anterior `optifactory_demo` conserva V6/V7 preliminares de HU-01 c
 - HU-23 (#111) debe registrar pérdida/recuperación y aplicar el umbral de silencio. HU-01 no inventa esos eventos ni convierte una desconexión en `DETENIDA`.
 - El equipo de integración debe normalizar los estados al contrato de HU-01 y definir una regla explícita si varias máquinas determinan el estado de una línea.
 
-HU-01 y sus cambios permanecen locales: no se han creado commits, publicado cambios ni cerrado issues.
+HU-01 está publicada en el PR #209 como borrador. Los resultados anteriores corresponden a la verificación de la versión previa a esta integración.
+
+Nota de integración (8 de diciembre de 2026): las migraciones propias de HU-01 se renumeraron a V11/V12 para seguir a #210 (V8/V9) y #211 (V10). Los resultados de verificación V1–V9 anteriores describen la ejecución histórica, antes de esta renumeración. Las bases locales que ya aplicaron V8/V9 de HU-01 requieren una base nueva para probar la secuencia integrada.

@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { mkdir, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-const output = new URL('../optifacotry-api/target/generated-resources/frontend/monitoreo/', import.meta.url);
+const output = new URL('../optifacotry-api/target/generated-resources/frontend/static/monitoreo/', import.meta.url);
 await mkdir(output, { recursive: true });
 await build({ entryPoints: [fileURLToPath(new URL('src/main.jsx', import.meta.url))],
   bundle: true, minify: true, sourcemap: false, outfile: fileURLToPath(new URL('app.js', output)),

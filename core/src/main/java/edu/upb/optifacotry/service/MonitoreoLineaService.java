@@ -6,7 +6,7 @@ import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.repos.EstadoLineaSnapshot;
 import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
-import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
+import edu.upb.optifacotry.repository.repos.OrdenesActivasLineaRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,12 +35,12 @@ import java.util.stream.Collectors;
 public class MonitoreoLineaService {
     private final LineaRepository lineas;
     private final EstadoOperativoRepository estados;
-    private final OrdenProduccionRepository ordenes;
+    private final OrdenesActivasLineaRepository ordenes;
     private final PermisosService permisos;
     private final long vigenciaSegundos;
 
     public MonitoreoLineaService(LineaRepository lineas, EstadoOperativoRepository estados,
-                                OrdenProduccionRepository ordenes, PermisosService permisos,
+                                OrdenesActivasLineaRepository ordenes, PermisosService permisos,
                                 @Value("${optifactory.monitoreo.vigencia-segundos:300}") long vigenciaSegundos) {
         if (vigenciaSegundos <= 0) {
             throw new IllegalArgumentException("La vigencia del monitoreo debe ser mayor que cero.");

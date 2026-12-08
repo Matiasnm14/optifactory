@@ -340,7 +340,15 @@ class MonitoreoLineaTests {
 
     private void orden(UUID linea, String estado) {
         UUID id = UUID.randomUUID();
-        jdbc.update("insert into ordenes_produccion (id, codigo, linea_id, estado) values (?, ?, ?, ?)",
-                id, "OP-" + id, linea, estado);
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'ordenes_produccion' and column_name = 'area_id')",
+                Boolean.class))) {
+            UUID areaOrden = jdbc.queryForObject("select area_id from lineas where id = ?", UUID.class, linea);
+            jdbc.update("insert into ordenes_produccion (id, codigo, linea_id, area_id, estado) values (?, ?, ?, ?, ?)",
+                    id, "OP-" + id, linea, areaOrden, estado);
+        } else {
+            jdbc.update("insert into ordenes_produccion (id, codigo, linea_id, estado) values (?, ?, ?, ?)",
+                    id, "OP-" + id, linea, estado);
+        }
     }
 }
