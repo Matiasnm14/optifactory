@@ -160,6 +160,7 @@ class OptifacotryApplicationTests {
 		}
 	}
 
+	@Test
 	void operarioRegistraParadaYUnaEdicionIncompletaNoImpideReanudarla() throws Exception {
 		String area = altaArea("Área de parada operativa");
 		String areaAjena = altaArea("Área ajena a parada operativa");
