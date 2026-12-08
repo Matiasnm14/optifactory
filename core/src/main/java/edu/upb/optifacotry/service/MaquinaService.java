@@ -3,15 +3,24 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.MaquinaRequestDto;
 import edu.upb.optifacotry.repository.dto.request.MaquinaUpdateDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FichaMaquinaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.DocumentoMaquinaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
+import edu.upb.optifacotry.repository.dto.response.EstadoOperativoResponseDto;
 import edu.upb.optifacotry.repository.entity.FuenteIntegracion;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.repos.MaquinaRepository;
+import edu.upb.optifacotry.repository.repos.DocumentoMaquinaRepository;
+import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
+import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -31,14 +40,22 @@ public class MaquinaService {
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
     private final JsonMapper json;
+    private final DocumentoMaquinaRepository documentos;
+    private final RecursoCompatibleRepository recursos;
+    private final EstadoOperativoRepository estados;
 
     public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades,
-                         AuditoriaCambioService auditoria, JsonMapper json) {
+                         AuditoriaCambioService auditoria, JsonMapper json,
+                         DocumentoMaquinaRepository documentos, RecursoCompatibleRepository recursos,
+                         EstadoOperativoRepository estados) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.auditoria = auditoria;
         this.json = json;
+        this.documentos = documentos;
+        this.recursos = recursos;
+        this.estados = estados;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -46,6 +63,42 @@ public class MaquinaService {
     public Page<MaquinaResponseDto> findAll(Pageable pageable) {
         return repository.findAll(
                 MaquinaRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public Page<MaquinaResponseDto> buscar(String texto, Pageable pageable) {
+        var filtro = MaquinaRepository.visibles(permisos.actorActual().areas());
+        if (texto != null && !texto.isBlank()) filtro = filtro.and(MaquinaRepository.buscar(texto.strip()));
+        return repository.findAll(filtro, pageable).map(this::toResponse);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public FichaMaquinaResponseDto ficha(UUID id) {
+        var actor = permisos.actorActual();
+        var filtro = MaquinaRepository.visibles(actor.areas());
+        Maquina maquina = repository.findOne(filtro.and((r, q, c) -> c.equal(r.get("id"), id)))
+                .orElseThrow(() -> new ResourceNotFoundException(id));
+        var docs = documentos.findAll(DocumentoMaquinaRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id))).stream()
+                .map(d -> new DocumentoMaquinaResponseDto(d.getId(), id, d.getNombre(), d.getArchivo())).toList();
+        boolean autorizado = actor.roles().contains("OPERACION") || actor.roles().contains("SUPERVISION_PRODUCCION");
+        var capacidades = autorizado ? recursos.findAll(RecursoCompatibleRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id))).stream()
+                .map(r -> new RecursoCompatibleResponseDto(r.getId(), entidades.id(r.getOperacion()),
+                        entidades.id(r.getLinea()), id, r.getCapacidadCantidad(), r.getCapacidadUnidad(),
+                        r.getCapacidadPeriodoSegundos())).toList() : null;
+        var linea = maquina.getLinea();
+        var ultimoEstado = estados.findAll(EstadoOperativoRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id))
+                .and((r, q, c) -> c.isNotNull(r.get("recibidoEn"))),
+                PageRequest.of(0, 1, Sort.by(Sort.Order.desc("recibidoEn"), Sort.Order.desc("id"))))
+                .stream().findFirst().map(e -> new EstadoOperativoResponseDto(e.getId(), entidades.id(e.getLinea()),
+                        id, e.getEstado(), e.getTipoFuente(), entidades.id(e.getMensaje()),
+                        entidades.id(e.getResponsable()), e.getOrigenEn(), e.getRecibidoEn())).orElse(null);
+        return new FichaMaquinaResponseDto(toResponse(maquina), linea == null ? null : linea.getNombre(),
+                linea == null ? null : entidades.id(linea.getArea()), ultimoEstado, docs, autorizado, capacidades);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")

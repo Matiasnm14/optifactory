@@ -15,6 +15,12 @@ Definición de los datos para la HU-06, issue #28. Esta ficha describe la inform
 
 Los campos desconocidos se presentan como no registrados; una colección sin registros se presenta vacía. La ficha debe conservar la identificación y los datos disponibles de una máquina desactivada. Los datos de capacidades o documentos no deben suponerse existentes cuando no haya registros.
 
+## Consulta implementada
+
+La página `/maquinas.html` busca por código o nombre y abre la ficha de máquinas activas o desactivadas. `GET /api/v1/maquinas?buscar=...` devuelve los resultados paginados dentro del área autorizada; `GET /api/v1/maquinas/{id}/ficha` reúne la información de la máquina, la línea, los documentos y las capacidades visibles. Ambos requieren un rol de mantenimiento.
+
+La ficha identifica el último estado operativo autorizado que tenga fecha de recepción, ordenado por esa fecha. Es un registro histórico y no afirma que el estado siga vigente. Las capacidades se devuelven solo cuando también se tiene un rol de consulta de recursos compatibles; `capacidadesAutorizadas` distingue una sección sin acceso de una lista sin registros. Los recursos se filtran por todas sus áreas relacionadas.
+
 ## Acceso y alcance
 
 La lectura actual de máquinas, documentos y estados operativos requiere el rol `MANTENIMIENTO` o `RESPONSABLE_MANTENIMIENTO` y se limita a las áreas autorizadas del usuario. Una máquina sin área accesible mediante su línea no es visible con la política actual. Una máquina fuera de alcance se trata como no encontrada.

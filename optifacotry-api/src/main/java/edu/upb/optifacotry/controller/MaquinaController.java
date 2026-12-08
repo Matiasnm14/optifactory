@@ -2,6 +2,7 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.MaquinaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FichaMaquinaResponseDto;
 import edu.upb.optifacotry.service.MaquinaService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -34,8 +36,14 @@ public class MaquinaController {
     }
 
     @GetMapping
-    public PagedModel<MaquinaResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        return new PagedModel<>(service.findAll(pageable));
+    public PagedModel<MaquinaResponseDto> findAll(@RequestParam(required = false) String buscar,
+                                                  @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.buscar(buscar, pageable));
+    }
+
+    @GetMapping("/{id}/ficha")
+    public FichaMaquinaResponseDto ficha(@PathVariable UUID id) {
+        return service.ficha(id);
     }
 
     @GetMapping("/{id}")

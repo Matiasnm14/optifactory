@@ -11,6 +11,15 @@ import java.util.UUID;
 
 public interface MaquinaRepository extends JpaRepository<Maquina, UUID>, JpaSpecificationExecutor<Maquina> {
 
+    static Specification<Maquina> buscar(String texto) {
+        return (raiz, consulta, criterios) -> {
+            String patron = "%" + texto.toLowerCase(java.util.Locale.ROOT)
+                    .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            return criterios.or(criterios.like(criterios.lower(raiz.get("codigo")), patron, '\\'),
+                    criterios.like(criterios.lower(raiz.get("nombre")), patron, '\\'));
+        };
+    }
+
     static Specification<Maquina> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {
