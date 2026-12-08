@@ -128,6 +128,46 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void operarioRegistraParadaYUnaEdicionIncompletaNoImpideReanudarla() throws Exception {
+		String area = altaArea("Área de parada operativa");
+		String areaAjena = altaArea("Área ajena a parada operativa");
+		var supervisor = usuarioDeArea("supervisor-parada-" + UUID.randomUUID(), area, "SUPERVISION_PRODUCCION");
+		var responsable = usuarioDeArea("responsable-parada-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "operacion-parada-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "OPERACION");
+		var operario = user(identidad);
+		var operarioAjeno = usuarioDeArea("operacion-ajena-" + UUID.randomUUID(), areaAjena, "OPERACION");
+		var sinRol = usuarioDeArea("personal-parada-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea operativa","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("OP-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:30:00Z","descripcion":"Detenida"}
+				""".formatted(maquina, linea);
+		enviarAlta("paradas", datos, operarioAjeno).andExpect(status().isForbidden());
+		enviarAlta("paradas", datos, sinRol).andExpect(status().isForbidden());
+		JsonNode creada = altaComo("paradas", datos, operario);
+		assertThat(creada.path("creadoPor").asText()).isEqualTo(actor);
+		String id = creada.path("id").asText();
+		mvc.perform(put("/api/v1/paradas/{id}", id).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"lineaId":"%s","descripcion":"Descripción nueva"}
+						""".formatted(linea)))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/paradas/{id}", id).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.maquinaId").value(maquina))
+				.andExpect(jsonPath("$.inicio").value("2026-01-01T10:30:00Z"))
+				.andExpect(jsonPath("$.descripcion").value("Detenida"));
+		mvc.perform(post("/api/v1/paradas/{id}/reanudacion", id).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"fin\":\"2026-01-01T11:00:00Z\"}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.duracionSegundos").value(1800));
+	}
+
+	@Test
 	void defineDatosDeParadaConResponsableYUnaCausaOpcional() throws Exception {
 		String area = altaArea("Área de paradas");
 		String identidad = "parada-operador-" + UUID.randomUUID();

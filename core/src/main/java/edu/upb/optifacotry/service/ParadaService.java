@@ -63,7 +63,7 @@ public class ParadaService {
                 .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional
     public ParadaResponseDto create(ParadaRequestDto request) {
         var actor = permisos.actorActual();
@@ -73,10 +73,7 @@ public class ParadaService {
         Parada entidad = new Parada();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
-        if (request.maquinaId() == null || request.inicio() == null
-                || request.descripcion() == null || request.descripcion().isBlank()) {
-            throw new InvalidRequestException("La parada requiere máquina, inicio y descripción.");
-        }
+        validarDatosObligatorios(request);
         entidad.setDescripcion(request.descripcion().strip());
         entidad.setCreadoPor(entidades.referencia(Usuario.class, actor.usuarioId()));
         var guardada = repository.saveAndFlush(entidad);
@@ -90,6 +87,7 @@ public class ParadaService {
         var actor = permisos.actorActual();
         Parada entidad = entidades.bloquear(Parada.class, id);
         verificarAreas(entidad, actor.areas());
+        validarDatosObligatorios(request);
         if (!java.util.Objects.equals(request.fin(), entidad.getFin())) {
             throw new InvalidRequestException("La fecha de fin no se puede cambiar mediante esta operación.");
         }
@@ -100,10 +98,18 @@ public class ParadaService {
             throw new InvalidRequestException("El inicio debe ser anterior o igual al fin.");
         }
         applyRequest(request, entidad);
+        entidad.setDescripcion(request.descripcion().strip());
         verificarAreas(entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
+    }
+
+    private void validarDatosObligatorios(ParadaRequestDto request) {
+        if (request.maquinaId() == null || request.inicio() == null
+                || request.descripcion() == null || request.descripcion().isBlank()) {
+            throw new InvalidRequestException("La parada requiere máquina, inicio y descripción.");
+        }
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
