@@ -129,6 +129,106 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void consultaAntecedentesDeMaquinaDesactivadaSinFiltrarInformacionAjena() throws Exception {
+		String area = altaArea("Área de antecedentes");
+		String otraArea = altaArea("Área ajena de antecedentes");
+		var responsable = usuarioDeArea("responsable-antecedentes-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		var tecnico = usuarioDeArea("tecnico-antecedentes-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+		var ajeno = usuarioDeArea("ajeno-antecedentes-" + UUID.randomUUID(), otraArea, "MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea antecedentes","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("ANT-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", UUID.fromString(maquina));
+		UUID parada = UUID.randomUUID();
+		jdbc.update("INSERT INTO paradas (id, maquina_id, descripcion, inicio) VALUES (?, ?, ?, ?)",
+				parada, UUID.fromString(maquina), "Falla mecánica", java.sql.Timestamp.from(Instant.parse("2026-01-01T10:00:00Z")));
+		UUID ordenAjena = UUID.randomUUID();
+		jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenAjena, UUID.fromString(otraArea));
+		UUID paradaAjena = UUID.randomUUID();
+		jdbc.update("INSERT INTO paradas (id, maquina_id, orden_id, descripcion) VALUES (?, ?, ?, ?)",
+				paradaAjena, UUID.fromString(maquina), ordenAjena, "Falla ajena");
+		UUID solicitud = UUID.randomUUID();
+		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, parada_id) VALUES (?, ?)", solicitud, parada);
+		UUID solicitudAjena = UUID.randomUUID();
+		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, parada_id) VALUES (?, ?)", solicitudAjena, paradaAjena);
+		UUID intervencionPropia = UUID.randomUUID();
+		jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado, diagnostico) VALUES (?, ?, ?, ?)",
+				intervencionPropia, UUID.fromString(maquina), "REALIZADA", "Cambio de pieza");
+		jdbc.update("INSERT INTO intervenciones (id, solicitud_id, estado) VALUES (?, ?, ?)",
+				UUID.randomUUID(), solicitud, "PENDIENTE");
+		jdbc.update("INSERT INTO intervenciones (id, solicitud_id, estado) VALUES (?, ?, ?)",
+				UUID.randomUUID(), solicitudAjena, "NO VISIBLE");
+		String ruta = "/api/v1/maquinas/" + maquina + "/antecedentes/";
+		mvc.perform(get(ruta + "paradas").with(tecnico)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].descripcion").value("Falla mecánica"));
+		mvc.perform(get(ruta + "intervenciones").with(tecnico).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2));
+		mvc.perform(get(ruta + "paradas").with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "intervenciones").with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "paradas").accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+		String intento = """
+				{"maquinaId":"%s","solicitudId":"%s","estado":"PENDIENTE"}
+				""".formatted(maquina, solicitudAjena);
+		enviarAlta("intervenciones", intento, tecnico).andExpect(status().isForbidden());
+		mvc.perform(put("/api/v1/intervenciones/{id}", intervencionPropia).with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(intento)).andExpect(status().isForbidden());
+		assertThat(jdbc.queryForObject("SELECT solicitud_id FROM intervenciones WHERE id = ?", UUID.class,
+				intervencionPropia)).isNull();
+	}
+
+	@Test
+	void consultaFichaYBuscaMaquinasActivasYDesactivadasDentroDelArea() throws Exception {
+		String area = altaArea("Área consulta de máquinas");
+		String areaAjena = altaArea("Área ajena consulta de máquinas");
+		var responsable = usuarioDeArea("consulta-responsable-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		var tecnico = usuarioDeArea("consulta-tecnico-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+		var externo = usuarioDeArea("consulta-externo-" + UUID.randomUUID(), areaAjena, "MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea consulta","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String prefijo = "FICHA-" + UUID.randomUUID();
+		String activa = altaComo("maquinas", """
+				{"codigo":"%s-A","nombre":"Prensa","lineaId":"%s","ubicacion":"Nave A","activo":true}
+				""".formatted(prefijo, linea), responsable).path("id").asText();
+		String inactiva = altaComo("maquinas", """
+				{"codigo":"%s-B","nombre":"Prensa antigua","lineaId":"%s","activo":true}
+				""".formatted(prefijo, linea), responsable).path("id").asText();
+		jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", UUID.fromString(inactiva));
+		UUID documento = UUID.randomUUID();
+		jdbc.update("INSERT INTO documentos_maquina (id, maquina_id, nombre, archivo) VALUES (?, ?, ?, ?)",
+				documento, UUID.fromString(inactiva), "Manual", "manual.pdf");
+		jdbc.update("INSERT INTO historial_estados_operativos (id, maquina_id, estado, recibido_en) VALUES (?, ?, ?, ?)",
+				UUID.randomUUID(), UUID.fromString(inactiva), "DETENIDA", java.sql.Timestamp.from(Instant.parse("2026-01-01T10:00:00Z")));
+		jdbc.update("INSERT INTO recursos_compatibles (id, maquina_id, linea_id, capacidad_cantidad, capacidad_unidad, capacidad_periodo_segundos) VALUES (?, ?, ?, ?, ?, ?)",
+				UUID.randomUUID(), UUID.fromString(inactiva), UUID.fromString(linea), 12, "unidades", 3600);
+		mvc.perform(get("/api/v1/maquinas").with(tecnico).param("buscar", prefijo.toLowerCase()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2));
+		mvc.perform(get("/api/v1/maquinas").with(externo).param("buscar", prefijo))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get("/api/v1/maquinas/{id}/ficha", inactiva).with(tecnico))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.maquina.activo").value(false))
+				.andExpect(jsonPath("$.nombreLinea").value("Línea consulta"))
+				.andExpect(jsonPath("$.documentos[0].nombre").value("Manual"))
+				.andExpect(jsonPath("$.ultimoEstadoRegistrado.estado").value("DETENIDA"))
+				.andExpect(jsonPath("$.capacidadesAutorizadas").value(false));
+		mvc.perform(get("/api/v1/maquinas/{id}/ficha", activa).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/maquinas/{id}/ficha", inactiva)).andExpect(status().isUnauthorized());
+		String identidad = "consulta-ambos-" + UUID.randomUUID();
+		String cuenta = altaUsuario(identidad, area, true);
+		asignarRol(cuenta, "MANTENIMIENTO");
+		asignarRol(cuenta, "OPERACION");
+		var produccion = user(identidad);
+		mvc.perform(get("/api/v1/maquinas/{id}/ficha", inactiva).with(produccion))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.capacidadesAutorizadas").value(true))
+				.andExpect(jsonPath("$.capacidades[0].capacidadCantidad").value(12));
+	}
+
+	@Test
 	void operarioRegistraParadaYUnaEdicionIncompletaNoImpideReanudarla() throws Exception {
 		String area = altaArea("Área de parada operativa");
 		String areaAjena = altaArea("Área ajena a parada operativa");

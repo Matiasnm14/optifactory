@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Consulta de máquinas | Optifactory</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; color: #1b2932; background: #f3f6f5; margin: 0; }
+    main { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    section { background: white; border: 1px solid #d5dfdc; border-radius: 8px; padding: 1.25rem; margin: 1rem 0; }
+    input, button { font: inherit; padding: .6rem; } button { cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; } td, th { text-align: left; border-bottom: 1px solid #d5dfdc; padding: .5rem; }
+    dd { margin: 0 0 .6rem; overflow-wrap: anywhere; } dt { font-weight: 600; }
+    output { display: block; margin-top: .8rem; }
+  </style>
+</head>
+<body><main>
+  <h1>Consulta de máquinas</h1>
+  <section><form id="busqueda"><label for="buscar">Buscar por código o nombre</label>
+    <input id="buscar" type="search" autocomplete="off"><button>Buscar</button></form>
+    <output id="mensaje" role="status" aria-live="polite"></output>
+    <table><thead><tr><th>Código</th><th>Nombre</th><th>Estado</th><th>Ficha</th></tr></thead><tbody id="resultados"></tbody></table>
+    <div><button id="anterior" type="button">Anterior</button> <span id="pagina"></span> <button id="siguiente" type="button">Siguiente</button></div>
+  </section>
+  <section id="ficha" hidden aria-live="polite"><h2>Ficha de máquina</h2><div id="detalle"></div></section>
+</main><script src="/maquinas.js" defer></script></body></html>
