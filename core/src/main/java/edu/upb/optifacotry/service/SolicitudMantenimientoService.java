@@ -44,8 +44,29 @@ public class SolicitudMantenimientoService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional(readOnly = true)
+    public Page<SolicitudMantenimientoResponseDto> pendientes(Pageable pageable) {
+        var actor = permisos.actorActual();
+        return repository.findAll(SolicitudMantenimientoRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("estado"), "PENDIENTE")), pageable).map(this::toResponse);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public Page<SolicitudMantenimientoResponseDto> propias(Pageable pageable) {
+        var actor = permisos.actorActual();
+        return repository.findAll(SolicitudMantenimientoRepository.visibles(actor.areas())
+                .and((r, q, c) -> c.equal(r.get("solicitante").get("id"), actor.usuarioId())), pageable)
+                .map(this::toResponse);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
     public SolicitudMantenimientoResponseDto findById(UUID id) {
-        var filtro = SolicitudMantenimientoRepository.visibles(permisos.actorActual().areas());
+        var actor = permisos.actorActual();
+        var filtro = SolicitudMantenimientoRepository.visibles(actor.areas());
+        if (!actor.roles().contains("MANTENIMIENTO") && !actor.roles().contains("RESPONSABLE_MANTENIMIENTO")) {
+            filtro = filtro.and((r, q, c) -> c.equal(r.get("solicitante").get("id"), actor.usuarioId()));
+        }
         return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException(id));

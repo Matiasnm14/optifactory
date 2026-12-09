@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.dto.response.SolicitudMantenimientoRespons
 import edu.upb.optifacotry.service.SolicitudMantenimientoService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +37,18 @@ public class SolicitudMantenimientoController {
     @GetMapping
     public PagedModel<SolicitudMantenimientoResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
         return new PagedModel<>(service.findAll(pageable));
+    }
+
+    @GetMapping("/pendientes")
+    public PagedModel<SolicitudMantenimientoResponseDto> pendientes(
+            @PageableDefault(size = 20, sort = "creadaEn", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(service.pendientes(pageable));
+    }
+
+    @GetMapping("/mias")
+    public PagedModel<SolicitudMantenimientoResponseDto> propias(
+            @PageableDefault(size = 20, sort = "creadaEn", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(service.propias(pageable));
     }
 
     @GetMapping("/{id}")

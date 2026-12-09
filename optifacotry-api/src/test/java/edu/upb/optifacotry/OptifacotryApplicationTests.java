@@ -134,6 +134,61 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void bandejaFiltraPendientesPorAreaYReportesPorSolicitante() throws Exception {
+		String area = altaArea("Área de bandeja");
+		String otraArea = altaArea("Otra área de bandeja");
+		var responsable = usuarioDeArea("bandeja-resp-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		var tecnico = usuarioDeArea("bandeja-tec-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+		String identidad = "bandeja-autor-" + UUID.randomUUID();
+		String autor = altaUsuario(identidad, area, true);
+		asignarRol(autor, "OPERACION");
+		var operario = user(identidad);
+		String identidadOtro = "bandeja-otro-" + UUID.randomUUID();
+		String otro = altaUsuario(identidadOtro, area, true);
+		asignarRol(otro, "OPERACION");
+		var otroOperario = user(identidadOtro);
+		var responsableAjeno = usuarioDeArea("bandeja-resp-ajeno-" + UUID.randomUUID(), otraArea, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de bandeja","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("BAN-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String lineaAjena = altaComo("lineas", """
+				{"nombre":"Línea ajena","areaId":"%s","activo":true}
+				""".formatted(otraArea), responsableAjeno).path("id").asText();
+		String maquinaAjena = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo ajeno","lineaId":"%s","activo":true}
+				""".formatted("BAN-" + UUID.randomUUID(), lineaAjena), responsableAjeno).path("id").asText();
+		UUID propia = UUID.randomUUID();
+		UUID otra = UUID.randomUUID();
+		UUID finalizada = UUID.randomUUID();
+		UUID fuera = UUID.randomUUID();
+		for (var entrada : List.of(new String[]{propia.toString(), maquina, autor, "PENDIENTE"},
+				new String[]{otra.toString(), maquina, otro, "PENDIENTE"},
+				new String[]{finalizada.toString(), maquina, autor, "ATENDIDA"},
+				new String[]{fuera.toString(), maquinaAjena, autor, "PENDIENTE"})) {
+			jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, solicitante_id, estado, descripcion, creada_en) VALUES (?, ?, ?, ?, ?, now())",
+					UUID.fromString(entrada[0]), UUID.fromString(entrada[1]), UUID.fromString(entrada[2]), entrada[3], "Anomalía");
+		}
+		String ruta = "/api/v1/solicitudes-mantenimiento/";
+		mvc.perform(get(ruta + "pendientes").with(tecnico).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2));
+		mvc.perform(get(ruta + "pendientes").with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "mias").with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2));
+		mvc.perform(get(ruta + propia).with(operario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PENDIENTE"));
+		mvc.perform(get(ruta + finalizada).with(operario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("ATENDIDA"));
+		mvc.perform(get(ruta + otra).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + propia).with(otroOperario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + fuera).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "mias").accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
 	void operarioRegistraSolicitudConParadaDeLaMismaMaquina() throws Exception {
 		String area = altaArea("Área de solicitud de mantenimiento");
 		String otraArea = altaArea("Área ajena de solicitud");
