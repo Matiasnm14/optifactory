@@ -38,4 +38,7 @@ public class Inspeccion extends BaseEntity {
 
     @Column(name = "estado", columnDefinition = "text")
     private String estado;
+
+    @Column(name = "registro_por_muestras", nullable = false)
+    private boolean registroPorMuestras;
 }

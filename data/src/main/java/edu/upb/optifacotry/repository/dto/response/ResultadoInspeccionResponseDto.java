@@ -7,8 +7,10 @@ import java.util.UUID;
 public record ResultadoInspeccionResponseDto(
     UUID id,
     UUID inspeccionId,
+    UUID muestraId,
     UUID controlId,
     JsonNode valor,
+    String unidad,
     JsonNode criterioAplicado,
     String resultado
 ) {
