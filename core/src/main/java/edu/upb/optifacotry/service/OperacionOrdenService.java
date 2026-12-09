@@ -6,6 +6,8 @@ import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
+import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,6 +15,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,22 +23,28 @@ import java.util.UUID;
 public class OperacionOrdenService {
 
     private final OperacionOrdenRepository repository;
+    private final RegistroProduccionRepository registros;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public OperacionOrdenService(OperacionOrdenRepository repository,
+                                 RegistroProduccionRepository registros,
                                  PermisosService permisos,
                                  EntidadesJpa entidades) {
         this.repository = repository;
+        this.registros = registros;
         this.permisos = permisos;
         this.entidades = entidades;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<OperacionOrdenResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                OperacionOrdenRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<OperacionOrdenResponseDto> findAll(UUID ordenId, Pageable pageable) {
+        var filtro = OperacionOrdenRepository.visibles(permisos.actorActual().areas());
+        if (ordenId != null) {
+            filtro = filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("orden").get("id"), ordenId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -65,6 +74,10 @@ public class OperacionOrdenService {
         var actor = permisos.actorActual();
         OperacionOrden entidad = entidades.bloquear(OperacionOrden.class, id);
         verificarAreas(entidad, actor.areas());
+        if (!Objects.equals(entidades.id(entidad.getOrden()), request.ordenId())
+                && registros.existsByOperacionOrden_Id(id)) {
+            throw new ConflictException("No se puede cambiar la orden de una operación con avances registrados.");
+        }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();

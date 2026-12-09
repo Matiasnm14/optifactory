@@ -12,6 +12,10 @@ import java.util.UUID;
 public interface RegistroProduccionRepository extends JpaRepository<RegistroProduccion, UUID>,
         JpaSpecificationExecutor<RegistroProduccion> {
 
+    boolean existsByOperacionOrden_Id(UUID operacionOrdenId);
+
+    boolean existsByLinea_Id(UUID lineaId);
+
     static Specification<RegistroProduccion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

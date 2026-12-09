@@ -2930,7 +2930,9 @@ class OptifacotryApplicationTests {
 		String supervisor = altaUsuario("supervisor-otra-area", otraArea, true);
 		asignarRol(supervisor, "SUPERVISION_PRODUCCION");
 		asignarRol(supervisor, "RESPONSABLE_MANTENIMIENTO");
-		RequestPostProcessor operador = usuarioDeArea("solo-operacion", areaPropia, "OPERACION");
+		String operadorId = altaUsuario("solo-operacion", areaPropia, true);
+		asignarRol(operadorId, "OPERACION");
+		RequestPostProcessor operador = user("solo-operacion");
 		RequestPostProcessor supervisorLocal = user("supervisor-area-orden");
 		RequestPostProcessor supervisorAjeno = user("supervisor-otra-area");
 		String lineaPropia = altaComo("lineas", """
@@ -2968,15 +2970,80 @@ class OptifacotryApplicationTests {
 				 "activo":true,"areasIds":["%s","%s"]}
 				""".formatted(areaPropia, otraArea), user("administrador")).path("id").asText();
 		asignarRol(cuentaRegional, "SUPERVISION_PRODUCCION");
-		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(user("supervisor-regional-orden")).with(csrf())
+		asignarRol(cuentaRegional, "RESPONSABLE_MANTENIMIENTO");
+		var supervisorRegional = user("supervisor-regional-orden");
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorRegional).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(lineaAjena)))
 				.andExpect(status().isForbidden());
 
-		String avance = deserializar(enviarAlta("registros-produccion", """
-				{"lineaId":"%s","total":4}
-				""".formatted(lineaPropia), operador).andExpect(status().isCreated())).path("id").asText();
+		String operacionPropia = altaComo("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(propia), supervisorLocal).path("id").asText();
+		String operacionAjena = altaComo("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(ajena), supervisorAjeno).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de prueba de avance","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		mvc.perform(get("/api/v1/operaciones-orden").with(operador).param("ordenId", propia))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(operacionPropia));
+		mvc.perform(get("/api/v1/operaciones-orden").with(operador).param("ordenId", ajena))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		enviarAlta("registros-produccion", """
+				{"operacionOrdenId":"%s","total":4}
+				""".formatted(operacionPropia), operador).andExpect(status().isBadRequest());
+		UUID ordenSinLinea = UUID.randomUUID();
+		UUID operacionSinLinea = UUID.randomUUID();
+		jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenSinLinea, UUID.fromString(areaPropia));
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacionSinLinea, ordenSinLinea);
+		enviarAlta("registros-produccion", """
+				{"operacionOrdenId":"%s","turnoId":"%s","total":4}
+				""".formatted(operacionSinLinea, turno), operador).andExpect(status().isConflict());
+		enviarAlta("registros-produccion", """
+				{"operacionOrdenId":"%s","turnoId":"%s","total":4}
+				""".formatted(operacionAjena, turno), operador).andExpect(status().isForbidden());
+		enviarAlta("registros-produccion", """
+				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","total":4}
+				""".formatted(operacionPropia, lineaAjena, turno), operador).andExpect(status().isBadRequest());
+
+		var creado = deserializar(enviarAlta("registros-produccion", """
+				{"operacionOrdenId":"%s","turnoId":"%s","total":"4.50","aceptadas":"4","rechazadas":"0","pendientes":"0.50",
+				 "responsableId":"%s","registradoEn":"2000-01-01T00:00:00Z"}
+				""".formatted(operacionPropia, turno, supervisorPropio), operador)
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.lineaId").value(lineaPropia))
+				.andExpect(jsonPath("$.turnoId").value(turno))
+				.andExpect(jsonPath("$.responsableId").value(operadorId))
+				.andExpect(jsonPath("$.total").value(4.5))
+				.andExpect(jsonPath("$.aceptadas").value(4)));
+		assertThat(Instant.parse(creado.path("registradoEn").asText())).isAfter(Instant.parse("2000-01-01T00:00:00Z"));
+		String avance = creado.path("id").asText();
+		assertThat(deserializar(mvc.perform(get("/api/v1/registros-produccion/{id}", avance).with(operador))
+				.andExpect(status().isOk()))).isEqualTo(creado);
 		mvc.perform(delete("/api/v1/registros-produccion/{id}", avance).with(operador).with(csrf()))
 				.andExpect(status().isForbidden());
+		mvc.perform(get("/api/v1/registros-produccion/{id}", avance).with(supervisorAjeno))
+				.andExpect(status().isNotFound());
+
+		String destinoLocal = altaComo("lineas", """
+				{"nombre":"Línea de destino de la orden propia","areaId":"%s","activo":true}
+				""".formatted(areaPropia), supervisorLocal).path("id").asText();
+		String otraOrdenPropia = guardarOrdenProgramada(destinoLocal);
+		mvc.perform(put("/api/v1/operaciones-orden/{id}", operacionPropia).with(supervisorLocal).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("""
+								{"ordenId":"%s","secuencia":1}
+								""".formatted(otraOrdenPropia)))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorLocal).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destinoLocal)))
+				.andExpect(status().isOk());
+		mvc.perform(put("/api/v1/lineas/{id}", lineaPropia).with(supervisorRegional).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content("""
+								{"nombre":"Línea propia","areaId":"%s","activo":true}
+								""".formatted(otraArea)))
+				.andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/registros-produccion/{id}", avance).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(lineaPropia));
 
 		String parada = UUID.randomUUID().toString();
 		jdbc.update("INSERT INTO paradas (id, linea_id, orden_id) VALUES (?, ?, ?)",
