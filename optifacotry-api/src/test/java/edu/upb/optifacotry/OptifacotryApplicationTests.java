@@ -51,6 +51,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -2014,6 +2015,387 @@ class OptifacotryApplicationTests {
 							.contentType(MediaType.APPLICATION_JSON).content(datosInvalidos))
 					.andExpect(status().isBadRequest());
 		}
+	}
+
+	@Test
+	void registraMuestrasDeUnaOrdenSinLineaYConservaLasReglasDeLaInspeccion() throws Exception {
+		String area = altaArea("Calidad de órdenes sin línea");
+		String inspector = altaUsuario("inspector-muestras-orden", area, true);
+		asignarRol(inspector, "CALIDAD");
+		asignarRol(inspector, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-muestras-orden");
+		String version = altaVersionParaOrden(true);
+		String versionAjena = altaVersionParaOrden(true);
+		var orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad);
+		String ordenId = orden.path("id").asText();
+		assertThat(orden.path("lineaId").isNull()).isTrue();
+		String control = altaComo("controles-calidad", datosControlInspeccion("versionId", version), calidad)
+				.path("id").asText();
+		String controlAjeno = altaComo("controles-calidad", datosControlInspeccion("versionId", versionAjena), calidad)
+				.path("id").asText();
+		String datos = """
+				{"ordenId":"%s","cantidadMuestras":2,"inspectorId":"%s","estado":"APROBADA",
+				"realizadaEn":"2000-01-01T00:00:00Z"}
+				""".formatted(ordenId, UUID.randomUUID());
+		enviarAlta("inspecciones", datos.replace("cantidadMuestras\":2", "cantidadMuestras\":0"), calidad)
+				.andExpect(status().isBadRequest());
+		var inspeccion = altaComo("inspecciones", datos, calidad);
+		String id = inspeccion.path("id").asText();
+		String ruta = "inspecciones/" + id + "/muestras";
+		assertThat(inspeccion.path("inspectorId").asText()).isEqualTo(inspector);
+		assertThat(inspeccion.path("estado").asText()).isEqualTo("PENDIENTE");
+		assertThat(Instant.parse(inspeccion.path("realizadaEn").asText())).isAfter(Instant.parse("2000-01-01T00:00:00Z"));
+
+		var segunda = enviarAlta(ruta, "{\"numero\":2}", calidad).andExpect(status().isCreated());
+		String muestra = deserializar(segunda).path("id").asText();
+		segunda.andExpect(header().string("Location", "http://localhost/api/v1/" + ruta + "/" + muestra));
+		enviarAlta(ruta, "{\"numero\":2}", calidad).andExpect(status().isConflict());
+		enviarAlta(ruta, "{\"numero\":3}", calidad).andExpect(status().isBadRequest());
+		mvc.perform(put("/api/v1/inspecciones/{id}", id).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.replace("cantidadMuestras\":2", "cantidadMuestras\":1")))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/controles-calidad/{id}", control).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosControlInspeccion("versionId", version)
+						.replace("\"mm\"", "\"cm\"").replace("1.125", "2").replace("true", "false")))
+				.andExpect(status().isOk());
+		String resultado = datosResultadoInspeccion(id, muestra, control, "mm");
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(id, muestra, control, "cm"), calidad)
+				.andExpect(status().isBadRequest());
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(id, muestra, controlAjeno, "mm"), calidad)
+				.andExpect(status().isBadRequest());
+		String medicion = altaComo("resultados-inspeccion", resultado, calidad).path("id").asText();
+		enviarAlta("resultados-inspeccion", resultado, calidad).andExpect(status().isConflict());
+
+		mvc.perform(get("/api/v1/inspecciones/{id}", id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.cantidadMuestras").value(2))
+				.andExpect(jsonPath("$.muestrasRegistradas").value(1))
+				.andExpect(jsonPath("$.controles.length()").value(1))
+				.andExpect(jsonPath("$.controles[0].obligatorio").value(true))
+				.andExpect(jsonPath("$.muestras[0].id").value(muestra))
+				.andExpect(jsonPath("$.muestras[0].numero").value(2))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].controlId").value(control))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].unidad").value("mm"))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].criterioAplicado.minimo").value(1.125))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].resultado").value("CONFORME"));
+		mvc.perform(get("/api/v1/" + ruta + "/{muestra}", muestra).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.resultados[0].id").value(medicion));
+		mvc.perform(put("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(resultado.replace("1.2", "1.3")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.valor").value(1.3))
+				.andExpect(jsonPath("$.criterioAplicado.minimo").value(1.125));
+		mvc.perform(put("/api/v1/inspecciones/{id}", id).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inspectorId").value(inspector)).andExpect(jsonPath("$.estado").value("PENDIENTE"));
+	}
+
+	@Test
+	void registraInspeccionDeLoteConControlesDeSuOrigenYRespetaElAreaDeLaOrden() throws Exception {
+		String area = altaArea("Área de origen de un lote inspeccionado");
+		var calidad = usuarioDeArea("inspector-lote-local", area, "CALIDAD");
+		var externo = usuarioDeArea("inspector-lote-externo", altaArea("Área ajena al lote"), "CALIDAD");
+		var supervisor = usuarioDeArea("supervisor-lote-inspeccion", area, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor).path("id").asText();
+		String operacion = alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"Sellar","secuencia":1}
+				""".formatted(version)).path("id").asText();
+		String otraOperacion = alta("operaciones-producto", """
+				{"versionId":"%s","nombre":"Cortar","secuencia":2}
+				""".formatted(version)).path("id").asText();
+		UUID origen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id, operacion_producto_id) VALUES (?, ?, ?)",
+				origen, UUID.fromString(orden), UUID.fromString(operacion));
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id, operacion_producto_id) VALUES (?, ?, ?)",
+				UUID.randomUUID(), UUID.fromString(orden), UUID.fromString(otraOperacion));
+		jdbc.update("INSERT INTO lotes (id, codigo, operacion_origen_id) VALUES (?, ?, ?)", lote, "LOTE-INSPECCION", origen);
+		String controlVersion = altaComo("controles-calidad", datosControlInspeccion("versionId", version), calidad)
+				.path("id").asText();
+		String controlOrigen = altaComo("controles-calidad", datosControlInspeccion("operacionId", operacion), calidad)
+				.path("id").asText();
+		String controlAjeno = altaComo("controles-calidad", datosControlInspeccion("operacionId", otraOperacion), calidad)
+				.path("id").asText();
+		String datos = "{\"loteId\":\"%s\",\"cantidadMuestras\":1}".formatted(lote);
+		mvc.perform(post("/api/v1/inspecciones").with(csrf()).accept(MediaType.APPLICATION_JSON)
+				.contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isUnauthorized());
+		enviarAlta("inspecciones", datos, externo).andExpect(status().isForbidden());
+		enviarAlta("inspecciones", datos, supervisor).andExpect(status().isForbidden());
+		enviarAlta("inspecciones", agregarCampo(datos, "ordenId", orden), calidad).andExpect(status().isBadRequest());
+		String id = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String ruta = "inspecciones/" + id + "/muestras";
+		String muestra = altaComo(ruta, "{\"numero\":1}", calidad).path("id").asText();
+		String otroId = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String otraMuestra = altaComo("inspecciones/" + otroId + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(id, otraMuestra, controlVersion, "mm"), calidad)
+				.andExpect(status().isNotFound());
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(id, muestra, controlAjeno, "mm"), calidad)
+				.andExpect(status().isBadRequest());
+		String medicion = datosResultadoInspeccion(id, muestra, controlOrigen, "mm");
+		enviarAlta("resultados-inspeccion", medicion, externo).andExpect(status().isForbidden());
+		String resultado = altaComo("resultados-inspeccion", medicion, calidad).path("id").asText();
+		mvc.perform(get("/api/v1/resultados-inspeccion/{id}", resultado).with(calidad)).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/resultados-inspeccion/{id}", resultado).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/inspecciones/{id}", id).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/inspecciones/{id}", id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.loteId").value(lote.toString()))
+				.andExpect(jsonPath("$.controles.length()").value(2))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].id").value(resultado));
+		String directa = altaComo("inspecciones", datos.replace("loteId", "ordenId").replace(lote.toString(), orden),
+				calidad).path("id").asText();
+		String muestraOrden = altaComo("inspecciones/" + directa + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(directa, muestraOrden, controlAjeno, "mm"), calidad)
+				.andExpect(status().isCreated());
+	}
+
+	private static String datosControlInspeccion(String tipo, String id) {
+		return """
+				{"%s":"%s","nombre":"Dimensión de inspección","unidad":"mm",
+				"criterio":{"minimo":1.125},"obligatorio":true}
+				""".formatted(tipo, id);
+	}
+
+	private static String datosResultadoInspeccion(String inspeccion, String muestra, String control, String unidad) {
+		return """
+				{"inspeccionId":"%s","muestraId":"%s","controlId":"%s","valor":1.2,"unidad":"%s",
+				"criterioAplicado":{"minimo":99},"resultado":"CONFORME"}
+				""".formatted(inspeccion, muestra, control, unidad);
+	}
+
+	@Test
+	void apruebaSoloLaInspeccionCompletaYSinDesviacionesConSusCriteriosOriginales() throws Exception {
+		String area = altaArea("Área para aprobar inspecciones");
+		String cuenta = altaUsuario("inspector-aprobacion", area, true);
+		asignarRol(cuenta, "CALIDAD");
+		asignarRol(cuenta, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-aprobacion");
+		var externo = usuarioDeArea("inspector-aprobacion-externo", altaArea("Área ajena a la aprobación"), "CALIDAD");
+		var sinRol = usuarioDeArea("operador-aprobacion", area, "OPERACION");
+		String version = altaVersionParaOrden(true);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad).path("id").asText();
+		String datosControl = datosControlInspeccion("versionId", version)
+				.replace("1.125", "0.9,\"maximo\":1.1");
+		String control = altaComo("controles-calidad", datosControl, calidad).path("id").asText();
+		String id = altaComo("inspecciones", "{\"ordenId\":\"%s\",\"cantidadMuestras\":2}".formatted(orden), calidad)
+				.path("id").asText();
+		String ruta = "/api/v1/inspecciones/{id}";
+		String rutaMuestras = "inspecciones/" + id + "/muestras";
+		String primera = altaComo(rutaMuestras, "{\"numero\":1}", calidad).path("id").asText();
+		String datosPrimera = datosResultadoInspeccion(id, primera, control, "mm").replace("\"valor\":1.2", "\"valor\":0.8");
+		String medicion = altaComo("resultados-inspeccion", datosPrimera, calidad).path("id").asText();
+
+		mvc.perform(get(ruta + "/evaluacion", id).accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+		mvc.perform(get(ruta + "/evaluacion", id).with(sinRol)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "/evaluacion", id).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(post(ruta + "/aprobar", id).with(externo).with(csrf())).andExpect(status().isForbidden());
+		mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.muestrasFaltantes[0].desde").value(2))
+				.andExpect(jsonPath("$.evaluacion.muestrasFaltantes[0].hasta").value(2));
+		String segunda = altaComo(rutaMuestras, "{\"numero\":2}", calidad).path("id").asText();
+
+		mvc.perform(put("/api/v1/controles-calidad/{id}", control).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosControl.replace("0.9", "0.7").replace("true", "false")))
+				.andExpect(status().isOk());
+		mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.muestrasFaltantes").isEmpty())
+				.andExpect(jsonPath("$.evaluacion.controlesFaltantes[0].numeroMuestra").value(2))
+				.andExpect(jsonPath("$.evaluacion.controlesFaltantes[0].controlId").value(control));
+		altaComo("resultados-inspeccion", datosResultadoInspeccion(id, segunda, control, "mm")
+				.replace("\"valor\":1.2", "\"valor\":1.1"), calidad);
+		// 0.8 y 1.1 promedian 0.95, dentro del rango, pero la primera medición debe fallar.
+		mvc.perform(get(ruta + "/evaluacion", id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.completa").value(true))
+				.andExpect(jsonPath("$.puedeAprobar").value(false))
+				.andExpect(jsonPath("$.mediciones[1].resultado").value("CONFORME"))
+				.andExpect(jsonPath("$.desviaciones.length()").value(1))
+				.andExpect(jsonPath("$.desviaciones[0].numeroMuestra").value(1))
+				.andExpect(jsonPath("$.desviaciones[0].motivo").value("BAJO_MINIMO"))
+				.andExpect(jsonPath("$.desviaciones[0].controlId").value(control))
+				.andExpect(jsonPath("$.desviaciones[0].criterioAplicado.minimo").value(0.9));
+		mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf())).andExpect(status().isConflict());
+		mvc.perform(get(ruta, id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PENDIENTE"));
+
+		String datosCorregidos = datosPrimera.replace("\"valor\":0.8", "\"valor\":0.9");
+		mvc.perform(put("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosCorregidos)).andExpect(status().isOk());
+		mvc.perform(get(ruta + "/evaluacion", id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.puedeAprobar").value(true)).andExpect(jsonPath("$.desviaciones").isEmpty());
+
+		CyclicBarrier inicio = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			java.util.concurrent.Callable<Integer> aprobar = () -> {
+				inicio.await(10, TimeUnit.SECONDS);
+				return mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf())).andReturn().getResponse().getStatus();
+			};
+			var primeraSolicitud = ejecutor.submit(aprobar);
+			var segundaSolicitud = ejecutor.submit(aprobar);
+			assertThat(new int[]{primeraSolicitud.get(15, TimeUnit.SECONDS), segundaSolicitud.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+		mvc.perform(get(ruta, id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("APROBADA"))
+				.andExpect(jsonPath("$.muestras[0].resultados[0].resultado").value("CONFORME"))
+				.andExpect(jsonPath("$.muestras[1].resultados[0].resultado").value("CONFORME"));
+		enviarAlta(rutaMuestras, "{\"numero\":1}", calidad).andExpect(status().isConflict());
+		mvc.perform(put(ruta, id).with(calidad).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"ordenId\":\"%s\",\"cantidadMuestras\":3}".formatted(orden))).andExpect(status().isConflict());
+		mvc.perform(delete("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf()))
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void impideAprobarMuestrasSinControlesConfiguradosOSinMediciones() throws Exception {
+		String area = altaArea("Área de inspecciones sin evidencia");
+		String cuenta = altaUsuario("inspector-sin-evidencia", area, true);
+		asignarRol(cuenta, "CALIDAD");
+		asignarRol(cuenta, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-sin-evidencia");
+		String version = altaVersionParaOrden(true);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad).path("id").asText();
+		String datos = "{\"ordenId\":\"%s\",\"cantidadMuestras\":1}".formatted(orden);
+		String inspeccion = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String muestra = altaComo("inspecciones/" + inspeccion + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		String ruta = "/api/v1/inspecciones/{id}";
+		mvc.perform(get(ruta + "/evaluacion", inspeccion).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.muestrasRegistradas").value(1))
+				.andExpect(jsonPath("$.completa").value(false))
+				.andExpect(jsonPath("$.puedeAprobar").value(false))
+				.andExpect(jsonPath("$.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"))
+				.andExpect(jsonPath("$.bloqueos[1].codigo").value("SIN_MEDICIONES_EVALUABLES"));
+		mvc.perform(post(ruta + "/aprobar", inspeccion).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin controles aplicables")))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"));
+
+		String control = altaComo("controles-calidad", datosControlInspeccion("versionId", version)
+				.replace("true", "false"), calidad).path("id").asText();
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(inspeccion, muestra, control, "mm"), calidad)
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(ruta + "/aprobar", inspeccion).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"));
+
+		String nueva = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String muestraNueva = altaComo("inspecciones/" + nueva + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		mvc.perform(post(ruta + "/aprobar", nueva).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.controlesFaltantes").isEmpty())
+				.andExpect(jsonPath("$.evaluacion.bloqueos.length()").value(1))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_MEDICIONES_EVALUABLES"));
+		altaComo("resultados-inspeccion", datosResultadoInspeccion(nueva, muestraNueva, control, "mm"), calidad);
+		mvc.perform(post(ruta + "/aprobar", nueva).with(calidad).with(csrf())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("APROBADA"));
+	}
+
+	@Test
+	void bloqueaLaAprobacionDeMedicionesConCriterioDesconocidoOValorNoNumerico() throws Exception {
+		String area = altaArea("Área para criterios no evaluables");
+		String cuenta = altaUsuario("inspector-criterios-no-evaluables", area, true);
+		asignarRol(cuenta, "CALIDAD");
+		asignarRol(cuenta, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-criterios-no-evaluables");
+		String version = altaVersionParaOrden(true);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad).path("id").asText();
+		String regla = datosControlInspeccion("versionId", version);
+		String criterioDesconocido = altaComo("controles-calidad", regla.replace("minimo", "longitud"), calidad).path("id").asText();
+		String criterioNumerico = altaComo("controles-calidad", regla.replace("minimo", "maximo").replace("1.125", "10"),
+				calidad).path("id").asText();
+		String id = altaComo("inspecciones", "{\"ordenId\":\"%s\",\"cantidadMuestras\":1}".formatted(orden), calidad)
+				.path("id").asText();
+		String muestra = altaComo("inspecciones/" + id + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		altaComo("resultados-inspeccion", datosResultadoInspeccion(id, muestra, criterioDesconocido, "mm"), calidad);
+		String datosMedicion = datosResultadoInspeccion(id, muestra, criterioNumerico, "mm");
+		String valorTexto = datosMedicion.replace("\"valor\":1.2", "\"valor\":\"20\"");
+		String medicion = altaComo("resultados-inspeccion", valorTexto, calidad).path("id").asText();
+		String ruta = "/api/v1/inspecciones/{id}";
+		var bloqueada = deserializar(mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf()))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.evaluacion.completa").value(true))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_MEDICIONES_EVALUABLES")));
+		var desviaciones = StreamSupport.stream(bloqueada.path("evaluacion").path("desviaciones").spliterator(), false).toList();
+		assertThat(desviaciones).extracting(nodo -> nodo.path("motivo").asText())
+				.containsExactlyInAnyOrder("CRITERIO_NO_EVALUABLE", "VALOR_NO_NUMERICO");
+		assertThat(desviaciones).allSatisfy(nodo -> assertThat(nodo.path("resultado").asText()).isEqualTo("NO_EVALUABLE"));
+		mvc.perform(get("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.resultado").value("NO_EVALUABLE"));
+		mvc.perform(put("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosMedicion.replace("\"valor\":1.2", "\"valor\":20")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.resultado").value("NO_CONFORME"));
+		var evaluada = deserializar(mvc.perform(get(ruta + "/evaluacion", id).with(calidad)).andExpect(status().isOk()));
+		assertThat(StreamSupport.stream(evaluada.path("desviaciones").spliterator(), false).toList())
+				.extracting(nodo -> nodo.path("motivo").asText()).containsExactlyInAnyOrder("CRITERIO_NO_EVALUABLE", "SOBRE_MAXIMO");
+		var detalle = deserializar(mvc.perform(get(ruta, id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PENDIENTE")));
+		var detalleMuestra = deserializar(mvc.perform(get(ruta + "/muestras/{muestra}", id, muestra).with(calidad))
+				.andExpect(status().isOk()));
+		for (var vista : List.of(detalle.path("muestras").get(0), detalleMuestra)) {
+			assertThat(StreamSupport.stream(vista.path("resultados").spliterator(), false)
+					.filter(nodo -> medicion.equals(nodo.path("id").asText()))
+					.map(nodo -> nodo.path("resultado").asText()).toList()).containsExactly("NO_CONFORME");
+		}
+	}
+
+	@Test
+	void conservaResultadosSinMuestraAlMigrarYProtegeLaIntegridadDeLosNuevos() throws Exception {
+		String areaHistorica = altaArea("Área de inspecciones históricas");
+		String inspector = altaUsuario("inspector-resultados-historicos", areaHistorica, true);
+		asignarRol(inspector, "CALIDAD");
+		asignarRol(inspector, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-resultados-historicos");
+		String esquema = "muestras_inspeccion_test";
+		var migraciones = Flyway.configure().dataSource(dataSource).schemas(esquema).defaultSchema(esquema)
+				.locations("classpath:db/migration");
+		migraciones.target(MigrationVersion.fromVersion("14")).load().migrate();
+		UUID area = UUID.fromString(areaHistorica);
+		UUID orden = UUID.randomUUID();
+		UUID inspeccion = UUID.randomUUID();
+		UUID otraInspeccion = UUID.randomUUID();
+		UUID control = UUID.randomUUID();
+		UUID resultado = UUID.randomUUID();
+		jdbc.update("INSERT INTO muestras_inspeccion_test.areas (id) VALUES (?)", area);
+		jdbc.update("INSERT INTO muestras_inspeccion_test.ordenes_produccion (id, area_id) VALUES (?, ?)", orden, area);
+		jdbc.update("INSERT INTO muestras_inspeccion_test.inspecciones (id, orden_id) VALUES (?, ?), (?, ?)",
+				inspeccion, orden, otraInspeccion, orden);
+		jdbc.update("INSERT INTO muestras_inspeccion_test.controles_calidad (id) VALUES (?)", control);
+		jdbc.update("""
+				INSERT INTO muestras_inspeccion_test.resultados_inspeccion
+				    (id, inspeccion_id, control_id, valor, criterio_aplicado, resultado)
+				VALUES (?, ?, ?, '1.25', '{"maximo":2}', 'CONFORME')
+				""", resultado, inspeccion, control);
+		migraciones.target(MigrationVersion.LATEST).load().migrate();
+		assertThat(jdbc.queryForObject("""
+				SELECT muestra_id IS NULL AND unidad IS NULL AND valor = '1.25'::jsonb
+				       AND criterio_aplicado = '{"maximo":2}'::jsonb AND resultado = 'CONFORME'
+				FROM muestras_inspeccion_test.resultados_inspeccion WHERE id = ?
+				""", Boolean.class, resultado)).isTrue();
+
+		UUID muestra = UUID.randomUUID();
+		jdbc.update("INSERT INTO muestras_inspeccion_test.muestras_inspeccion (id, inspeccion_id, numero) VALUES (?, ?, 1)",
+				muestra, inspeccion);
+		String medicion = """
+				INSERT INTO muestras_inspeccion_test.resultados_inspeccion (id, inspeccion_id, control_id, muestra_id)
+				VALUES (?, ?, ?, ?)
+				""";
+		assertThatThrownBy(() -> jdbc.update(medicion, UUID.randomUUID(), otraInspeccion, control, muestra))
+				.hasMessageContaining("fk_resultados_muestra_inspeccion");
+		jdbc.update(medicion, UUID.randomUUID(), inspeccion, control, muestra);
+		assertThatThrownBy(() -> jdbc.update(medicion, UUID.randomUUID(), inspeccion, control, muestra))
+				.hasMessageContaining("uq_resultados_muestra_control");
+
+		String version = altaVersionParaOrden(true);
+		String ordenPublica = altaComo("ordenes-produccion", datosAltaOrden(areaHistorica, version), calidad).path("id").asText();
+		jdbc.update("INSERT INTO inspecciones (id, orden_id) VALUES (?, ?)", inspeccion, UUID.fromString(ordenPublica));
+		jdbc.update("INSERT INTO controles_calidad (id) VALUES (?)", control);
+		jdbc.update("""
+				INSERT INTO resultados_inspeccion (id, inspeccion_id, control_id, valor, criterio_aplicado, resultado)
+				SELECT id, inspeccion_id, control_id, valor, criterio_aplicado, resultado
+				FROM muestras_inspeccion_test.resultados_inspeccion WHERE id = ?
+				""", resultado);
+		mvc.perform(get("/api/v1/inspecciones/{id}", inspeccion).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.registroPorMuestras").value(false))
+				.andExpect(jsonPath("$.muestrasRegistradas").value(0))
+				.andExpect(jsonPath("$.resultadosSinMuestra[0].id").value(resultado.toString()))
+				.andExpect(jsonPath("$.resultadosSinMuestra[0].criterioAplicado.maximo").value(2))
+				.andExpect(jsonPath("$.resultadosSinMuestra[0].resultado").value("CONFORME"));
+		mvc.perform(get("/api/v1/inspecciones/{id}/evaluacion", inspeccion).with(calidad)).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/inspecciones/{id}/aprobar", inspeccion).with(calidad).with(csrf()))
+				.andExpect(status().isConflict());
 	}
 
 	@Test
