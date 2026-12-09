@@ -51,6 +51,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -1974,7 +1975,7 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.muestras[0].resultados[0].controlId").value(control))
 				.andExpect(jsonPath("$.muestras[0].resultados[0].unidad").value("mm"))
 				.andExpect(jsonPath("$.muestras[0].resultados[0].criterioAplicado.minimo").value(1.125))
-				.andExpect(jsonPath("$.muestras[0].resultados[0].resultado").isEmpty());
+				.andExpect(jsonPath("$.muestras[0].resultados[0].resultado").value("CONFORME"));
 		mvc.perform(get("/api/v1/" + ruta + "/{muestra}", muestra).with(calidad)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.resultados[0].id").value(medicion));
 		mvc.perform(put("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf())
@@ -2142,6 +2143,47 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void impideAprobarMuestrasSinControlesConfiguradosOSinMediciones() throws Exception {
+		String area = altaArea("Área de inspecciones sin evidencia");
+		String cuenta = altaUsuario("inspector-sin-evidencia", area, true);
+		asignarRol(cuenta, "CALIDAD");
+		asignarRol(cuenta, "SUPERVISION_PRODUCCION");
+		var calidad = user("inspector-sin-evidencia");
+		String version = altaVersionParaOrden(true);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad).path("id").asText();
+		String datos = "{\"ordenId\":\"%s\",\"cantidadMuestras\":1}".formatted(orden);
+		String inspeccion = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String muestra = altaComo("inspecciones/" + inspeccion + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		String ruta = "/api/v1/inspecciones/{id}";
+		mvc.perform(get(ruta + "/evaluacion", inspeccion).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.muestrasRegistradas").value(1))
+				.andExpect(jsonPath("$.completa").value(false))
+				.andExpect(jsonPath("$.puedeAprobar").value(false))
+				.andExpect(jsonPath("$.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"))
+				.andExpect(jsonPath("$.bloqueos[1].codigo").value("SIN_MEDICIONES_EVALUABLES"));
+		mvc.perform(post(ruta + "/aprobar", inspeccion).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin controles aplicables")))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"));
+
+		String control = altaComo("controles-calidad", datosControlInspeccion("versionId", version)
+				.replace("true", "false"), calidad).path("id").asText();
+		enviarAlta("resultados-inspeccion", datosResultadoInspeccion(inspeccion, muestra, control, "mm"), calidad)
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(ruta + "/aprobar", inspeccion).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_CONTROLES_CONFIGURADOS"));
+
+		String nueva = altaComo("inspecciones", datos, calidad).path("id").asText();
+		String muestraNueva = altaComo("inspecciones/" + nueva + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
+		mvc.perform(post(ruta + "/aprobar", nueva).with(calidad).with(csrf())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.evaluacion.controlesFaltantes").isEmpty())
+				.andExpect(jsonPath("$.evaluacion.bloqueos.length()").value(1))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_MEDICIONES_EVALUABLES"));
+		altaComo("resultados-inspeccion", datosResultadoInspeccion(nueva, muestraNueva, control, "mm"), calidad);
+		mvc.perform(post(ruta + "/aprobar", nueva).with(calidad).with(csrf())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("APROBADA"));
+	}
+
+	@Test
 	void bloqueaLaAprobacionDeMedicionesConCriterioDesconocidoOValorNoNumerico() throws Exception {
 		String area = altaArea("Área para criterios no evaluables");
 		String cuenta = altaUsuario("inspector-criterios-no-evaluables", area, true);
@@ -2152,26 +2194,40 @@ class OptifacotryApplicationTests {
 		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), calidad).path("id").asText();
 		String regla = datosControlInspeccion("versionId", version);
 		String criterioDesconocido = altaComo("controles-calidad", regla.replace("minimo", "longitud"), calidad).path("id").asText();
-		String criterioNumerico = altaComo("controles-calidad", regla.replace("minimo", "maximo"), calidad).path("id").asText();
+		String criterioNumerico = altaComo("controles-calidad", regla.replace("minimo", "maximo").replace("1.125", "10"),
+				calidad).path("id").asText();
 		String id = altaComo("inspecciones", "{\"ordenId\":\"%s\",\"cantidadMuestras\":1}".formatted(orden), calidad)
 				.path("id").asText();
 		String muestra = altaComo("inspecciones/" + id + "/muestras", "{\"numero\":1}", calidad).path("id").asText();
 		altaComo("resultados-inspeccion", datosResultadoInspeccion(id, muestra, criterioDesconocido, "mm"), calidad);
-		String valorTexto = datosResultadoInspeccion(id, muestra, criterioNumerico, "mm").replace("\"valor\":1.2", "\"valor\":\"1.2\"");
+		String datosMedicion = datosResultadoInspeccion(id, muestra, criterioNumerico, "mm");
+		String valorTexto = datosMedicion.replace("\"valor\":1.2", "\"valor\":\"20\"");
 		String medicion = altaComo("resultados-inspeccion", valorTexto, calidad).path("id").asText();
 		String ruta = "/api/v1/inspecciones/{id}";
 		var bloqueada = deserializar(mvc.perform(post(ruta + "/aprobar", id).with(calidad).with(csrf()))
-				.andExpect(status().isConflict()).andExpect(jsonPath("$.evaluacion.completa").value(true)));
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.evaluacion.completa").value(true))
+				.andExpect(jsonPath("$.evaluacion.bloqueos[0].codigo").value("SIN_MEDICIONES_EVALUABLES")));
 		var desviaciones = StreamSupport.stream(bloqueada.path("evaluacion").path("desviaciones").spliterator(), false).toList();
 		assertThat(desviaciones).extracting(nodo -> nodo.path("motivo").asText())
 				.containsExactlyInAnyOrder("CRITERIO_NO_EVALUABLE", "VALOR_NO_NUMERICO");
 		assertThat(desviaciones).allSatisfy(nodo -> assertThat(nodo.path("resultado").asText()).isEqualTo("NO_EVALUABLE"));
+		mvc.perform(get("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.resultado").value("NO_EVALUABLE"));
 		mvc.perform(put("/api/v1/resultados-inspeccion/{id}", medicion).with(calidad).with(csrf())
-				.contentType(MediaType.APPLICATION_JSON).content(datosResultadoInspeccion(id, muestra, criterioNumerico, "mm")))
-				.andExpect(status().isOk());
+				.contentType(MediaType.APPLICATION_JSON).content(datosMedicion.replace("\"valor\":1.2", "\"valor\":20")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.resultado").value("NO_CONFORME"));
 		var evaluada = deserializar(mvc.perform(get(ruta + "/evaluacion", id).with(calidad)).andExpect(status().isOk()));
 		assertThat(StreamSupport.stream(evaluada.path("desviaciones").spliterator(), false).toList())
 				.extracting(nodo -> nodo.path("motivo").asText()).containsExactlyInAnyOrder("CRITERIO_NO_EVALUABLE", "SOBRE_MAXIMO");
+		var detalle = deserializar(mvc.perform(get(ruta, id).with(calidad)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PENDIENTE")));
+		var detalleMuestra = deserializar(mvc.perform(get(ruta + "/muestras/{muestra}", id, muestra).with(calidad))
+				.andExpect(status().isOk()));
+		for (var vista : List.of(detalle.path("muestras").get(0), detalleMuestra)) {
+			assertThat(StreamSupport.stream(vista.path("resultados").spliterator(), false)
+					.filter(nodo -> medicion.equals(nodo.path("id").asText()))
+					.map(nodo -> nodo.path("resultado").asText()).toList()).containsExactly("NO_CONFORME");
+		}
 	}
 
 	@Test

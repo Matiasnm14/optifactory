@@ -7,7 +7,8 @@ public class InspeccionNoAprobableException extends ConflictException {
     private final EvaluacionInspeccionResponseDto evaluacion;
 
     public InspeccionNoAprobableException(EvaluacionInspeccionResponseDto evaluacion) {
-        super("La inspección tiene muestras o controles pendientes, o mediciones con desviaciones.");
+        super(evaluacion.bloqueos().isEmpty() ? "La inspección tiene muestras o controles pendientes, o mediciones con desviaciones."
+                : evaluacion.bloqueos().getFirst().detalle());
         this.evaluacion = evaluacion;
     }
 

@@ -118,8 +118,11 @@ public class ResultadoInspeccionService {
     }
 
     static ResultadoInspeccionResponseDto toResponse(ResultadoInspeccion resultado, EntidadesJpa entidades) {
+        UUID muestraId = entidades.id(resultado.getMuestra());
+        String clasificacion = muestraId == null ? resultado.getResultado()
+                : CriterioInspeccion.clasificar(resultado).resultado().name();
         return new ResultadoInspeccionResponseDto(resultado.getId(), entidades.id(resultado.getInspeccion()),
-                entidades.id(resultado.getMuestra()), entidades.id(resultado.getControl()), resultado.getValor(),
-                resultado.getUnidad(), resultado.getCriterioAplicado(), resultado.getResultado());
+                muestraId, entidades.id(resultado.getControl()), resultado.getValor(),
+                resultado.getUnidad(), resultado.getCriterioAplicado(), clasificacion);
     }
 }

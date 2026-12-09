@@ -1,9 +1,10 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.Bloqueo;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.CodigoBloqueo;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.ControlFaltante;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.Medicion;
-import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.Motivo;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.RangoMuestras;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto.Resultado;
 import edu.upb.optifacotry.repository.entity.Inspeccion;
@@ -18,7 +19,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,7 +71,7 @@ public class EvaluacionInspeccionService {
         inspeccion.setEstado(ContextoInspeccion.APROBADA);
         return new EvaluacionInspeccionResponseDto(
                 id, inspeccion.getEstado(), evaluacion.muestrasPrevistas(), evaluacion.muestrasRegistradas(),
-                true, false, List.of(), List.of(), evaluacion.mediciones(), List.of());
+                true, false, List.of(), List.of(), evaluacion.mediciones(), List.of(), List.of());
     }
 
     private List<ResultadoInspeccion> mediciones(UUID id) {
@@ -82,7 +82,8 @@ public class EvaluacionInspeccionService {
     private EvaluacionInspeccionResponseDto evaluar(Inspeccion inspeccion, List<ResultadoInspeccion> registradas) {
         UUID id = inspeccion.getId();
         var muestrasRegistradas = muestras.findByInspeccion_IdOrderByNumero(id);
-        var controlesObligatorios = controles.findByInspeccion_IdOrderByNombreAscIdAsc(id).stream()
+        var controlesConfigurados = controles.findByInspeccion_IdOrderByNombreAscIdAsc(id);
+        var controlesObligatorios = controlesConfigurados.stream()
                 .filter(control -> control.isObligatorio()).map(control -> entidades.id(control.getControl())).toList();
         var resultadosPorMuestra = registradas.stream()
                 .collect(Collectors.groupingBy(resultado -> entidades.id(resultado.getMuestra())));
@@ -103,11 +104,21 @@ public class EvaluacionInspeccionService {
         int previstas = inspeccion.getCantidadMuestras();
         var muestrasFaltantes = identificarMuestrasFaltantes(previstas, muestrasRegistradas);
         var desviaciones = evaluadas.stream().filter(medicion -> medicion.resultado() != Resultado.CONFORME).toList();
-        boolean completa = muestrasFaltantes.isEmpty() && controlesFaltantes.isEmpty();
-        boolean puedeAprobar = completa && desviaciones.isEmpty() && ContextoInspeccion.PENDIENTE.equals(inspeccion.getEstado());
+        var bloqueos = new ArrayList<Bloqueo>();
+        if (controlesConfigurados.isEmpty()) {
+            bloqueos.add(new Bloqueo(CodigoBloqueo.SIN_CONTROLES_CONFIGURADOS,
+                    "La inspección quedó sin controles aplicables al registrarse. Cree otra inspección con los controles configurados."));
+        }
+        if (evaluadas.stream().allMatch(medicion -> medicion.resultado() == Resultado.NO_EVALUABLE)) {
+            bloqueos.add(new Bloqueo(CodigoBloqueo.SIN_MEDICIONES_EVALUABLES,
+                    "La inspección requiere al menos una medición evaluable para aprobarse."));
+        }
+        boolean completa = muestrasFaltantes.isEmpty() && controlesFaltantes.isEmpty() && !evaluadas.isEmpty();
+        boolean puedeAprobar = completa && desviaciones.isEmpty() && bloqueos.isEmpty()
+                && ContextoInspeccion.PENDIENTE.equals(inspeccion.getEstado());
         return new EvaluacionInspeccionResponseDto(id, inspeccion.getEstado(), previstas, muestrasRegistradas.size(),
                 completa, puedeAprobar, muestrasFaltantes, List.copyOf(controlesFaltantes), List.copyOf(evaluadas),
-                desviaciones);
+                desviaciones, List.copyOf(bloqueos));
     }
 
     private static List<RangoMuestras> identificarMuestrasFaltantes(int previstas, List<MuestraInspeccion> registradas) {
@@ -127,41 +138,9 @@ public class EvaluacionInspeccionService {
     }
 
     private Medicion evaluarMedicion(MuestraInspeccion muestra, ResultadoInspeccion medicion) {
-        Motivo motivo = comparar(medicion.getCriterioAplicado(), medicion.getValor());
-        Resultado resultado = switch (motivo) {
-            case null -> Resultado.CONFORME;
-            case BAJO_MINIMO, SOBRE_MAXIMO -> Resultado.NO_CONFORME;
-            case VALOR_NO_NUMERICO, CRITERIO_NO_EVALUABLE -> Resultado.NO_EVALUABLE;
-        };
+        var clasificacion = CriterioInspeccion.clasificar(medicion);
         return new Medicion(medicion.getId(), muestra.getId(), muestra.getNumero(), entidades.id(medicion.getControl()),
-                medicion.getValor(), medicion.getUnidad(), medicion.getCriterioAplicado(), resultado, motivo);
-    }
-
-    private static Motivo comparar(JsonNode criterio, JsonNode medicion) {
-        if (criterio == null || !criterio.isObject() || criterio.isEmpty()) {
-            return Motivo.CRITERIO_NO_EVALUABLE;
-        }
-        JsonNode minimo = criterio.get("minimo");
-        JsonNode maximo = criterio.get("maximo");
-        int limites = (minimo == null ? 0 : 1) + (maximo == null ? 0 : 1);
-        if (criterio.size() != limites || (minimo != null && !minimo.isNumber())
-                || (maximo != null && !maximo.isNumber())) {
-            return Motivo.CRITERIO_NO_EVALUABLE;
-        }
-        if (minimo != null && maximo != null && minimo.decimalValue().compareTo(maximo.decimalValue()) > 0) {
-            return Motivo.CRITERIO_NO_EVALUABLE;
-        }
-        if (medicion == null || !medicion.isNumber()) {
-            return Motivo.VALOR_NO_NUMERICO;
-        }
-
-        var valor = medicion.decimalValue();
-        if (minimo != null && valor.compareTo(minimo.decimalValue()) < 0) {
-            return Motivo.BAJO_MINIMO;
-        }
-        if (maximo != null && valor.compareTo(maximo.decimalValue()) > 0) {
-            return Motivo.SOBRE_MAXIMO;
-        }
-        return null;
+                medicion.getValor(), medicion.getUnidad(), medicion.getCriterioAplicado(),
+                clasificacion.resultado(), clasificacion.motivo());
     }
 }

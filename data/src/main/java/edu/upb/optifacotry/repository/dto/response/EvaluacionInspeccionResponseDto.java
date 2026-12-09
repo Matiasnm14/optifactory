@@ -8,7 +8,7 @@ import java.util.UUID;
 public record EvaluacionInspeccionResponseDto(
         UUID inspeccionId, String estado, int muestrasPrevistas, int muestrasRegistradas, boolean completa,
         boolean puedeAprobar, List<RangoMuestras> muestrasFaltantes, List<ControlFaltante> controlesFaltantes,
-        List<Medicion> mediciones, List<Medicion> desviaciones
+        List<Medicion> mediciones, List<Medicion> desviaciones, List<Bloqueo> bloqueos
 ) {
     public record RangoMuestras(int desde, int hasta) {
     }
@@ -18,6 +18,13 @@ public record EvaluacionInspeccionResponseDto(
 
     public record Medicion(UUID resultadoId, UUID muestraId, int numeroMuestra, UUID controlId, JsonNode valor,
                            String unidad, JsonNode criterioAplicado, Resultado resultado, Motivo motivo) {
+    }
+
+    public record Bloqueo(CodigoBloqueo codigo, String detalle) {
+    }
+
+    public enum CodigoBloqueo {
+        SIN_CONTROLES_CONFIGURADOS, SIN_MEDICIONES_EVALUABLES
     }
 
     public enum Resultado {
