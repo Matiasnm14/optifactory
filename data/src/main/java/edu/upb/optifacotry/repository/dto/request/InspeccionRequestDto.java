@@ -1,14 +1,9 @@
 package edu.upb.optifacotry.repository.dto.request;
 
-import java.time.Instant;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+
 import java.util.UUID;
 
-public record InspeccionRequestDto(
-    UUID ordenId,
-    UUID loteId,
-    UUID inspectorId,
-    Instant realizadaEn,
-    Integer cantidadMuestras,
-    String estado
-) {
+public record InspeccionRequestDto(UUID ordenId, UUID loteId, @NotNull @Positive Integer cantidadMuestras) {
 }

@@ -27,9 +27,16 @@ public class ResultadoInspeccion extends BaseEntity {
     @JoinColumn(name = "control_id", foreignKey = @ForeignKey(name = "fk_resultados_inspeccion_control_id"))
     private ControlCalidad control;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "muestra_id")
+    private MuestraInspeccion muestra;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "valor", columnDefinition = "jsonb")
     private JsonNode valor;
+
+    @Column(columnDefinition = "text")
+    private String unidad;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "criterio_aplicado", columnDefinition = "jsonb")
