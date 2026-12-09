@@ -24,8 +24,6 @@ import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -100,11 +98,8 @@ public class MaquinaService {
                         entidades.id(r.getLinea()), id, r.getCapacidadCantidad(), r.getCapacidadUnidad(),
                         r.getCapacidadPeriodoSegundos())).toList() : null;
         var linea = maquina.getLinea();
-        var ultimoEstado = estados.findAll(EstadoOperativoRepository.visibles(actor.areas())
-                .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id))
-                .and((r, q, c) -> c.isNotNull(r.get("recibidoEn"))),
-                PageRequest.of(0, 1, Sort.by(Sort.Order.desc("recibidoEn"), Sort.Order.desc("id"))))
-                .stream().findFirst().map(e -> new EstadoOperativoResponseDto(e.getId(), entidades.id(e.getLinea()),
+        var ultimoEstado = estados.ultimoEstadoDeMaquina(id)
+                .map(e -> new EstadoOperativoResponseDto(e.getId(), entidades.id(e.getLinea()),
                         id, e.getEstado(), e.getTipoFuente(), entidades.id(e.getMensaje()),
                         entidades.id(e.getResponsable()), e.getOrigenEn(), e.getRecibidoEn())).orElse(null);
         return new FichaMaquinaResponseDto(toResponse(maquina), linea == null ? null : linea.getNombre(),
