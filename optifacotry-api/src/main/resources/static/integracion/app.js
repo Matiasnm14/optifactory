@@ -30,12 +30,13 @@ async function loadMachines() {
 }
 async function refresh() {
   const id = $('machine').value; if (!id) return;
-  const variable = $('variable').value.trim();
+  const variable = $('query-variable').value.trim();
   try {
     const history = await request(`${base}/maquinas/${encodeURIComponent(id)}/mensajes`);
     $('history').replaceChildren();
     if (!history.length) $('history').textContent = 'Sin mensajes.';
-    for (const item of history) line($('history'), item.valido ? `${item.variable || item.estado}: ${JSON.stringify(item.valor ?? '—')} ${item.unidad || ''}` : 'Mensaje rechazado',
+    for (const item of history) line($('history'), item.valido ?
+      `${(item.mediciones || []).map(m => `${m.variable}: ${JSON.stringify(m.valor)} ${m.unidad || ''}`).join(' · ') || item.estado}` : 'Mensaje rechazado',
       `${item.error || 'Válido'} · recibido ${date(item.recibidoEn)} · origen ${date(item.origenEn)}`, !item.valido);
     if (!variable) { $('latest').textContent = 'Ingresa una variable.'; return; }
     const response = await fetch(`${base}/maquinas/${encodeURIComponent(id)}/ultimo-valor?variable=${encodeURIComponent(variable)}`, {credentials:'same-origin'});
@@ -46,16 +47,27 @@ async function refresh() {
   } catch (error) { notice(error.message, true); }
 }
 $('machine').addEventListener('change', refresh);
-$('variable').addEventListener('change', refresh);
+$('query-variable').addEventListener('change', refresh);
+$('add-measurement').addEventListener('click', () => {
+  const row = document.querySelector('.measurement').cloneNode(true);
+  for (const input of row.querySelectorAll('input')) input.value = '';
+  $('measurements').append(row);
+});
+$('measurements').addEventListener('click', event => {
+  if (event.target.classList.contains('remove-measurement')) event.target.closest('.measurement').remove();
+});
 $('send-form').addEventListener('submit', async event => {
   event.preventDefault(); $('send').disabled = true; notice('');
   try {
     const option = $('machine').selectedOptions[0];
-    const raw = $('value').value.trim();
-    const value = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+    const mediciones = Array.from(document.querySelectorAll('.measurement')).map(row => {
+      const raw = row.querySelector('.value').value.trim();
+      const valor = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+      return {variable:row.querySelector('.variable').value.trim(),valor,unidad:row.querySelector('.unit').value.trim() || null};
+    });
     const token = await request('/api/v1/csrf');
     const data = {fuenteId:option.dataset.source,maquinaId:option.value,identificadorExterno:option.dataset.external,
-      variable:$('variable').value.trim(),valor:value,unidad:$('unit').value.trim() || null,
+      mediciones,
       estado:$('state').value || null,origenEn:$('origin').value ? new Date($('origin').value).toISOString() : null};
     const result = await request(`${base}/mensajes`, {method:'POST',headers:{'Content-Type':'application/json',[token.headerName]:token.token},body:JSON.stringify(data)});
     notice(result.valido ? 'Mensaje recibido y guardado.' : `Mensaje registrado como inválido: ${result.error}`, !result.valido);

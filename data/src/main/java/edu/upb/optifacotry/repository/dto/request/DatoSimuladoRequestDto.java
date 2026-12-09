@@ -4,6 +4,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.List;
 
 /** Contrato de una observación emitida por una fuente simulada. */
 public record DatoSimuladoRequestDto(
@@ -14,6 +15,7 @@ public record DatoSimuladoRequestDto(
         JsonNode valor,
         String unidad,
         String estado,
-        Instant origenEn
+        Instant origenEn,
+        List<MedicionSimuladaDto> mediciones
 ) {
 }

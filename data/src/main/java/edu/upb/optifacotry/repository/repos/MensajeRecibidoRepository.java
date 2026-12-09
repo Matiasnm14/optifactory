@@ -21,7 +21,12 @@ public interface MensajeRecibidoRepository extends JpaRepository<MensajeRecibido
     @Query(value = """
             SELECT * FROM mensajes_recibidos
             WHERE maquina_id = :maquinaId AND valido = true
-              AND contenido ->> 'variable' = :variable
+              AND (contenido ->> 'variable' = :variable OR EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(
+                      CASE WHEN jsonb_typeof(contenido -> 'mediciones') = 'array'
+                           THEN contenido -> 'mediciones' ELSE '[]'::jsonb END
+                  ) AS item WHERE item ->> 'variable' = :variable
+              ))
             ORDER BY COALESCE(origen_en, recibido_en) DESC, recibido_en DESC, id DESC
             LIMIT 1
             """, nativeQuery = true)

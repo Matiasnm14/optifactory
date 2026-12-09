@@ -1,13 +1,16 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.DatoSimuladoRequestDto;
+import edu.upb.optifacotry.repository.dto.request.MedicionSimuladaDto;
 import edu.upb.optifacotry.repository.dto.response.DatoSimuladoResponseDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaSimuladaResponseDto;
 import edu.upb.optifacotry.repository.entity.FuenteIntegracion;
+import edu.upb.optifacotry.repository.entity.EstadoOperativo;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.MedicionMaquina;
 import edu.upb.optifacotry.repository.entity.MensajeRecibido;
 import edu.upb.optifacotry.repository.repos.FuenteIntegracionRepository;
+import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
 import edu.upb.optifacotry.repository.repos.MaquinaRepository;
 import edu.upb.optifacotry.repository.repos.MedicionMaquinaRepository;
 import edu.upb.optifacotry.repository.repos.MensajeRecibidoRepository;
@@ -17,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,16 +32,19 @@ public class IntegracionSimuladaService {
     private final MaquinaRepository maquinas;
     private final MensajeRecibidoRepository mensajes;
     private final MedicionMaquinaRepository mediciones;
+    private final EstadoOperativoRepository estados;
     private final PermisosService permisos;
     private final JsonMapper json;
 
     public IntegracionSimuladaService(FuenteIntegracionRepository fuentes, MaquinaRepository maquinas,
             MensajeRecibidoRepository mensajes, MedicionMaquinaRepository mediciones,
+            EstadoOperativoRepository estados,
             PermisosService permisos, JsonMapper json) {
         this.fuentes = fuentes;
         this.maquinas = maquinas;
         this.mensajes = mensajes;
         this.mediciones = mediciones;
+        this.estados = estados;
         this.permisos = permisos;
         this.json = json;
     }
@@ -64,16 +71,18 @@ public class IntegracionSimuladaService {
         if (dato == null) {
             throw new InvalidRequestException("El mensaje no puede ser nulo.");
         }
+        boolean usaLista = dato.mediciones() != null;
+        List<MedicionSimuladaDto> observaciones = normalizarMediciones(dato);
         dato = new DatoSimuladoRequestDto(dato.fuenteId(), dato.maquinaId(),
                 limpiar(dato.identificadorExterno()), limpiar(dato.variable()), dato.valor(),
-                limpiar(dato.unidad()), limpiar(dato.estado()), dato.origenEn());
+                limpiar(dato.unidad()), limpiar(dato.estado()), dato.origenEn(), usaLista ? observaciones : null);
         Instant recibido = Instant.now();
         Maquina maquina = dato.maquinaId() == null ? null : maquinas.findById(dato.maquinaId()).orElse(null);
         FuenteIntegracion fuente = dato.fuenteId() == null ? null : fuentes.findById(dato.fuenteId()).orElse(null);
         if (maquina != null) {
             verificarArea(maquina);
         }
-        String error = validar(dato, fuente, maquina, recibido);
+        String error = validar(dato, observaciones, fuente, maquina, recibido);
         MensajeRecibido mensaje = new MensajeRecibido();
         mensaje.setFuente(fuente);
         mensaje.setMaquina(maquina);
@@ -85,14 +94,24 @@ public class IntegracionSimuladaService {
         mensaje.setError(error);
         mensajes.saveAndFlush(mensaje);
         if (error == null) {
-            if (dato.variable() != null && !dato.variable().isBlank()) {
+            for (var observacion : observaciones) {
                 MedicionMaquina medicion = new MedicionMaquina();
                 medicion.setMensaje(mensaje);
-                medicion.setVariable(dato.variable().strip());
-                medicion.setValor(dato.valor());
-                medicion.setUnidad(dato.unidad() == null ? null : dato.unidad().strip());
+                medicion.setVariable(observacion.variable());
+                medicion.setValor(observacion.valor());
+                medicion.setUnidad(observacion.unidad());
                 medicion.setOrigenEn(dato.origenEn());
                 mediciones.save(medicion);
+            }
+            if (dato.estado() != null && !dato.estado().isBlank()) {
+                var estado = new EstadoOperativo();
+                estado.setMaquina(maquina);
+                estado.setEstado(dato.estado());
+                estado.setTipoFuente("SIMULADA");
+                estado.setMensaje(mensaje);
+                estado.setOrigenEn(dato.origenEn());
+                estado.setRecibidoEn(recibido);
+                estados.save(estado);
             }
             fuentes.registrarComunicacionValida(fuente.getId(), recibido);
         }
@@ -117,7 +136,7 @@ public class IntegracionSimuladaService {
         Maquina maquina = maquinas.findById(maquinaId).orElseThrow(() -> new ResourceNotFoundException(maquinaId));
         verificarArea(maquina);
         return mensajes.ultimoValorValido(maquinaId, variable.strip())
-                .map(this::respuesta)
+                .map(mensaje -> respuesta(mensaje, variable.strip()))
                 .orElseThrow(() -> new ResourceNotFoundException(maquinaId));
     }
 
@@ -131,7 +150,19 @@ public class IntegracionSimuladaService {
         return valor == null ? null : valor.strip();
     }
 
-    private String validar(DatoSimuladoRequestDto dato, FuenteIntegracion fuente, Maquina maquina, Instant recibido) {
+    private List<MedicionSimuladaDto> normalizarMediciones(DatoSimuladoRequestDto dato) {
+        if (dato.mediciones() != null) {
+            return dato.mediciones().stream().map(m -> m == null ? null
+                    : new MedicionSimuladaDto(limpiar(m.variable()), m.valor(), limpiar(m.unidad()))).toList();
+        }
+        if (dato.variable() != null && !dato.variable().isBlank()) {
+            return List.of(new MedicionSimuladaDto(limpiar(dato.variable()), dato.valor(), limpiar(dato.unidad())));
+        }
+        return List.of();
+    }
+
+    private String validar(DatoSimuladoRequestDto dato, List<MedicionSimuladaDto> observaciones,
+            FuenteIntegracion fuente, Maquina maquina, Instant recibido) {
         if (fuente == null || !"SIMULADA".equalsIgnoreCase(fuente.getTipo())) return "Fuente simulada inexistente o incorrecta";
         if (maquina == null) return "Máquina inexistente";
         if (!Boolean.TRUE.equals(maquina.getActivo())) return "Máquina inactiva";
@@ -140,27 +171,57 @@ public class IntegracionSimuladaService {
         if (maquina.getIdentificadorExterno() == null
                 || !dato.identificadorExterno().equals(maquina.getIdentificadorExterno())) return "Identificador de máquina incorrecto";
         if (dato.origenEn() != null && dato.origenEn().isAfter(recibido)) return "La fecha de origen es futura";
-        boolean tieneVariable = dato.variable() != null && !dato.variable().isBlank();
         boolean tieneEstado = dato.estado() != null && !dato.estado().isBlank();
-        if (!tieneVariable && !tieneEstado) return "Faltan variable y estado";
-        if (tieneVariable && (dato.valor() == null || dato.valor().isNull()
-                || (!dato.valor().isNumber() && !dato.valor().isBoolean() && !dato.valor().isTextual())))
-            return "Valor de variable inválido";
+        if (dato.mediciones() != null && (dato.variable() != null || dato.valor() != null || dato.unidad() != null))
+            return "No se pueden combinar mediciones con los campos individuales";
+        if (observaciones.isEmpty() && !tieneEstado) return "Faltan mediciones y estado";
+        var variables = new java.util.HashSet<String>();
+        for (var observacion : observaciones) {
+            if (observacion == null || observacion.variable() == null || observacion.variable().isBlank())
+                return "Variable de medición obligatoria";
+            if (!variables.add(observacion.variable())) return "Variable duplicada en el mensaje";
+            var valor = observacion.valor();
+            if (valor == null || valor.isNull() || (!valor.isNumber() && !valor.isBoolean() && !valor.isTextual()))
+                return "Valor de variable inválido";
+        }
         if (tieneEstado && !List.of("OPERANDO", "DISPONIBLE", "DETENIDA").contains(dato.estado()))
             return "Estado desconocido";
         return null;
     }
 
     private DatoSimuladoResponseDto respuesta(MensajeRecibido mensaje) {
+        return respuesta(mensaje, null);
+    }
+
+    private DatoSimuladoResponseDto respuesta(MensajeRecibido mensaje, String variableSolicitada) {
         var contenido = mensaje.getContenido();
+        List<MedicionSimuladaDto> observaciones = contenido == null ? List.of() : extraerMediciones(contenido);
+        MedicionSimuladaDto principal = observaciones.stream()
+                .filter(m -> variableSolicitada == null || variableSolicitada.equals(m.variable()))
+                .findFirst().orElse(null);
         return new DatoSimuladoResponseDto(mensaje.getId(),
                 mensaje.getFuente() == null ? null : mensaje.getFuente().getId(),
                 mensaje.getMaquina() == null ? null : mensaje.getMaquina().getId(),
                 mensaje.getIdentificadorExterno(),
-                contenido == null ? null : contenido.path("variable").asText(null),
-                contenido == null ? null : contenido.get("valor"),
-                contenido == null ? null : contenido.path("unidad").asText(null),
+                principal == null ? null : principal.variable(),
+                principal == null ? null : principal.valor(),
+                principal == null ? null : principal.unidad(),
                 contenido == null ? null : contenido.path("estado").asText(null),
-                mensaje.getOrigenEn(), mensaje.getRecibidoEn(), Boolean.TRUE.equals(mensaje.getValido()), mensaje.getError());
+                mensaje.getOrigenEn(), mensaje.getRecibidoEn(), Boolean.TRUE.equals(mensaje.getValido()), mensaje.getError(), observaciones);
+    }
+
+    private List<MedicionSimuladaDto> extraerMediciones(JsonNode contenido) {
+        JsonNode lista = contenido.path("mediciones");
+        if (lista.isArray()) {
+            var resultado = new java.util.ArrayList<MedicionSimuladaDto>();
+            for (JsonNode item : lista) {
+                if (item != null && !item.isNull()) resultado.add(new MedicionSimuladaDto(
+                        item.path("variable").asText(null), item.get("valor"), item.path("unidad").asText(null)));
+            }
+            return resultado;
+        }
+        String variable = contenido.path("variable").asText(null);
+        return variable == null || variable.isBlank() ? List.of() : List.of(new MedicionSimuladaDto(
+                variable, contenido.get("valor"), contenido.path("unidad").asText(null)));
     }
 }

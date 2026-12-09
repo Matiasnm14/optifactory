@@ -20,6 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -69,6 +71,10 @@ class IntegracionSimuladaTests {
         enviar(mensaje(fuente, maquina, "OTRA", 99, Instant.now().minusSeconds(5)))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.error").value("Identificador de máquina incorrecto"));
+        UUID invalidoId = jdbc.queryForObject("select id from mensajes_recibidos where maquina_id = ? and valido = false", UUID.class, maquina);
+        mvc.perform(post("/api/v1/mediciones-maquina").with(user("hu22")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"mensajeId\":\"" + invalidoId + "\",\"variable\":\"temperatura\",\"valor\":99}"))
+                .andExpect(status().isConflict());
         enviar(mensaje(fuente, maquina, "SIM-01", 11, antiguo)).andExpect(status().isCreated());
 
         mvc.perform(get("/api/v1/integracion/simulada/maquinas/{id}/ultimo-valor", maquina)
@@ -81,6 +87,8 @@ class IntegracionSimuladaTests {
         assertThat(mediciones).isEqualTo(2);
         assertThat(jdbc.queryForObject("select ultima_comunicacion_valida from fuentes_integracion where id = ?",
                 java.sql.Timestamp.class, fuente)).isNotNull();
+        assertThat(jdbc.queryForObject("select count(*) from historial_estados_operativos where maquina_id = ? and linea_id is null and tipo_fuente = 'SIMULADA' and estado = 'OPERANDO'",
+                Integer.class, maquina)).isEqualTo(2);
     }
 
     @Test
@@ -129,6 +137,41 @@ class IntegracionSimuladaTests {
         jdbc.update("update fuentes_integracion set tipo = 'EXTERNA' where id = ?", fuente);
         mvc.perform(get("/api/v1/integracion/simulada/maquinas").with(user("hu22")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void recibeVariasMedicionesYBloqueaEscriturasGenericas() throws Exception {
+        String dato = """
+                {"fuenteId":"%s","maquinaId":"%s","identificadorExterno":"SIM-01",
+                 "mediciones":[{"variable":"temperatura","valor":42,"unidad":"°C"},
+                               {"variable":"presion","valor":8,"unidad":"bar"}],
+                 "estado":"DETENIDA"}
+                """.formatted(fuente, maquina);
+        enviar(dato).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mediciones.length()").value(2))
+                .andExpect(jsonPath("$.mediciones[1].valor").value(8));
+        mvc.perform(get("/api/v1/integracion/simulada/maquinas/{id}/ultimo-valor", maquina)
+                        .param("variable", "presion").with(user("hu22")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.valor").value(8));
+        assertThat(jdbc.queryForObject("select count(*) from mediciones_maquina where mensaje_id in (select id from mensajes_recibidos where maquina_id = ?)",
+                Integer.class, maquina)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("select count(*) from historial_estados_operativos where maquina_id = ? and linea_id is null and estado = 'DETENIDA'",
+                Integer.class, maquina)).isEqualTo(1);
+        mvc.perform(get("/api/v1/maquinas/{id}/ficha", maquina).with(user("hu22")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ultimoEstadoRegistrado.estado").value("DETENIDA"));
+        UUID mensajeId = jdbc.queryForObject("select id from mensajes_recibidos where maquina_id = ?", UUID.class, maquina);
+        UUID medicionId = jdbc.queryForObject("select id from mediciones_maquina where mensaje_id = ? and variable = 'temperatura'", UUID.class, mensajeId);
+        mvc.perform(post("/api/v1/mediciones-maquina").with(user("hu22")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"mensajeId\":\"" + mensajeId + "\",\"variable\":\"otra\",\"valor\":99}"))
+                .andExpect(status().isConflict());
+        mvc.perform(put("/api/v1/mediciones-maquina/{id}", medicionId).with(user("hu22")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"mensajeId\":\"" + mensajeId + "\",\"variable\":\"temperatura\",\"valor\":99}"))
+                .andExpect(status().isConflict());
+        mvc.perform(delete("/api/v1/mediciones-maquina/{id}", medicionId).with(user("hu22")).with(csrf()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/integracion/simulada/maquinas/{id}/ultimo-valor", maquina)
+                        .param("variable", "temperatura").with(user("hu22")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.valor").value(42));
     }
 
     private org.springframework.test.web.servlet.ResultActions enviar(String body) throws Exception {
