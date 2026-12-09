@@ -11,6 +11,7 @@ import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.AreaRepository;
+import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
@@ -37,17 +38,20 @@ public class OrdenProduccionService {
     private final OrdenProduccionRepository repository;
     private final AreaRepository areas;
     private final RegistroProduccionRepository registros;
+    private final OperacionOrdenRepository operaciones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public OrdenProduccionService(OrdenProduccionRepository repository,
                                   AreaRepository areas,
                                   RegistroProduccionRepository registros,
+                                  OperacionOrdenRepository operaciones,
                                   PermisosService permisos,
                                   EntidadesJpa entidades) {
         this.repository = repository;
         this.areas = areas;
         this.registros = registros;
+        this.operaciones = operaciones;
         this.permisos = permisos;
         this.entidades = entidades;
     }
@@ -142,6 +146,9 @@ public class OrdenProduccionService {
         if (request.getVersionId() != null && !request.getVersionId().equals(entidades.id(entity.getVersion()))) {
             if (registros.existsByOperacionOrden_Orden_Id(entity.getId())) {
                 throw new ConflictException("No se puede cambiar la versión del producto de una orden con avances registrados.");
+            }
+            if (operaciones.tieneOperacionesDeOtraVersion(entity.getId(), request.getVersionId())) {
+                throw new ConflictException("La nueva versión no coincide con las operaciones de producto asignadas a la orden.");
             }
             entity.setVersion(versionActiva(request.getVersionId()));
         }
