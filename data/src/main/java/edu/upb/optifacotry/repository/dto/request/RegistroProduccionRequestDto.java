@@ -13,6 +13,6 @@ public record RegistroProduccionRequestDto(
     BigDecimal aceptadas,
     BigDecimal rechazadas,
     BigDecimal pendientes,
-    UUID claveOperacion
+    @NotNull UUID claveOperacion
 ) {
 }

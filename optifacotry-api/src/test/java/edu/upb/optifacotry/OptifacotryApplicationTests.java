@@ -3408,26 +3408,26 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/operaciones-orden").with(operador).param("ordenId", ajena))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
-				""".formatted(operacionPropia), operador).andExpect(status().isBadRequest());
+				{"operacionOrdenId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
+				""".formatted(operacionPropia, UUID.randomUUID()), operador).andExpect(status().isBadRequest());
 		UUID ordenSinLinea = UUID.randomUUID();
 		UUID operacionSinLinea = UUID.randomUUID();
 		jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenSinLinea, UUID.fromString(areaPropia));
 		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacionSinLinea, ordenSinLinea);
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
-				""".formatted(operacionSinLinea, turno), operador).andExpect(status().isConflict());
+				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
+				""".formatted(operacionSinLinea, turno, UUID.randomUUID()), operador).andExpect(status().isConflict());
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
-				""".formatted(operacionAjena, turno), operador).andExpect(status().isForbidden());
+				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
+				""".formatted(operacionAjena, turno, UUID.randomUUID()), operador).andExpect(status().isForbidden());
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
-				""".formatted(operacionPropia, lineaAjena, turno), operador).andExpect(status().isBadRequest());
+				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
+				""".formatted(operacionPropia, lineaAjena, turno, UUID.randomUUID()), operador).andExpect(status().isBadRequest());
 
 		var creado = deserializar(enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","turnoId":"%s","total":"4.50","aceptadas":"4","rechazadas":"0","pendientes":"0.50",
-				 "responsableId":"%s","registradoEn":"2000-01-01T00:00:00Z"}
-				""".formatted(operacionPropia, turno, supervisorPropio), operador)
+				 "responsableId":"%s","registradoEn":"2000-01-01T00:00:00Z","claveOperacion":"%s"}
+				""".formatted(operacionPropia, turno, supervisorPropio, UUID.randomUUID()), operador)
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.lineaId").value(lineaPropia))
 				.andExpect(jsonPath("$.turnoId").value(turno))
@@ -3486,6 +3486,7 @@ class OptifacotryApplicationTests {
 		var operador = user("operador");
 		var valido = jsonMapper.createObjectNode()
 				.put("operacionOrdenId", operacion).put("turnoId", turno)
+				.put("claveOperacion", UUID.randomUUID().toString())
 				.put("total", "0.300").put("aceptadas", "0.10")
 				.put("rechazadas", "0.20").put("pendientes", "0");
 
@@ -3514,7 +3515,8 @@ class OptifacotryApplicationTests {
 		enviarAlta("registros-produccion", valido.toString(), operador).andExpect(status().isCreated())
 				.andExpect(jsonPath("$.total").value(0.3))
 				.andExpect(jsonPath("$.pendientes").value(0));
-		var ceros = valido.deepCopy().put("total", 0).put("aceptadas", 0).put("rechazadas", 0);
+		var ceros = valido.deepCopy().put("total", 0).put("aceptadas", 0).put("rechazadas", 0)
+				.put("claveOperacion", UUID.randomUUID().toString());
 		enviarAlta("registros-produccion", ceros.toString(), operador).andExpect(status().isCreated());
 
 		UUID historico = UUID.randomUUID();
@@ -3524,6 +3526,81 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.total").value(4))
 				.andExpect(jsonPath("$.aceptadas").isEmpty());
+	}
+
+	@Test
+	void unReintentoConcurrenteDevuelveElMismoAvance() throws Exception {
+		String linea = altaLineaPersonal("Línea para probar reintentos");
+		String orden = guardarOrdenProgramada(linea);
+		String operacion = alta("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden)).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para probar reintentos","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var avance = jsonMapper.createObjectNode().put("operacionOrdenId", operacion).put("turnoId", turno)
+				.put("total", 4).put("aceptadas", 4).put("rechazadas", 0).put("pendientes", 0);
+		enviarAlta("registros-produccion", avance.toString(), user("operador")).andExpect(status().isBadRequest());
+		avance.put("claveOperacion", UUID.randomUUID().toString());
+		String datos = avance.toString();
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		java.util.concurrent.Callable<JsonNode> solicitud = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return deserializar(enviarAlta("registros-produccion", datos, user("operador"))
+					.andExpect(status().isCreated()));
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var resultados = ejecutor.invokeAll(List.of(solicitud, solicitud), 15, TimeUnit.SECONDS);
+			assertThat(resultados.get(0).get()).isEqualTo(resultados.get(1).get());
+		}
+		var otroOperador = usuarioDeArea("otro-operador-reintento", areaPruebas, "OPERACION");
+		enviarAlta("registros-produccion", datos, otroOperador).andExpect(status().isConflict());
+		var datosDistintos = avance.deepCopy().put("total", 5).put("aceptadas", 5);
+		enviarAlta("registros-produccion", datosDistintos.toString(), user("operador"))
+				.andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM registros_produccion WHERE operacion_orden_id = ?",
+				Long.class, UUID.fromString(operacion))).isEqualTo(1L);
+	}
+
+	@Test
+	void protegeLaVersionConAvancesYRechazaNuevasAltasAlTerminar() throws Exception {
+		String linea = altaLineaPersonal("Línea para proteger avances");
+		String orden = guardarOrdenProgramada(linea);
+		String version = altaVersionParaOrden(true);
+		String otraVersion = altaVersionParaOrden(true);
+		var supervisor = usuarioDeArea("supervisor-proteccion-avance", areaPruebas, "SUPERVISION_PRODUCCION");
+		String ruta = "/api/v1/ordenes-produccion/{id}";
+		mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"versionId\":\"%s\"}".formatted(version)))
+				.andExpect(status().isOk());
+		String operacion = alta("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden)).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para proteger avances","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var avance = jsonMapper.createObjectNode().put("operacionOrdenId", operacion).put("turnoId", turno)
+				.put("claveOperacion", UUID.randomUUID().toString())
+				.put("total", 4).put("aceptadas", 4).put("rechazadas", 0).put("pendientes", 0);
+		var operador = user("operador");
+		var creado = deserializar(enviarAlta("registros-produccion", avance.toString(), operador)
+				.andExpect(status().isCreated()));
+		mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"versionId\":\"%s\"}".formatted(otraVersion)))
+				.andExpect(status().isConflict());
+		mvc.perform(get(ruta, orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.versionId").value(version));
+
+		for (String estado : List.of("FINALIZADA", "CERRADA", "CANCELADA")) {
+			jdbc.update("UPDATE ordenes_produccion SET estado = ? WHERE id = ?", estado, UUID.fromString(orden));
+			var nuevo = avance.deepCopy().put("claveOperacion", UUID.randomUUID().toString());
+			enviarAlta("registros-produccion", nuevo.toString(), operador).andExpect(status().isConflict());
+			var reintento = avance.deepCopy().put("total", "4.00");
+			assertThat(deserializar(enviarAlta("registros-produccion", reintento.toString(), operador)
+					.andExpect(status().isCreated()))).isEqualTo(creado);
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM registros_produccion WHERE operacion_orden_id = ?",
+				Long.class, UUID.fromString(operacion))).isEqualTo(1L);
 	}
 
 	private String guardarOrdenProgramada(String linea) {

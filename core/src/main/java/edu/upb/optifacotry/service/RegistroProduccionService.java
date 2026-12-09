@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -27,6 +28,7 @@ public class RegistroProduccionService {
 
     private static final int MAX_DIGITOS_ENTEROS_NUMERIC = 131_072;
     private static final int MAX_DIGITOS_DECIMALES_NUMERIC = 16_383;
+    private static final Set<String> ESTADOS_SIN_ALTAS = Set.of("FINALIZADA", "CERRADA", "CANCELADA");
 
     private final RegistroProduccionRepository repository;
     private final PermisosService permisos;
@@ -67,6 +69,15 @@ public class RegistroProduccionService {
         }
         var orden = entidades.bloquear(OrdenProduccion.class, ordenId);
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(entidades.id(orden.getArea())));
+        validarCantidades(request);
+        // El bloqueo de la operación serializa los reintentos. La clave única también protege entre operaciones.
+        var anterior = repository.findByClaveOperacion(request.claveOperacion());
+        if (anterior.isPresent()) {
+            return responderReintento(anterior.get(), request, actor.usuarioId());
+        }
+        if (orden.getEstado() != null && ESTADOS_SIN_ALTAS.contains(orden.getEstado())) {
+            throw new ConflictException("El estado de la orden no admite nuevos avances de producción.");
+        }
         UUID lineaId = entidades.id(orden.getLinea());
         if (lineaId == null) {
             throw new ConflictException("La orden debe tener una línea asignada para registrar el avance.");
@@ -74,8 +85,6 @@ public class RegistroProduccionService {
         if (request.lineaId() != null && !lineaId.equals(request.lineaId())) {
             throw new InvalidRequestException("La línea indicada no coincide con la línea de la orden.");
         }
-        validarCantidades(request);
-
         RegistroProduccion entidad = new RegistroProduccion();
         entidad.setOperacionOrden(operacion);
         entidad.setLinea(orden.getLinea());
@@ -90,6 +99,25 @@ public class RegistroProduccionService {
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
+    }
+
+    private RegistroProduccionResponseDto responderReintento(RegistroProduccion anterior,
+            RegistroProduccionRequestDto request, UUID usuarioId) {
+        if (!request.operacionOrdenId().equals(entidades.id(anterior.getOperacionOrden()))
+                || !usuarioId.equals(entidades.id(anterior.getResponsable()))
+                || !request.turnoId().equals(entidades.id(anterior.getTurno()))
+                || (request.lineaId() != null && !request.lineaId().equals(entidades.id(anterior.getLinea())))
+                || !mismaCantidad(request.total(), anterior.getTotal())
+                || !mismaCantidad(request.aceptadas(), anterior.getAceptadas())
+                || !mismaCantidad(request.rechazadas(), anterior.getRechazadas())
+                || !mismaCantidad(request.pendientes(), anterior.getPendientes())) {
+            throw new ConflictException("La clave de operación ya está en uso.");
+        }
+        return toResponse(anterior);
+    }
+
+    private static boolean mismaCantidad(BigDecimal solicitada, BigDecimal registrada) {
+        return registrada != null && solicitada.compareTo(registrada) == 0;
     }
 
     @PreAuthorize("denyAll()")

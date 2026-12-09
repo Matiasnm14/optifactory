@@ -31,5 +31,7 @@ Cada unidad procesada pertenece a una sola categoría. Si una revisión posterio
 ## Uso en el flujo de avance
 
 - La #19 usa el contrato para capturar las cantidades y mostrar procesadas y aceptadas por separado. [Diseño del registro](https://github.com/Matiasnm14/optifactory/issues/19)
+- Cada alta nueva requiere una `claveOperacion` UUID. El cliente genera una clave por avance y conserva esa misma clave si debe reintentar el envío. Un reintento del mismo usuario con la misma operación, turno y cantidades devuelve el registro original con el mismo identificador. Si se envía la línea, debe coincidir con la del avance original. Reutilizar la clave para otro envío devuelve `409`. Los avances históricos pueden carecer de clave.
+- Una vez guardado un avance, la API bloquea cambios en la versión del producto de esa orden para preservar la interpretación de las cantidades.
 - La #20 valida las cuatro cantidades al guardar un avance nuevo. Si falta una, es negativa o las categorías no suman el total declarado, la API devuelve `400` y el registro queda sin guardar. La igualdad se compara por valor decimal. [Validación](https://github.com/Matiasnm14/optifactory/issues/20) · [Servicio de avance](../../core/src/main/java/edu/upb/optifacotry/service/RegistroProduccionService.java)
-- La #21 define los acumulados de la orden y cómo evitar contar un registro repetido o las mismas unidades al pasar por varias operaciones. [Acumulados](https://github.com/Matiasnm14/optifactory/issues/21)
+- La #21 define los acumulados de la orden a partir de los registros confirmados y cómo evitar contar varias veces las mismas unidades al pasar por distintas operaciones. [Acumulados](https://github.com/Matiasnm14/optifactory/issues/21)
