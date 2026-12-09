@@ -174,6 +174,30 @@ class IntegracionSimuladaTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.valor").value(42));
     }
 
+    @Test
+    void fichaConservaEstadoMasRecientePorOrigenAunqueLlegueUnMensajeAtrasado() throws Exception {
+        Instant reciente = Instant.now().minusSeconds(30);
+        Instant antiguo = reciente.minusSeconds(300);
+        enviar(mensajeEstado("OPERANDO", reciente)).andExpect(status().isCreated());
+        enviar(mensajeEstado("DETENIDA", antiguo)).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/maquinas/{id}/ficha", maquina).with(user("hu22")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ultimoEstadoRegistrado.estado").value("OPERANDO"))
+                .andExpect(jsonPath("$.ultimoEstadoRegistrado.origenEn").value(reciente.toString()));
+        enviar(mensajeEstado("DISPONIBLE", null)).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/maquinas/{id}/ficha", maquina).with(user("hu22")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ultimoEstadoRegistrado.estado").value("DISPONIBLE"));
+    }
+
+    private String mensajeEstado(String estado, Instant origen) {
+        String fecha = origen == null ? "null" : "\"" + origen + "\"";
+        return """
+                {"fuenteId":"%s","maquinaId":"%s","identificadorExterno":"SIM-01",
+                 "estado":"%s","origenEn":%s}
+                """.formatted(fuente, maquina, estado, fecha);
+    }
+
     private org.springframework.test.web.servlet.ResultActions enviar(String body) throws Exception {
         return mvc.perform(post("/api/v1/integracion/simulada/mensajes").with(user("hu22"))
                 .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));

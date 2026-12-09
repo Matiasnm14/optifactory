@@ -12,7 +12,7 @@ Los ejemplos [válido](hu22/mensaje-valido.json) e [inválido](hu22/mensaje-inva
 
 Una recepción válida devuelve `201`, registra el mensaje y crea una fila de `mediciones_maquina` por medición. Una recepción semánticamente inválida se registra con `valido=false`, devuelve `422` y no crea mediciones ni estado. JSON mal formado devuelve `400`. La ruta requiere sesión, rol de mantenimiento, área autorizada y CSRF.
 
-Si el mensaje válido incluye `estado`, se registra en `historial_estados_operativos` para la máquina con referencia al mensaje. No modifica el estado de toda la línea: una máquina no representa por sí sola la agregación de su línea.
+Si el mensaje válido incluye `estado`, se registra en `historial_estados_operativos` para la máquina con referencia al mensaje. La ficha elige el último estado por fecha de origen, usando la de recepción cuando no exista origen; una recepción atrasada no reemplaza un estado más reciente. No modifica el estado de toda la línea: una máquina no representa por sí sola la agregación de su línea.
 
 Las escrituras genéricas de `mensajes-recibidos` permanecen cerradas. La API genérica de `mediciones-maquina` sigue disponible para sus registros anteriores, pero rechaza crear, editar o borrar mediciones asociadas a mensajes de integración simulada. Así, el dato no puede contradecir el mensaje de origen ni puede añadirse una medición a un mensaje inválido.
 
