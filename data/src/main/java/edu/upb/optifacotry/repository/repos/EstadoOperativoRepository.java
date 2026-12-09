@@ -6,14 +6,24 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 public interface EstadoOperativoRepository extends JpaRepository<EstadoOperativo, UUID>,
         JpaSpecificationExecutor<EstadoOperativo> {
+
+    @Query(value = """
+            SELECT * FROM historial_estados_operativos
+            WHERE maquina_id = :maquinaId AND recibido_en IS NOT NULL
+            ORDER BY COALESCE(origen_en, recibido_en) DESC, recibido_en DESC, id DESC
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<EstadoOperativo> ultimoEstadoDeMaquina(@Param("maquinaId") UUID maquinaId);
 
     @Query(value = """
             SELECT DISTINCT ON (e.linea_id)

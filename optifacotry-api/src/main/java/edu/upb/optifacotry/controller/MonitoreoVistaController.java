@@ -9,4 +9,9 @@ public class MonitoreoVistaController {
     public String monitoreo() {
         return "forward:/monitoreo/index.html";
     }
+
+    @GetMapping({"/integracion", "/integracion/"})
+    public String integracion() {
+        return "forward:/integracion/index.html";
+    }
 }

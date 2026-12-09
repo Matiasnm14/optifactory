@@ -135,6 +135,136 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void bandejaFiltraPendientesPorAreaYReportesPorSolicitante() throws Exception {
+		String area = altaArea("Área de bandeja");
+		String otraArea = altaArea("Otra área de bandeja");
+		var responsable = usuarioDeArea("bandeja-resp-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		var tecnico = usuarioDeArea("bandeja-tec-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+		String identidad = "bandeja-autor-" + UUID.randomUUID();
+		String autor = altaUsuario(identidad, area, true);
+		asignarRol(autor, "OPERACION");
+		var operario = user(identidad);
+		String identidadOtro = "bandeja-otro-" + UUID.randomUUID();
+		String otro = altaUsuario(identidadOtro, area, true);
+		asignarRol(otro, "OPERACION");
+		var otroOperario = user(identidadOtro);
+		var responsableAjeno = usuarioDeArea("bandeja-resp-ajeno-" + UUID.randomUUID(), otraArea, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de bandeja","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("BAN-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String lineaAjena = altaComo("lineas", """
+				{"nombre":"Línea ajena","areaId":"%s","activo":true}
+				""".formatted(otraArea), responsableAjeno).path("id").asText();
+		String maquinaAjena = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo ajeno","lineaId":"%s","activo":true}
+				""".formatted("BAN-" + UUID.randomUUID(), lineaAjena), responsableAjeno).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","descripcion":"Anomalía"}
+				""".formatted(maquina);
+		String propia = altaComo("solicitudes-mantenimiento", datos, operario).path("id").asText();
+		String otra = altaComo("solicitudes-mantenimiento", datos, otroOperario).path("id").asText();
+		String finalizada = altaComo("solicitudes-mantenimiento", datos, operario).path("id").asText();
+		UUID fuera = UUID.randomUUID();
+		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, solicitante_id, estado, descripcion, creada_en) VALUES (?, ?, ?, ?, ?, now())",
+				fuera, UUID.fromString(maquinaAjena), UUID.fromString(autor), "PENDIENTE", "Anomalía");
+		String ruta = "/api/v1/solicitudes-mantenimiento/";
+		mvc.perform(post(ruta + finalizada + "/atender").with(operario).with(csrf()))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(ruta + finalizada + "/atender").with(responsableAjeno).with(csrf()))
+				.andExpect(status().isForbidden());
+		jdbc.execute("""
+				ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_fallo_atender
+				CHECK (registro_id <> '%s'::uuid OR accion <> 'ATENDER') NOT VALID
+				""".formatted(finalizada));
+		try {
+			mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT estado FROM solicitudes_mantenimiento WHERE id = ?", String.class,
+					UUID.fromString(finalizada))).isEqualTo("PENDIENTE");
+		} finally {
+			jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_fallo_atender");
+		}
+		mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("ATENDIDA"));
+		mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+				.andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'solicitudes_mantenimiento'
+				AND registro_id = ? AND accion = 'ATENDER' AND valores_anteriores->>'estado' = 'PENDIENTE'
+				AND valores_nuevos->>'estado' = 'ATENDIDA' AND usuario_id IS NOT NULL AND ocurrido_en IS NOT NULL
+				""", Long.class, UUID.fromString(finalizada))).isEqualTo(1);
+		mvc.perform(get(ruta + "pendientes").with(tecnico).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2));
+		mvc.perform(get(ruta + "pendientes").with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "mias").with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2));
+		mvc.perform(get(ruta + propia).with(operario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PENDIENTE"));
+		mvc.perform(get(ruta + finalizada).with(operario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("ATENDIDA"));
+		mvc.perform(get(ruta + otra).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + propia).with(otroOperario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + fuera).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "mias").accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void operarioRegistraSolicitudConParadaDeLaMismaMaquina() throws Exception {
+		String area = altaArea("Área de solicitud de mantenimiento");
+		String otraArea = altaArea("Área ajena de solicitud");
+		var responsable = usuarioDeArea("responsable-solicitud-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "operario-solicitud-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "OPERACION");
+		var operario = user(identidad);
+		var ajeno = usuarioDeArea("ajeno-solicitud-" + UUID.randomUUID(), otraArea, "OPERACION");
+		var sinRol = usuarioDeArea("personal-solicitud-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de solicitud","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("SOL-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String otraMaquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Otro equipo","lineaId":"%s","activo":true}
+				""".formatted("SOL-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String parada = altaComo("paradas", """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:00:00Z","descripcion":"Equipo detenido"}
+				""".formatted(maquina, linea), operario).path("id").asText();
+		String datos = """
+				{"maquinaId":"%s","paradaId":"%s","descripcion":"  Vibración anormal  ",
+				"estado":"COMPLETADA","solicitanteId":"%s","creadaEn":"2000-01-01T00:00:00Z"}
+				""".formatted(maquina, parada, UUID.randomUUID());
+		enviarAlta("solicitudes-mantenimiento", datos, ajeno).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-mantenimiento", datos, sinRol).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(maquina, otraMaquina), operario).andExpect(status().isBadRequest());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(maquina, UUID.randomUUID().toString()), operario).andExpect(status().isConflict());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(parada, UUID.randomUUID().toString()), operario).andExpect(status().isConflict());
+		enviarAlta("solicitudes-mantenimiento", datos.replace("  Vibración anormal  ", "  "), operario).andExpect(status().isBadRequest());
+		JsonNode creada = altaComo("solicitudes-mantenimiento", datos, operario);
+		assertThat(creada.path("solicitanteId").asText()).isEqualTo(actor);
+		assertThat(creada.path("estado").asText()).isEqualTo("PENDIENTE");
+		assertThat(creada.path("descripcion").asText()).isEqualTo("Vibración anormal");
+		assertThat(creada.path("paradaId").asText()).isEqualTo(parada);
+		assertThat(Instant.parse(creada.path("creadaEn").asText())).isAfter(Instant.parse("2000-01-01T00:00:00Z"));
+		String sinParada = """
+				{"maquinaId":"%s","descripcion":"Otra anomalía"}
+				""".formatted(maquina);
+		assertThat(altaComo("solicitudes-mantenimiento", sinParada, operario).path("paradaId").isNull()).isTrue();
+		mvc.perform(put("/api/v1/solicitudes-mantenimiento/{id}", creada.path("id").asText())
+				.with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isMethodNotAllowed());
+		mvc.perform(delete("/api/v1/solicitudes-mantenimiento/{id}", creada.path("id").asText())
+				.with(responsable).with(csrf())).andExpect(status().isMethodNotAllowed());
+		assertThat(jdbc.queryForObject("SELECT descripcion FROM solicitudes_mantenimiento WHERE id = ?", String.class,
+				UUID.fromString(creada.path("id").asText()))).isEqualTo("Vibración anormal");
+	}
+
+	@Test
 	void conservaDestinoSolicitadoTrasLogin() throws Exception {
 		var acceso = mvc.perform(get("/recursos.html").accept(MediaType.TEXT_HTML))
 				.andExpect(status().is3xxRedirection()).andReturn();
