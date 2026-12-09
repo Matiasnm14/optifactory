@@ -7,6 +7,9 @@ import edu.upb.optifacotry.repository.entity.Parada;
 import edu.upb.optifacotry.repository.entity.SolicitudMantenimiento;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.SolicitudMantenimientoRepository;
+import edu.upb.optifacotry.repository.repos.MaquinaRepository;
+import edu.upb.optifacotry.repository.repos.ParadaRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import org.springframework.data.domain.Page;
@@ -15,10 +18,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
-import java.util.Objects;
-import java.time.Instant;
 
 @Service
 public class SolicitudMantenimientoService {
@@ -26,13 +28,20 @@ public class SolicitudMantenimientoService {
     private final SolicitudMantenimientoRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final MaquinaRepository maquinas;
+    private final ParadaRepository paradas;
+    private final AuditoriaCambioService auditoria;
 
     public SolicitudMantenimientoService(SolicitudMantenimientoRepository repository,
                                          PermisosService permisos,
-                                         EntidadesJpa entidades) {
+                                         EntidadesJpa entidades, MaquinaRepository maquinas,
+                                         ParadaRepository paradas, AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.maquinas = maquinas;
+        this.paradas = paradas;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -47,7 +56,7 @@ public class SolicitudMantenimientoService {
     public Page<SolicitudMantenimientoResponseDto> pendientes(Pageable pageable) {
         var actor = permisos.actorActual();
         return repository.findAll(SolicitudMantenimientoRepository.visibles(actor.areas())
-                .and((r, q, c) -> c.equal(r.get("estado"), "PENDIENTE")), pageable).map(this::toResponse);
+                .and((r, q, c) -> c.equal(r.get("estado"), EstadoSolicitudMantenimiento.PENDIENTE.name())), pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -78,11 +87,22 @@ public class SolicitudMantenimientoService {
         var actor = permisos.actorActual();
         validarDatos(request);
         SolicitudMantenimiento entidad = new SolicitudMantenimiento();
-        applyRequest(request, entidad);
+        Maquina maquina = maquinas.findById(request.maquinaId())
+                .orElseThrow(() -> new ConflictException("La máquina indicada no existe."));
+        Parada parada = request.paradaId() == null ? null : paradas.findById(request.paradaId())
+                .orElseThrow(() -> new ConflictException("La parada indicada no existe."));
+        entidad.setMaquina(maquina);
+        entidad.setParada(parada);
         verificarAreas(entidad, actor.areas());
-        validarEquipoYParada(entidad, actor.areas());
+        AmbitoAreas.verificar(actor.areas(), () -> {
+            var linea = maquina.getLinea();
+            return AmbitoAreas.presentes(entidades.id(linea == null ? null : linea.getArea()));
+        });
+        if (parada != null && !request.maquinaId().equals(entidades.id(parada.getMaquina()))) {
+            throw new InvalidRequestException("La parada debe pertenecer a la máquina de la solicitud.");
+        }
         entidad.setDescripcion(request.descripcion().strip());
-        entidad.setEstado("PENDIENTE");
+        entidad.setEstado(EstadoSolicitudMantenimiento.PENDIENTE.name());
         entidad.setSolicitante(entidades.referencia(Usuario.class, actor.usuarioId()));
         entidad.setCreadaEn(Instant.now());
         var guardada = repository.saveAndFlush(entidad);
@@ -92,55 +112,25 @@ public class SolicitudMantenimientoService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
-    public SolicitudMantenimientoResponseDto update(UUID id, SolicitudMantenimientoRequestDto request) {
+    public SolicitudMantenimientoResponseDto atender(UUID id) {
         var actor = permisos.actorActual();
         SolicitudMantenimiento entidad = entidades.bloquear(SolicitudMantenimiento.class, id);
         verificarAreas(entidad, actor.areas());
-        validarDatos(request);
-        if (!Objects.equals(request.estado(), entidad.getEstado())
-                || !Objects.equals(request.solicitanteId(), entidades.id(entidad.getSolicitante()))
-                || !Objects.equals(request.creadaEn(), entidad.getCreadaEn())) {
-            throw new InvalidRequestException("El estado, solicitante y fecha no se modifican mediante esta operación.");
+        if (!EstadoSolicitudMantenimiento.PENDIENTE.name().equals(entidad.getEstado())) {
+            throw new ConflictException("Solo una solicitud pendiente puede marcarse como atendida.");
         }
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
-        validarEquipoYParada(entidad, actor.areas());
-        entidad.setDescripcion(request.descripcion().strip());
+        var anterior = toResponse(entidad);
+        entidad.setEstado(EstadoSolicitudMantenimiento.ATENDIDA.name());
         repository.flush();
-        entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var resultado = toResponse(entidad);
+        auditoria.auditarCambioDeCatalogo("solicitudes_mantenimiento", id, "ATENDER", anterior, resultado);
+        return resultado;
     }
 
     private void validarDatos(SolicitudMantenimientoRequestDto request) {
         if (request.maquinaId() == null || request.descripcion() == null || request.descripcion().isBlank()) {
             throw new InvalidRequestException("La solicitud requiere máquina y descripción.");
         }
-    }
-
-    private void validarEquipoYParada(SolicitudMantenimiento entidad, Set<UUID> areas) {
-        UUID maquinaId = entidades.id(entidad.getMaquina());
-        Maquina maquina = entidades.bloquear(Maquina.class, maquinaId);
-        AmbitoAreas.verificar(areas, () -> {
-            var linea = maquina.getLinea();
-            return AmbitoAreas.presentes(entidades.id(linea == null ? null : linea.getArea()));
-        });
-        UUID paradaId = entidades.id(entidad.getParada());
-        if (paradaId != null) {
-            Parada parada = entidades.bloquear(Parada.class, paradaId);
-            if (!maquinaId.equals(entidades.id(parada.getMaquina()))) {
-                throw new InvalidRequestException("La parada debe pertenecer a la máquina de la solicitud.");
-            }
-        }
-    }
-
-    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
-    @Transactional
-    public void delete(UUID id) {
-        var actor = permisos.actorActual();
-        SolicitudMantenimiento entidad = entidades.bloquear(SolicitudMantenimiento.class, id);
-        verificarAreas(entidad, actor.areas());
-        repository.delete(entidad);
-        repository.flush();
     }
 
     private void verificarAreas(SolicitudMantenimiento entidad, Set<UUID> areas) {
@@ -165,15 +155,6 @@ public class SolicitudMantenimientoService {
                     entidades.id(areaOrdenParada),
                     entidades.id(areaLineaOrdenParada));
         });
-    }
-
-    private void applyRequest(SolicitudMantenimientoRequestDto request, SolicitudMantenimiento entity) {
-        entity.setMaquina(entidades.referencia(Maquina.class, request.maquinaId()));
-        entity.setParada(entidades.referencia(Parada.class, request.paradaId()));
-        entity.setDescripcion(request.descripcion());
-        entity.setEstado(request.estado());
-        entity.setSolicitante(entidades.referencia(Usuario.class, request.solicitanteId()));
-        entity.setCreadaEn(request.creadaEn());
     }
 
     private SolicitudMantenimientoResponseDto toResponse(SolicitudMantenimiento entity) {

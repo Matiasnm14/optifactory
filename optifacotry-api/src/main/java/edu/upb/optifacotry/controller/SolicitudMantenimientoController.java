@@ -9,20 +9,15 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.UUID;
-
-import static org.springframework.http.HttpStatus.NO_CONTENT;
 
 @RestController
 @RequestMapping("/api/v1/solicitudes-mantenimiento")
@@ -63,14 +58,8 @@ public class SolicitudMantenimientoController {
                 .pathSegment(response.id().toString()).build().toUri()).body(response);
     }
 
-    @PutMapping("/{id}")
-    public SolicitudMantenimientoResponseDto update(@PathVariable UUID id, @Valid @RequestBody SolicitudMantenimientoRequestDto request) {
-        return service.update(id, request);
-    }
-
-    @DeleteMapping("/{id}")
-    @ResponseStatus(NO_CONTENT)
-    public void delete(@PathVariable UUID id) {
-        service.delete(id);
+    @PostMapping("/{id}/atender")
+    public SolicitudMantenimientoResponseDto atender(@PathVariable UUID id) {
+        return service.atender(id);
     }
 }

@@ -161,18 +161,41 @@ class OptifacotryApplicationTests {
 		String maquinaAjena = altaComo("maquinas", """
 				{"codigo":"%s","nombre":"Equipo ajeno","lineaId":"%s","activo":true}
 				""".formatted("BAN-" + UUID.randomUUID(), lineaAjena), responsableAjeno).path("id").asText();
-		UUID propia = UUID.randomUUID();
-		UUID otra = UUID.randomUUID();
-		UUID finalizada = UUID.randomUUID();
+		String datos = """
+				{"maquinaId":"%s","descripcion":"Anomalía"}
+				""".formatted(maquina);
+		String propia = altaComo("solicitudes-mantenimiento", datos, operario).path("id").asText();
+		String otra = altaComo("solicitudes-mantenimiento", datos, otroOperario).path("id").asText();
+		String finalizada = altaComo("solicitudes-mantenimiento", datos, operario).path("id").asText();
 		UUID fuera = UUID.randomUUID();
-		for (var entrada : List.of(new String[]{propia.toString(), maquina, autor, "PENDIENTE"},
-				new String[]{otra.toString(), maquina, otro, "PENDIENTE"},
-				new String[]{finalizada.toString(), maquina, autor, "ATENDIDA"},
-				new String[]{fuera.toString(), maquinaAjena, autor, "PENDIENTE"})) {
-			jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, solicitante_id, estado, descripcion, creada_en) VALUES (?, ?, ?, ?, ?, now())",
-					UUID.fromString(entrada[0]), UUID.fromString(entrada[1]), UUID.fromString(entrada[2]), entrada[3], "Anomalía");
-		}
+		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, solicitante_id, estado, descripcion, creada_en) VALUES (?, ?, ?, ?, ?, now())",
+				fuera, UUID.fromString(maquinaAjena), UUID.fromString(autor), "PENDIENTE", "Anomalía");
 		String ruta = "/api/v1/solicitudes-mantenimiento/";
+		mvc.perform(post(ruta + finalizada + "/atender").with(operario).with(csrf()))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(ruta + finalizada + "/atender").with(responsableAjeno).with(csrf()))
+				.andExpect(status().isForbidden());
+		jdbc.execute("""
+				ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_fallo_atender
+				CHECK (registro_id <> '%s'::uuid OR accion <> 'ATENDER') NOT VALID
+				""".formatted(finalizada));
+		try {
+			mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT estado FROM solicitudes_mantenimiento WHERE id = ?", String.class,
+					UUID.fromString(finalizada))).isEqualTo("PENDIENTE");
+		} finally {
+			jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_fallo_atender");
+		}
+		mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("ATENDIDA"));
+		mvc.perform(post(ruta + finalizada + "/atender").with(tecnico).with(csrf()))
+				.andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM auditoria_cambios WHERE entidad = 'solicitudes_mantenimiento'
+				AND registro_id = ? AND accion = 'ATENDER' AND valores_anteriores->>'estado' = 'PENDIENTE'
+				AND valores_nuevos->>'estado' = 'ATENDIDA' AND usuario_id IS NOT NULL AND ocurrido_en IS NOT NULL
+				""", Long.class, UUID.fromString(finalizada))).isEqualTo(1);
 		mvc.perform(get(ruta + "pendientes").with(tecnico).param("size", "1"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
 				.andExpect(jsonPath("$.page.totalPages").value(2));
@@ -209,9 +232,9 @@ class OptifacotryApplicationTests {
 		String otraMaquina = altaComo("maquinas", """
 				{"codigo":"%s","nombre":"Otro equipo","lineaId":"%s","activo":true}
 				""".formatted("SOL-" + UUID.randomUUID(), linea), responsable).path("id").asText();
-		UUID parada = UUID.randomUUID();
-		jdbc.update("INSERT INTO paradas (id, maquina_id, linea_id) VALUES (?, ?, ?)",
-				parada, UUID.fromString(maquina), UUID.fromString(linea));
+		String parada = altaComo("paradas", """
+				{"maquinaId":"%s","lineaId":"%s","inicio":"2026-01-01T10:00:00Z","descripcion":"Equipo detenido"}
+				""".formatted(maquina, linea), operario).path("id").asText();
 		String datos = """
 				{"maquinaId":"%s","paradaId":"%s","descripcion":"  Vibración anormal  ",
 				"estado":"COMPLETADA","solicitanteId":"%s","creadaEn":"2000-01-01T00:00:00Z"}
@@ -219,12 +242,14 @@ class OptifacotryApplicationTests {
 		enviarAlta("solicitudes-mantenimiento", datos, ajeno).andExpect(status().isForbidden());
 		enviarAlta("solicitudes-mantenimiento", datos, sinRol).andExpect(status().isForbidden());
 		enviarAlta("solicitudes-mantenimiento", datos.replace(maquina, otraMaquina), operario).andExpect(status().isBadRequest());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(maquina, UUID.randomUUID().toString()), operario).andExpect(status().isConflict());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(parada, UUID.randomUUID().toString()), operario).andExpect(status().isConflict());
 		enviarAlta("solicitudes-mantenimiento", datos.replace("  Vibración anormal  ", "  "), operario).andExpect(status().isBadRequest());
 		JsonNode creada = altaComo("solicitudes-mantenimiento", datos, operario);
 		assertThat(creada.path("solicitanteId").asText()).isEqualTo(actor);
 		assertThat(creada.path("estado").asText()).isEqualTo("PENDIENTE");
 		assertThat(creada.path("descripcion").asText()).isEqualTo("Vibración anormal");
-		assertThat(creada.path("paradaId").asText()).isEqualTo(parada.toString());
+		assertThat(creada.path("paradaId").asText()).isEqualTo(parada);
 		assertThat(Instant.parse(creada.path("creadaEn").asText())).isAfter(Instant.parse("2000-01-01T00:00:00Z"));
 		String sinParada = """
 				{"maquinaId":"%s","descripcion":"Otra anomalía"}
@@ -232,7 +257,11 @@ class OptifacotryApplicationTests {
 		assertThat(altaComo("solicitudes-mantenimiento", sinParada, operario).path("paradaId").isNull()).isTrue();
 		mvc.perform(put("/api/v1/solicitudes-mantenimiento/{id}", creada.path("id").asText())
 				.with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isMethodNotAllowed());
+		mvc.perform(delete("/api/v1/solicitudes-mantenimiento/{id}", creada.path("id").asText())
+				.with(responsable).with(csrf())).andExpect(status().isMethodNotAllowed());
+		assertThat(jdbc.queryForObject("SELECT descripcion FROM solicitudes_mantenimiento WHERE id = ?", String.class,
+				UUID.fromString(creada.path("id").asText()))).isEqualTo("Vibración anormal");
 	}
 
 	@Test
