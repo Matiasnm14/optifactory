@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Integración simulada · Optifactory</title>
+  <link rel="stylesheet" href="/integracion/app.css">
+</head>
+<body>
+  <header><a href="/monitoreo/">optifactory.</a><span>Prueba de integración simulada</span></header>
+  <main>
+    <h1>Datos de máquina simulada</h1>
+    <p class="intro">Envía una observación de prueba y comprueba la recepción, los errores y el último valor válido.</p>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="grid">
+      <section class="card"><h2>Enviar mensaje</h2>
+        <form id="send-form">
+          <label>Máquina<select id="machine" required></select></label>
+          <label>Variable<input id="variable" value="temperatura" required></label>
+          <label>Valor<input id="value" value="42.5" required></label>
+          <label>Unidad<input id="unit" value="°C"></label>
+          <label>Estado de máquina<select id="state"><option value="">Sin estado</option><option>OPERANDO</option><option>DISPONIBLE</option><option>DETENIDA</option></select></label>
+          <label>Hora de origen<input id="origin" type="datetime-local"></label>
+          <button id="send" type="submit">Enviar observación</button>
+        </form>
+      </section>
+      <section class="card"><h2>Último valor válido</h2><div id="latest" class="result">Selecciona una máquina.</div>
+        <h2>Historial de recepción</h2><div id="history" class="history">Sin mensajes.</div>
+      </section>
+    </div>
+  </main>
+  <script src="/integracion/app.js" defer></script>
+</body>
+</html>

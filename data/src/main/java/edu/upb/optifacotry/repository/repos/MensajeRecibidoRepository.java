@@ -5,12 +5,28 @@ import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 public interface MensajeRecibidoRepository extends JpaRepository<MensajeRecibido, UUID>,
         JpaSpecificationExecutor<MensajeRecibido> {
+
+    List<MensajeRecibido> findTop100ByMaquinaIdOrderByRecibidoEnDescIdDesc(UUID maquinaId);
+
+    @Query(value = """
+            SELECT * FROM mensajes_recibidos
+            WHERE maquina_id = :maquinaId AND valido = true
+              AND contenido ->> 'variable' = :variable
+            ORDER BY COALESCE(origen_en, recibido_en) DESC, recibido_en DESC, id DESC
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<MensajeRecibido> ultimoValorValido(@Param("maquinaId") UUID maquinaId,
+                                                @Param("variable") String variable);
 
     static Specification<MensajeRecibido> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
