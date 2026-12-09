@@ -3,7 +3,9 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.entity.Inspeccion;
 import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
+import edu.upb.optifacotry.repository.repos.InspeccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Component;
 
 import java.util.Set;
@@ -13,11 +15,20 @@ import java.util.UUID;
 class ContextoInspeccion {
 
     static final String PENDIENTE = "PENDIENTE";
+    static final String APROBADA = "APROBADA";
 
     private final EntidadesJpa entidades;
+    private final InspeccionRepository inspecciones;
 
-    ContextoInspeccion(EntidadesJpa entidades) {
+    ContextoInspeccion(EntidadesJpa entidades, InspeccionRepository inspecciones) {
         this.entidades = entidades;
+        this.inspecciones = inspecciones;
+    }
+
+    Inspeccion buscarVisible(UUID id, Set<UUID> areas) {
+        var filtro = InspeccionRepository.visibles(areas);
+        return inspecciones.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
+                .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
     Inspeccion bloquearParaEditar(UUID id, Set<UUID> areas) {

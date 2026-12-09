@@ -76,7 +76,7 @@ public class InspeccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('CALIDAD')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DetalleInspeccionResponseDto findById(UUID id) {
-        var inspeccion = buscarVisible(id);
+        var inspeccion = contexto.buscarVisible(id, permisos.actorActual().areas());
         var mediciones = resultados.findByInspeccion_IdOrderByControl_IdAscIdAsc(id).stream()
                 .map(resultado -> ResultadoInspeccionService.toResponse(resultado, entidades)).toList();
         var porMuestra = mediciones.stream().filter(resultado -> resultado.muestraId() != null)
@@ -162,18 +162,12 @@ public class InspeccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('CALIDAD')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MuestraInspeccionResponseDto consultarMuestra(UUID id, UUID muestraId) {
-        buscarVisible(id);
+        contexto.buscarVisible(id, permisos.actorActual().areas());
         var muestra = muestras.findByIdAndInspeccion_Id(muestraId, id)
                 .orElseThrow(() -> new ResourceNotFoundException(muestraId));
         var mediciones = resultados.findByMuestra_IdOrderByControl_IdAscIdAsc(muestraId).stream()
                 .map(resultado -> ResultadoInspeccionService.toResponse(resultado, entidades)).toList();
         return toResponse(muestra, mediciones);
-    }
-
-    private Inspeccion buscarVisible(UUID id) {
-        var filtro = InspeccionRepository.visibles(permisos.actorActual().areas());
-        return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
-                .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
     private void guardarControles(Inspeccion inspeccion) {

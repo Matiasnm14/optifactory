@@ -3,8 +3,10 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.InspeccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.MuestraInspeccionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DetalleInspeccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionInspeccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.InspeccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.MuestraInspeccionResponseDto;
+import edu.upb.optifacotry.service.EvaluacionInspeccionService;
 import edu.upb.optifacotry.service.InspeccionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -31,9 +33,11 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class InspeccionController {
 
     private final InspeccionService service;
+    private final EvaluacionInspeccionService evaluaciones;
 
-    public InspeccionController(InspeccionService service) {
+    public InspeccionController(InspeccionService service, EvaluacionInspeccionService evaluaciones) {
         this.service = service;
+        this.evaluaciones = evaluaciones;
     }
 
     @GetMapping
@@ -44,6 +48,16 @@ public class InspeccionController {
     @GetMapping("/{id}")
     public DetalleInspeccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/evaluacion")
+    public EvaluacionInspeccionResponseDto consultarEvaluacion(@PathVariable UUID id) {
+        return evaluaciones.consultar(id);
+    }
+
+    @PostMapping("/{id}/aprobar")
+    public EvaluacionInspeccionResponseDto aprobar(@PathVariable UUID id) {
+        return evaluaciones.aprobar(id);
     }
 
     @PostMapping("/{id}/muestras")
