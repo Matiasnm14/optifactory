@@ -18,11 +18,15 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
 @Service
 public class RegistroProduccionService {
+
+    private static final int MAX_DIGITOS_ENTEROS_NUMERIC = 131_072;
+    private static final int MAX_DIGITOS_DECIMALES_NUMERIC = 16_383;
 
     private final RegistroProduccionRepository repository;
     private final PermisosService permisos;
@@ -70,6 +74,7 @@ public class RegistroProduccionService {
         if (request.lineaId() != null && !lineaId.equals(request.lineaId())) {
             throw new InvalidRequestException("La línea indicada no coincide con la línea de la orden.");
         }
+        validarCantidades(request);
 
         RegistroProduccion entidad = new RegistroProduccion();
         entidad.setOperacionOrden(operacion);
@@ -95,6 +100,32 @@ public class RegistroProduccionService {
     @PreAuthorize("denyAll()")
     public void delete(UUID id) {
         throw new ForbiddenOperationException("La cuenta no tiene permiso para esta operación.");
+    }
+
+    private static void validarCantidades(RegistroProduccionRequestDto request) {
+        validarCantidad(request.total(), "total");
+        validarCantidad(request.aceptadas(), "aceptadas");
+        validarCantidad(request.rechazadas(), "rechazadas");
+        validarCantidad(request.pendientes(), "pendientes");
+
+        BigDecimal suma = request.aceptadas().add(request.rechazadas()).add(request.pendientes());
+        if (request.total().compareTo(suma) != 0) {
+            throw new InvalidRequestException("El total procesado debe ser igual a la suma de aceptadas, rechazadas y pendientes.");
+        }
+    }
+
+    private static void validarCantidad(BigDecimal cantidad, String campo) {
+        if (cantidad == null) {
+            throw new InvalidRequestException("La cantidad '" + campo + "' es obligatoria.");
+        }
+        if (cantidad.signum() < 0) {
+            throw new InvalidRequestException("La cantidad '" + campo + "' no puede ser negativa.");
+        }
+        // Límites de NUMERIC sin precisión declarada en PostgreSQL.
+        if (cantidad.scale() > MAX_DIGITOS_DECIMALES_NUMERIC
+                || (long) cantidad.precision() - cantidad.scale() > MAX_DIGITOS_ENTEROS_NUMERIC) {
+            throw new InvalidRequestException("La cantidad '" + campo + "' excede el rango decimal admitido.");
+        }
     }
 
     private RegistroProduccionResponseDto toResponse(RegistroProduccion entity) {

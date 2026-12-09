@@ -3408,20 +3408,20 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/operaciones-orden").with(operador).param("ordenId", ajena))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","total":4}
+				{"operacionOrdenId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionPropia), operador).andExpect(status().isBadRequest());
 		UUID ordenSinLinea = UUID.randomUUID();
 		UUID operacionSinLinea = UUID.randomUUID();
 		jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenSinLinea, UUID.fromString(areaPropia));
 		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacionSinLinea, ordenSinLinea);
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","turnoId":"%s","total":4}
+				{"operacionOrdenId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionSinLinea, turno), operador).andExpect(status().isConflict());
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","turnoId":"%s","total":4}
+				{"operacionOrdenId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionAjena, turno), operador).andExpect(status().isForbidden());
 		enviarAlta("registros-produccion", """
-				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","total":4}
+				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionPropia, lineaAjena, turno), operador).andExpect(status().isBadRequest());
 
 		var creado = deserializar(enviarAlta("registros-produccion", """
@@ -3471,6 +3471,59 @@ class OptifacotryApplicationTests {
 		enviarAlta("paradas", """
 				{"lineaId":"%s","ordenId":"%s"}
 				""".formatted(lineaPropia, ajena), supervisorLocal).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void validaCantidadesExactasDelAvanceYConservaElHistorico() throws Exception {
+		String linea = altaLineaPersonal("Línea para validar cantidades");
+		String orden = guardarOrdenProgramada(linea);
+		String operacion = alta("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden)).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para validar cantidades","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var operador = user("operador");
+		var valido = jsonMapper.createObjectNode()
+				.put("operacionOrdenId", operacion).put("turnoId", turno)
+				.put("total", "0.300").put("aceptadas", "0.10")
+				.put("rechazadas", "0.20").put("pendientes", "0");
+
+		for (String campo : List.of("total", "aceptadas", "rechazadas", "pendientes")) {
+			var omitido = valido.deepCopy();
+			omitido.remove(campo);
+			for (var incompleto : List.of(omitido, valido.deepCopy().putNull(campo))) {
+				enviarAlta("registros-produccion", incompleto.toString(), operador)
+						.andExpect(status().isBadRequest())
+						.andExpect(jsonPath("$.detail").value("La cantidad '" + campo + "' es obligatoria."));
+			}
+			enviarAlta("registros-produccion", valido.deepCopy().put(campo, "-1").toString(), operador)
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.detail").value("La cantidad '" + campo + "' no puede ser negativa."));
+		}
+		enviarAlta("registros-produccion", valido.deepCopy().put("total", "0.31").toString(), operador)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value(
+						"El total procesado debe ser igual a la suma de aceptadas, rechazadas y pendientes."));
+		enviarAlta("registros-produccion", valido.deepCopy().put("pendientes", "1E-16384").toString(), operador)
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("La cantidad 'pendientes' excede el rango decimal admitido."));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM registros_produccion WHERE operacion_orden_id = ?",
+				Long.class, UUID.fromString(operacion))).isZero();
+
+		enviarAlta("registros-produccion", valido.toString(), operador).andExpect(status().isCreated())
+				.andExpect(jsonPath("$.total").value(0.3))
+				.andExpect(jsonPath("$.pendientes").value(0));
+		var ceros = valido.deepCopy().put("total", 0).put("aceptadas", 0).put("rechazadas", 0);
+		enviarAlta("registros-produccion", ceros.toString(), operador).andExpect(status().isCreated());
+
+		UUID historico = UUID.randomUUID();
+		jdbc.update("INSERT INTO registros_produccion (id, linea_id, total) VALUES (?, ?, 4)",
+				historico, UUID.fromString(linea));
+		mvc.perform(get("/api/v1/registros-produccion/{id}", historico).with(operador))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.total").value(4))
+				.andExpect(jsonPath("$.aceptadas").isEmpty());
 	}
 
 	private String guardarOrdenProgramada(String linea) {
