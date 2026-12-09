@@ -1,7 +1,10 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.InspeccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.MuestraInspeccionRequestDto;
+import edu.upb.optifacotry.repository.dto.response.DetalleInspeccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.InspeccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.MuestraInspeccionResponseDto;
 import edu.upb.optifacotry.service.InspeccionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -39,8 +42,21 @@ public class InspeccionController {
     }
 
     @GetMapping("/{id}")
-    public InspeccionResponseDto findById(@PathVariable UUID id) {
+    public DetalleInspeccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @PostMapping("/{id}/muestras")
+    public ResponseEntity<MuestraInspeccionResponseDto> registrarMuestra(
+            @PathVariable UUID id, @Valid @RequestBody MuestraInspeccionRequestDto request) {
+        var muestra = service.registrarMuestra(id, request);
+        return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
+                .pathSegment(muestra.id().toString()).build().toUri()).body(muestra);
+    }
+
+    @GetMapping("/{id}/muestras/{muestraId}")
+    public MuestraInspeccionResponseDto consultarMuestra(@PathVariable UUID id, @PathVariable UUID muestraId) {
+        return service.consultarMuestra(id, muestraId);
     }
 
     @PostMapping
