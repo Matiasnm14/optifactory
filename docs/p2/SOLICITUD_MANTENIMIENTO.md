@@ -16,7 +16,8 @@ La referencia a una máquina no implica que se haya creado una parada ni una int
 
 ## Alcance y seguimiento
 
-- La cuenta debe estar activa y el equipo debe pertenecer a un área autorizada. La creación por el operario y la validación de la parada corresponden a [#33](https://github.com/Matiasnm14/optifactory/issues/33).
+- La cuenta debe estar activa y el equipo debe pertenecer a un área autorizada. La creación por el operario y la validación de la parada se implementan en [#33](https://github.com/Matiasnm14/optifactory/issues/33).
 - Mantenimiento necesita una bandeja de solicitudes pendientes y el solicitante necesita consultar el estado de sus propias solicitudes. Los filtros, el acceso y la presentación se implementan en [#34](https://github.com/Matiasnm14/optifactory/issues/34).
 - `PENDIENTE` es el estado inicial de la solicitud, distinto de los estados de una intervención. Esta definición no establece otras transiciones ni considera que crear una intervención cierre automáticamente la solicitud.
-- La tabla `solicitudes_mantenimiento` y los DTO existentes contienen estos campos. El CRUD actual permite que el cliente envíe solicitante, fecha y estado y todavía no aplica este contrato. La protección y validación del alta corresponden a #33; la consulta por solicitante corresponde a #34.
+- `POST /api/v1/solicitudes-mantenimiento` admite `maquinaId`, `descripcion` y `paradaId` opcional. El servidor determina `solicitanteId`, `creadaEn` y el estado `PENDIENTE`; cualquier valor enviado por el cliente para estos campos se ignora. El alta requiere `OPERACION`, `MANTENIMIENTO` o `RESPONSABLE_MANTENIMIENTO` y comprueba las áreas de la máquina y la parada.
+- El `PUT` existente exige la representación completa y no permite cambiar solicitante, fecha o estado. La consulta por solicitante corresponde a #34.

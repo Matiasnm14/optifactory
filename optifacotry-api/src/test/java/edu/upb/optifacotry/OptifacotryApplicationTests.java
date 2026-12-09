@@ -134,6 +134,52 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void operarioRegistraSolicitudConParadaDeLaMismaMaquina() throws Exception {
+		String area = altaArea("Área de solicitud de mantenimiento");
+		String otraArea = altaArea("Área ajena de solicitud");
+		var responsable = usuarioDeArea("responsable-solicitud-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "operario-solicitud-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "OPERACION");
+		var operario = user(identidad);
+		var ajeno = usuarioDeArea("ajeno-solicitud-" + UUID.randomUUID(), otraArea, "OPERACION");
+		var sinRol = usuarioDeArea("personal-solicitud-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de solicitud","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("SOL-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String otraMaquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Otro equipo","lineaId":"%s","activo":true}
+				""".formatted("SOL-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		UUID parada = UUID.randomUUID();
+		jdbc.update("INSERT INTO paradas (id, maquina_id, linea_id) VALUES (?, ?, ?)",
+				parada, UUID.fromString(maquina), UUID.fromString(linea));
+		String datos = """
+				{"maquinaId":"%s","paradaId":"%s","descripcion":"  Vibración anormal  ",
+				"estado":"COMPLETADA","solicitanteId":"%s","creadaEn":"2000-01-01T00:00:00Z"}
+				""".formatted(maquina, parada, UUID.randomUUID());
+		enviarAlta("solicitudes-mantenimiento", datos, ajeno).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-mantenimiento", datos, sinRol).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-mantenimiento", datos.replace(maquina, otraMaquina), operario).andExpect(status().isBadRequest());
+		enviarAlta("solicitudes-mantenimiento", datos.replace("  Vibración anormal  ", "  "), operario).andExpect(status().isBadRequest());
+		JsonNode creada = altaComo("solicitudes-mantenimiento", datos, operario);
+		assertThat(creada.path("solicitanteId").asText()).isEqualTo(actor);
+		assertThat(creada.path("estado").asText()).isEqualTo("PENDIENTE");
+		assertThat(creada.path("descripcion").asText()).isEqualTo("Vibración anormal");
+		assertThat(creada.path("paradaId").asText()).isEqualTo(parada.toString());
+		assertThat(Instant.parse(creada.path("creadaEn").asText())).isAfter(Instant.parse("2000-01-01T00:00:00Z"));
+		String sinParada = """
+				{"maquinaId":"%s","descripcion":"Otra anomalía"}
+				""".formatted(maquina);
+		assertThat(altaComo("solicitudes-mantenimiento", sinParada, operario).path("paradaId").isNull()).isTrue();
+		mvc.perform(put("/api/v1/solicitudes-mantenimiento/{id}", creada.path("id").asText())
+				.with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void conservaDestinoSolicitadoTrasLogin() throws Exception {
 		var acceso = mvc.perform(get("/recursos.html").accept(MediaType.TEXT_HTML))
 				.andExpect(status().is3xxRedirection()).andReturn();

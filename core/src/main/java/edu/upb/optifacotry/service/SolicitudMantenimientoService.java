@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.entity.SolicitudMantenimiento;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.SolicitudMantenimientoRepository;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -16,6 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.Objects;
+import java.time.Instant;
 
 @Service
 public class SolicitudMantenimientoService {
@@ -48,13 +51,19 @@ public class SolicitudMantenimientoService {
                 .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
     public SolicitudMantenimientoResponseDto create(SolicitudMantenimientoRequestDto request) {
         var actor = permisos.actorActual();
+        validarDatos(request);
         SolicitudMantenimiento entidad = new SolicitudMantenimiento();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        validarEquipoYParada(entidad, actor.areas());
+        entidad.setDescripcion(request.descripcion().strip());
+        entidad.setEstado("PENDIENTE");
+        entidad.setSolicitante(entidades.referencia(Usuario.class, actor.usuarioId()));
+        entidad.setCreadaEn(Instant.now());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
@@ -66,11 +75,41 @@ public class SolicitudMantenimientoService {
         var actor = permisos.actorActual();
         SolicitudMantenimiento entidad = entidades.bloquear(SolicitudMantenimiento.class, id);
         verificarAreas(entidad, actor.areas());
+        validarDatos(request);
+        if (!Objects.equals(request.estado(), entidad.getEstado())
+                || !Objects.equals(request.solicitanteId(), entidades.id(entidad.getSolicitante()))
+                || !Objects.equals(request.creadaEn(), entidad.getCreadaEn())) {
+            throw new InvalidRequestException("El estado, solicitante y fecha no se modifican mediante esta operación.");
+        }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        validarEquipoYParada(entidad, actor.areas());
+        entidad.setDescripcion(request.descripcion().strip());
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
+    }
+
+    private void validarDatos(SolicitudMantenimientoRequestDto request) {
+        if (request.maquinaId() == null || request.descripcion() == null || request.descripcion().isBlank()) {
+            throw new InvalidRequestException("La solicitud requiere máquina y descripción.");
+        }
+    }
+
+    private void validarEquipoYParada(SolicitudMantenimiento entidad, Set<UUID> areas) {
+        UUID maquinaId = entidades.id(entidad.getMaquina());
+        Maquina maquina = entidades.bloquear(Maquina.class, maquinaId);
+        AmbitoAreas.verificar(areas, () -> {
+            var linea = maquina.getLinea();
+            return AmbitoAreas.presentes(entidades.id(linea == null ? null : linea.getArea()));
+        });
+        UUID paradaId = entidades.id(entidad.getParada());
+        if (paradaId != null) {
+            Parada parada = entidades.bloquear(Parada.class, paradaId);
+            if (!maquinaId.equals(entidades.id(parada.getMaquina()))) {
+                throw new InvalidRequestException("La parada debe pertenecer a la máquina de la solicitud.");
+            }
+        }
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -95,12 +134,14 @@ public class SolicitudMantenimientoService {
             var lineaMaquinaParada = maquinaParada == null ? null : maquinaParada.getLinea();
             var areaLineaMaquinaParada = lineaMaquinaParada == null ? null : lineaMaquinaParada.getArea();
             var ordenParada = parada == null ? null : parada.getOrden();
+            var areaOrdenParada = ordenParada == null ? null : ordenParada.getArea();
             var lineaOrdenParada = ordenParada == null ? null : ordenParada.getLinea();
             var areaLineaOrdenParada = lineaOrdenParada == null ? null : lineaOrdenParada.getArea();
             return AmbitoAreas.presentes(
                     entidades.id(areaLineaMaquina),
                     entidades.id(areaLineaParada),
                     entidades.id(areaLineaMaquinaParada),
+                    entidades.id(areaOrdenParada),
                     entidades.id(areaLineaOrdenParada));
         });
     }
