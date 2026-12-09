@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solicitudes de mantenimiento | Optifactory</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; color: #1b2932; background: #f3f6f5; margin: 0; }
+    main { max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    section { background: white; border: 1px solid #d5dfdc; border-radius: 8px; padding: 1.25rem; margin: 1rem 0; }
+    button { font: inherit; padding: .55rem; cursor: pointer; }
+    li { margin: 1rem 0; overflow-wrap: anywhere; }
+    [role=status] { min-height: 1.4rem; }
+  </style>
+</head>
+<body><main>
+  <h1>Solicitudes de mantenimiento</h1>
+  <section id="pendientes"><h2>Solicitudes pendientes</h2><p>Solicitudes de las áreas asignadas a mantenimiento.</p>
+    <p role="status" aria-live="polite"></p><ul></ul>
+    <button type="button" data-accion="anterior">Anterior</button><span data-pagina></span><button type="button" data-accion="siguiente">Siguiente</button>
+  </section>
+  <section id="mias"><h2>Mis solicitudes</h2><p>Consulta el estado de tus reportes.</p>
+    <p role="status" aria-live="polite"></p><ul></ul>
+    <button type="button" data-accion="anterior">Anterior</button><span data-pagina></span><button type="button" data-accion="siguiente">Siguiente</button>
+  </section>
+</main><script src="/solicitudes-mantenimiento.js" defer></script></body></html>
