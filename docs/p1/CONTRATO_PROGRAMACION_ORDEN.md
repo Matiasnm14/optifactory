@@ -41,7 +41,13 @@ La consulta informa los hallazgos. La asignación de personas, las reservas de s
 | `inicioProgramado` | Fecha y hora de inicio con offset o en UTC. |
 | `finProgramado` | Fecha y hora de fin con offset o en UTC. |
 
-La #16 definirá la acción que recibe la selección, vuelve a verificar la línea y los controles de programación, guarda los datos y registra el responsable y la fecha del servidor. El estado `PROGRAMADA` se establece al confirmar. El contrato actual de lectura ya contiene los cuatro campos. [Respuesta de orden](../../data/src/main/java/edu/upb/optifacotry/repository/dto/response/OrdenProduccionResponseDto.java) · [Confirmación e historial #16](https://github.com/Matiasnm14/optifactory/issues/16)
+`PUT /api/v1/ordenes-produccion/{id}/programacion` recibe la selección. Requiere `SUPERVISION_PRODUCCION` del área y admite confirmar una orden en `BORRADOR` o reprogramar una orden en `PROGRAMADA`. Una reprogramación requiere `motivo` y el valor de `programadoEn` que el cliente leyó en la orden, enviado como `programadoEnEsperado`. En órdenes sin esa fecha el valor esperado es nulo. Si la programación cambió desde la lectura, se responde `409`. Repetir la misma programación ya registrada conserva el resultado y su evento original si pasan las comprobaciones vigentes.
+
+La acción verifica el período, el turno de inicio, que el producto de la versión siga activo, la compatibilidad de la línea y los cruces entre órdenes. La confirmación rechaza un cruce conocido y también un período cuya disponibilidad resulte incierta. La comprobación de mantenimiento debe devolver `SIN_CONFLICTOS`. Mientras falte la integración de la #47, devuelve `NO_VERIFICADO` y la acción responde `409` sin guardar la programación. [Ventanas #47](https://github.com/Matiasnm14/optifactory/issues/47)
+
+La acción bloquea la orden y la línea elegida antes de comprobar cruces y guarda en la misma transacción el estado `PROGRAMADA`, la programación y el evento. El servidor obtiene el responsable y la fecha. El evento conserva el estado anterior y nuevo, el motivo y los valores anteriores y nuevos de línea, turno e intervalo. `GET /api/v1/ordenes-produccion/{id}/programacion/historial` devuelve los eventos paginados a Operación y Supervisión del área. Los campos de auditoría se gestionan en esta acción. El `PUT` general conserva la edición de datos de un borrador y protege la línea, el turno, el período y la versión de las órdenes programadas o en ejecución. [Confirmación e historial #16](https://github.com/Matiasnm14/optifactory/issues/16)
+
+La consulta de materiales y personal ofrece los hallazgos por separado. La política de confirmación para sus faltantes y para los datos no verificados queda pendiente de acuerdo.
 
 ## Casos de aceptación
 

@@ -1,13 +1,16 @@
 package edu.upb.optifacotry.repository.repos;
 
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,6 +23,10 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
     boolean existsByLinea_Id(UUID lineaId);
 
     boolean existsByVersion_Id(UUID versionId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select orden from OrdenProduccion orden where orden.id = :id and orden.area.id in :areas")
+    Optional<OrdenProduccion> bloquearVisible(UUID id, Set<UUID> areas);
 
     static Specification<OrdenProduccion> ocupanLinea(UUID ordenExcluida, UUID areaId, UUID lineaId) {
         return (raiz, consulta, criterios) -> criterios.and(

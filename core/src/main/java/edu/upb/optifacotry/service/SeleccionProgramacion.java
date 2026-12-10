@@ -30,14 +30,17 @@ class SeleccionProgramacion {
         var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
         var orden = ordenes.findOne(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))
                 .orElseThrow(() -> new ResourceNotFoundException(ordenId));
+        UUID areaId = entidades.id(orden.getArea());
         UUID versionId = entidades.id(orden.getVersion());
+        return new Seleccion(orden, lineaCompatible(areaId, versionId, lineaId), areaId, versionId);
+    }
+
+    Linea lineaCompatible(UUID areaId, UUID versionId, UUID lineaId) {
         if (versionId == null) {
             throw new ConflictException("La orden requiere una versión de producto para consultar la programación.");
         }
-        UUID areaId = entidades.id(orden.getArea());
-        var linea = lineas.findCompatibleConVersion(areaId, versionId, lineaId)
+        return lineas.findCompatibleConVersion(areaId, versionId, lineaId)
                 .orElseThrow(() -> new ConflictException("La línea seleccionada no es compatible con la orden."));
-        return new Seleccion(orden, linea, areaId, versionId);
     }
 
     record Seleccion(OrdenProduccion orden, Linea linea, UUID areaId, UUID versionId) {

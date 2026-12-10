@@ -23,10 +23,13 @@ public class ConflictosProgramacionService {
 
     private final OrdenProduccionRepository ordenes;
     private final SeleccionProgramacion seleccion;
+    private final VerificacionMantenimientoProgramado mantenimiento;
 
-    public ConflictosProgramacionService(OrdenProduccionRepository ordenes, SeleccionProgramacion seleccion) {
+    public ConflictosProgramacionService(OrdenProduccionRepository ordenes, SeleccionProgramacion seleccion,
+                                         VerificacionMantenimientoProgramado mantenimiento) {
         this.ordenes = ordenes;
         this.seleccion = seleccion;
+        this.mantenimiento = mantenimiento;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -55,6 +58,6 @@ public class ConflictosProgramacionService {
             estado = Estado.NO_VERIFICADO;
         }
         return new ConflictosProgramacionResponseDto(lineaId, inicio, fin, estado, sinPeriodo, conflictos.getContent(),
-                pagina, Estado.NO_VERIFICADO);
+                pagina, mantenimiento.consultar(lineaId, inicio, fin));
     }
 }

@@ -3,16 +3,20 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ProgramarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
+import edu.upb.optifacotry.service.EventoOrdenService;
 import edu.upb.optifacotry.service.OrdenProduccionService;
+import edu.upb.optifacotry.service.ProgramacionOrdenService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -44,12 +48,17 @@ public class OrdenProduccionController {
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
     private final ConflictosProgramacionService conflictos;
+    private final ProgramacionOrdenService programacion;
+    private final EventoOrdenService eventos;
 
     public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
-                                     ConflictosProgramacionService conflictos) {
+                                     ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
+                                     EventoOrdenService eventos) {
         this.service = service;
         this.disponibilidad = disponibilidad;
         this.conflictos = conflictos;
+        this.programacion = programacion;
+        this.eventos = eventos;
     }
 
     @GetMapping
@@ -79,6 +88,18 @@ public class OrdenProduccionController {
             @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado,
             @PageableDefault(size = 20) Pageable pageable) {
         return conflictos.consultar(id, lineaId, inicioProgramado, finProgramado, pageable);
+    }
+
+    @PutMapping("/{id}/programacion")
+    public OrdenProduccionResponseDto guardarProgramacion(@PathVariable UUID id,
+            @Valid @RequestBody ProgramarOrdenRequestDto request) {
+        return programacion.guardar(id, request);
+    }
+
+    @GetMapping("/{id}/programacion/historial")
+    public PagedModel<EventoOrdenResponseDto> historialProgramacion(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = {"ocurridoEn", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(eventos.historialProgramacion(id, pageable));
     }
 
     @GetMapping("/{id}/avance")

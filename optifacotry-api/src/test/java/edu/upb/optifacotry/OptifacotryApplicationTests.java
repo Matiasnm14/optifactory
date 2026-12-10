@@ -2,12 +2,14 @@ package edu.upb.optifacotry;
 
 import edu.upb.optifacotry.repository.repos.AdjuntoRepository;
 import edu.upb.optifacotry.repository.entity.MensajeRecibido;
+import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto.Estado;
 import edu.upb.optifacotry.repository.repos.MaquinaRepository;
 import edu.upb.optifacotry.repository.repos.MensajeRecibidoRepository;
 import edu.upb.optifacotry.repository.repos.ReporteSeguridadRepository;
 import edu.upb.optifacotry.repository.repos.RolRepository;
 import edu.upb.optifacotry.repository.repos.UsuarioRepository;
 import edu.upb.optifacotry.service.PersonaService;
+import edu.upb.optifacotry.service.VerificacionMantenimientoProgramado;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +56,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -82,6 +88,9 @@ class OptifacotryApplicationTests {
 
 	@Autowired
 	MockMvc mvc;
+
+	@MockitoSpyBean
+	VerificacionMantenimientoProgramado mantenimientoProgramado;
 
 	@Autowired
 	DataSource dataSource;
@@ -832,7 +841,7 @@ class OptifacotryApplicationTests {
 		mvc.perform(put("/api/v1/lineas/{id}", linea).with(user("operador")).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(lineaDatos.replace("true", "false")))
 				.andExpect(status().isOk());
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de origen para la orden"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea de origen para la orden"), "BORRADOR");
 		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(user("operador")).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(linea)))
 				.andExpect(status().isConflict());
@@ -1605,7 +1614,7 @@ class OptifacotryApplicationTests {
 							""".formatted(requisitoCapacitacion(capacitacion, 1))))
 					.andExpect(status().isOk());
 		}
-		String orden = guardarOrdenProgramada(origen);
+		String orden = guardarOrdenConLinea(origen, "BORRADOR");
 		String tarea = altaComo("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden), operador).path("id").asText();
@@ -3381,7 +3390,7 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
-	void conservaLaProgramacionAlCambiarSoloLaLineaDeUnaOrden() throws Exception {
+	void protegeLaProgramacionEnElPutGeneralYPreservaLosDatosAlEditarPrioridad() throws Exception {
 		String origen = altaLineaPersonal("Línea de origen de la orden programada");
 		String destino = altaLineaPersonal("Línea de destino de la orden programada");
 		String orden = guardarOrdenProgramada(origen);
@@ -3402,10 +3411,12 @@ class OptifacotryApplicationTests {
 
 		String ruta = "/api/v1/ordenes-produccion/" + orden;
 		var operador = user("operador");
-		var trasladada = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
+		mvc.perform(put(ruta).with(operador).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isConflict());
+		var conservada = deserializar(mvc.perform(get(ruta).with(operador))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.lineaId").value(destino))
+				.andExpect(jsonPath("$.lineaId").value(origen))
 				.andExpect(jsonPath("$.areaId").value(areaPruebas))
 				.andExpect(jsonPath("$.estado").value("PROGRAMADA"))
 				.andExpect(jsonPath("$.prioridad").value("ALTA"))
@@ -3414,16 +3425,13 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.finProgramado").value(fin))
 				.andExpect(jsonPath("$.programadoPor").value(programador))
 				.andExpect(jsonPath("$.programadoEn").value(programadoEn)));
-		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
-				.isEqualTo(trasladada);
-
 		var sinPrioridad = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content("{\"prioridad\":null}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.prioridad").isEmpty()));
 		for (String campo : List.of("lineaId", "turnoId", "inicioProgramado", "finProgramado",
 				"programadoPor", "programadoEn")) {
-			assertThat(sinPrioridad.path(campo)).isEqualTo(trasladada.path(campo));
+			assertThat(sinPrioridad.path(campo)).isEqualTo(conservada.path(campo));
 		}
 		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
 				.isEqualTo(sinPrioridad);
@@ -3489,7 +3497,7 @@ class OptifacotryApplicationTests {
 		String lineaAjena = altaComo("lineas", """
 				{"nombre":"Línea ajena","areaId":"%s"}
 				""".formatted(otraArea), supervisorAjeno).path("id").asText();
-		String propia = guardarOrdenProgramada(lineaPropia);
+		String propia = guardarOrdenConLinea(lineaPropia, "BORRADOR");
 		String ajena = guardarOrdenProgramada(lineaAjena);
 		String version = altaVersionParaOrden(true);
 		mvc.perform(get("/api/v1/ordenes-produccion").accept(MediaType.APPLICATION_JSON))
@@ -3695,7 +3703,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void protegeLaVersionConAvancesYRechazaNuevasAltasAlTerminar() throws Exception {
 		String linea = altaLineaPersonal("Línea para proteger avances");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
 		String version = altaVersionParaOrden(true);
 		String otraVersion = altaVersionParaOrden(true);
 		var supervisor = usuarioDeArea("supervisor-proteccion-avance", areaPruebas, "SUPERVISION_PRODUCCION");
@@ -3736,7 +3744,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void validaVersionDeOperacionYConservaSuIdentidadConAvances() throws Exception {
 		String linea = altaLineaPersonal("Línea para validar operaciones con avances");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
 		String version = altaVersionParaOrden(true);
 		String otraVersion = altaVersionParaOrden(true);
 		String corte = altaOperacionProducto(version, "Corte", 1);
@@ -4218,6 +4226,135 @@ class OptifacotryApplicationTests {
 				.param("inicioProgramado", fin).param("finProgramado", inicio)).andExpect(status().isBadRequest());
 	}
 
+	@Test
+	void bloqueaMantenimientoSinVerificarYRegistraLaProgramacionCuandoSeVerifica() throws Exception {
+		var supervisor = user("operador");
+		var ajeno = usuarioDeArea("supervisor-ajeno-confirmar-programacion", altaArea("Área ajena de confirmación"),
+				"SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para confirmar programación");
+		String destino = altaLineaPersonal("Línea para reprogramar");
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para confirmación de programación", 1);
+		altaRecursoParaCompatibilidad(corte, linea, null, supervisor);
+		altaRecursoParaCompatibilidad(corte, destino, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno nocturno de programación","inicio":"22:00","fin":"06:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-15T06:00:00Z";
+		String fin = "2026-12-15T11:00:00Z";
+		String historial = "/api/v1/ordenes-produccion/{id}/programacion/historial";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		enviarProgramacion(orden, propuesta, ajeno).andExpect(status().isNotFound());
+		enviarProgramacion(orden, propuesta.deepCopy().put("inicioProgramado", "2026-12-15T10:00:00Z"), supervisor)
+				.andExpect(status().isBadRequest());
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("Las ventanas de mantenimiento no se pudieron verificar."));
+		doReturn(Estado.CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("El período se solapa con una ventana de mantenimiento."));
+		mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(historial, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("BORRADOR"))
+				.andExpect(jsonPath("$.programadoPor").isEmpty());
+
+		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
+		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(destino)), any(), any());
+		String producto = deserializar(mvc.perform(get("/api/v1/versiones-producto/{id}", version).with(supervisor))
+				.andExpect(status().isOk())).path("productoId").asText();
+		jdbc.update("UPDATE productos SET activo = false WHERE id = ?", UUID.fromString(producto));
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("La versión debe pertenecer a un producto activo."));
+		jdbc.update("UPDATE productos SET activo = true WHERE id = ?", UUID.fromString(producto));
+		String autor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId().toString();
+		var confirmada = deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PROGRAMADA")).andExpect(jsonPath("$.lineaId").value(linea))
+				.andExpect(jsonPath("$.inicioProgramado").value(inicio))
+				.andExpect(jsonPath("$.programadoPor").value(autor)).andExpect(jsonPath("$.programadoEn").isNotEmpty()));
+		assertThat(deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())))
+				.isEqualTo(confirmada);
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isConflict());
+		var cambio = propuesta.deepCopy().put("lineaId", destino)
+				.put("programadoEnEsperado", confirmada.path("programadoEn").asText());
+		enviarProgramacion(orden, cambio, supervisor).andExpect(status().isBadRequest());
+		enviarProgramacion(orden, cambio.put("motivo", "Reorganización de la línea"), supervisor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.lineaId").value(destino));
+		var desactualizada = propuesta.deepCopy().put("programadoEnEsperado", confirmada.path("programadoEn").asText())
+				.put("motivo", "Cambio enviado desde una sesión desactualizada");
+		enviarProgramacion(orden, desactualizada, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La programación cambió. Consulte la orden antes de volver a guardar."));
+		mvc.perform(get(historial, orden).with(supervisor).param("sort", "ocurridoEn,desc"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.content[0].tipo").value("ORDEN_REPROGRAMADA"))
+				.andExpect(jsonPath("$.content[0].motivo").value("Reorganización de la línea"))
+				.andExpect(jsonPath("$.content[0].detalle.anterior.lineaId").value(linea))
+				.andExpect(jsonPath("$.content[0].detalle.nuevo.lineaId").value(destino))
+				.andExpect(jsonPath("$.content[1].tipo").value("PROGRAMACION_CONFIRMADA"))
+				.andExpect(jsonPath("$.content[1].estadoAnterior").value("BORRADOR"))
+				.andExpect(jsonPath("$.content[1].responsableId").value(autor));
+	}
+
+	@Test
+	void serializaDosConfirmacionesEnLaMismaLineaYRevierteSiFallaElHistorial() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea para confirmar en paralelo");
+		String version = altaVersionParaOrden(true);
+		String otraVersion = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación para confirmar en paralelo", 1);
+		String otraOperacion = altaOperacionProducto(otraVersion, "Otra operación para confirmar en paralelo", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		altaRecursoParaCompatibilidad(otraOperacion, linea, null, supervisor);
+		String primera = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String segunda = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, otraVersion), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de confirmación en paralelo","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var datos = datosProgramacion(linea, turno, "2026-12-16T10:00:00Z", "2026-12-16T18:00:00Z");
+		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var solicitudes = ejecutor.invokeAll(List.of(primera, segunda).stream()
+					.<java.util.concurrent.Callable<Integer>>map(orden -> () -> {
+						barrera.await(10, TimeUnit.SECONDS);
+						return enviarProgramacion(orden, datos, user("operador")).andReturn().getResponse().getStatus();
+					}).toList(), 15, TimeUnit.SECONDS);
+			assertThat(List.of(solicitudes.get(0).get(), solicitudes.get(1).get())).containsExactlyInAnyOrder(200, 409);
+		}
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM eventos_orden WHERE orden_id IN (?, ?)
+				AND tipo = 'PROGRAMACION_CONFIRMADA'
+				""", Long.class, UUID.fromString(primera), UUID.fromString(segunda))).isEqualTo(1);
+
+		String fallida = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		jdbc.execute("""
+				ALTER TABLE eventos_orden ADD CONSTRAINT prueba_rechazar_programacion
+				CHECK (orden_id IS DISTINCT FROM '%s'::uuid) NOT VALID
+				""".formatted(fallida));
+		try {
+			var siguiente = datosProgramacion(linea, turno, "2026-12-17T10:00:00Z", "2026-12-17T18:00:00Z");
+			enviarProgramacion(fallida, siguiente, supervisor).andExpect(status().isBadRequest());
+			mvc.perform(get("/api/v1/ordenes-produccion/{id}", fallida).with(supervisor))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("BORRADOR"))
+					.andExpect(jsonPath("$.lineaId").isEmpty());
+		} finally {
+			jdbc.execute("ALTER TABLE eventos_orden DROP CONSTRAINT prueba_rechazar_programacion");
+		}
+	}
+
+	private ObjectNode datosProgramacion(String linea, String turno, String inicio, String fin) {
+		return jsonMapper.createObjectNode().put("lineaId", linea).put("turnoId", turno)
+				.put("inicioProgramado", inicio).put("finProgramado", fin);
+	}
+
+	private ResultActions enviarProgramacion(String orden, ObjectNode datos, RequestPostProcessor supervisor) throws Exception {
+		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/programacion", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.toString()));
+	}
+
 	private String guardarPeriodoDeOrden(String linea, String estado, String inicio, String fin) {
 		String orden = guardarOrdenProgramada(linea);
 		jdbc.update("""
@@ -4228,11 +4365,15 @@ class OptifacotryApplicationTests {
 	}
 
 	private String guardarOrdenProgramada(String linea) {
+		return guardarOrdenConLinea(linea, "PROGRAMADA");
+	}
+
+	private String guardarOrdenConLinea(String linea, String estado) {
 		UUID id = UUID.randomUUID();
 		int filas = jdbc.update("""
 				INSERT INTO ordenes_produccion (id, codigo, area_id, linea_id, estado)
-				SELECT ?, ?, area_id, id, 'PROGRAMADA' FROM lineas WHERE id = ?
-				""", id, "PRUEBA-" + id, UUID.fromString(linea));
+				SELECT ?, ?, area_id, id, ? FROM lineas WHERE id = ?
+				""", id, "PRUEBA-" + id, estado, UUID.fromString(linea));
 		assertThat(filas).isEqualTo(1);
 		return id.toString();
 	}

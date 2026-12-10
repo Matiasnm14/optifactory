@@ -7,9 +7,12 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 
 public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>, JpaSpecificationExecutor<EventoOrden> {
+
+    boolean existsByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos);
 
     static Specification<EventoOrden> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
