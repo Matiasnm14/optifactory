@@ -50,14 +50,6 @@ class CatalogoAvanceProduccion {
         }
     }
 
-    boolean hayAvancesDeVersion(UUID versionId) {
-        return registros.existsByOperacionOrden_Orden_Version_Id(versionId) || reportes.existsByVersionId(versionId)
-                || Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM porciones_lote p JOIN ordenes_produccion o ON o.id = p.orden_id
-                               WHERE o.version_id = ?)
-                """, Boolean.class, versionId));
-    }
-
     boolean hayAvancesDeProducto(UUID productoId) {
         return registros.existsByOperacionOrden_Orden_Version_Producto_Id(productoId)
                 || reportes.existsByProductoId(productoId)

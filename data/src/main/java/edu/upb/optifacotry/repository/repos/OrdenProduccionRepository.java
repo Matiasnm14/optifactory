@@ -17,6 +17,8 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
 
     boolean existsByLinea_Id(UUID lineaId);
 
+    boolean existsByVersion_Id(UUID versionId);
+
     static Specification<OrdenProduccion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {
