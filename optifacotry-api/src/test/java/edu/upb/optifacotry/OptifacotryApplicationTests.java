@@ -248,6 +248,13 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.responsableId").value(cuenta));
 		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/intervenciones/{id}", intervencion).with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA",
+						"fechaObjetivo":"2026-12-20T10:00:00Z","estado":"COMPLETADA",
+						"diagnostico":"Desgaste","actividades":"Cambio de pieza",
+						"verificacion":"Prueba de funcionamiento","resultado":"Correcto"}
+						""".formatted(maquina, solicitud, persona))).andExpect(status().isConflict());
 		mvc.perform(get(rutaEstado + "historial-estados").with(tecnico))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(6));
 		mvc.perform(get(rutaEstado + "historial-estados").with(otro)).andExpect(status().isNotFound());
@@ -305,6 +312,10 @@ class OptifacotryApplicationTests {
 		String id = creada.path("id").asText();
 		assertThat(creada.path("estado").asText()).isEqualTo("ASIGNADA");
 		assertThat(creada.path("prioridad").asText()).isEqualTo("Alta");
+		mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.replace(maquina, otraMaquina)
+						.replace("\"prioridad\":", "\"estado\":\"ASIGNADA\",\"prioridad\":")))
+				.andExpect(status().isBadRequest());
 		assertThat(jdbc.queryForObject("""
 				SELECT count(*) FROM historial_estados_intervencion
 				WHERE intervencion_id = ? AND responsable_id = ? AND cambiado_en IS NOT NULL

@@ -11,6 +11,7 @@ import edu.upb.optifacotry.repository.entity.SolicitudMantenimiento;
 import edu.upb.optifacotry.repository.repos.IntervencionRepository;
 import edu.upb.optifacotry.repository.repos.HistorialEstadoIntervencionRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -91,6 +92,13 @@ public class IntervencionService {
         Intervencion propuesta = new Intervencion();
         applyRequest(request, propuesta);
         verificarAreas(propuesta, actor.areas());
+        if (!EstadoIntervencion.ASIGNADA.name().equals(entidad.getEstado())) {
+            throw new ConflictException("Solo se pueden editar los datos de una intervención asignada.");
+        }
+        if (!Objects.equals(request.maquinaId(), entidades.id(entidad.getMaquina()))
+                || !Objects.equals(request.solicitudId(), entidades.id(entidad.getSolicitud()))) {
+            throw new InvalidRequestException("La máquina y la solicitud de origen no se pueden cambiar.");
+        }
         if (!Objects.equals(request.estado(), entidad.getEstado())
                 || !Objects.equals(request.diagnostico(), entidad.getDiagnostico())
                 || !Objects.equals(request.actividades(), entidad.getActividades())

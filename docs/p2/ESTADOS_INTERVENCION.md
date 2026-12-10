@@ -42,7 +42,7 @@ El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas. La
 
 `POST /api/v1/intervenciones` requiere `maquinaId`, `solicitudId`, `tecnicoId`, `prioridad` y `fechaObjetivo`. El técnico debe estar activo y ser visible en las áreas del usuario; la máquina también debe ser visible y corresponder a la máquina de la solicitud o de su parada. Si ambas relaciones existen, las dos deben corresponder. Los roles `MANTENIMIENTO` y `RESPONSABLE_MANTENIMIENTO` pueden realizar el alta dentro de su alcance.
 
-El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa: permite ajustar los datos de asignación dentro del alcance, pero no modifica el estado ni los datos de trabajo; para preservar esos valores deben incluirse como están registrados.
+El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa y solo permite ajustar técnico, prioridad y fecha objetivo mientras la intervención está `ASIGNADA`. La máquina y la solicitud de origen permanecen vinculadas al historial, y el estado y los datos de trabajo se modifican mediante sus operaciones específicas.
 
 ## Registro del trabajo
 
