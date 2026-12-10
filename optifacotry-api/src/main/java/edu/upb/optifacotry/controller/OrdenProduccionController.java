@@ -5,9 +5,12 @@ import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestD
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.OrdenProduccionService;
+import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -21,10 +24,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.CREATED;
@@ -35,9 +40,11 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class OrdenProduccionController {
 
     private final OrdenProduccionService service;
+    private final DisponibilidadProgramacionService disponibilidad;
 
-    public OrdenProduccionController(OrdenProduccionService service) {
+    public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad) {
         this.service = service;
+        this.disponibilidad = disponibilidad;
     }
 
     @GetMapping
@@ -48,6 +55,18 @@ public class OrdenProduccionController {
     @GetMapping("/{id}")
     public OrdenProduccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/lineas-compatibles")
+    public LineasCompatiblesResponseDto obtenerLineasCompatibles(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = {"nombre", "id"}) Pageable pageable) {
+        return service.obtenerLineasCompatibles(id, pageable);
+    }
+
+    @GetMapping("/{id}/disponibilidad-programacion")
+    public DisponibilidadProgramacionResponseDto consultarDisponibilidadProgramacion(@PathVariable UUID id,
+            @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado) {
+        return disponibilidad.consultar(id, lineaId, inicioProgramado, finProgramado);
     }
 
     @GetMapping("/{id}/avance")

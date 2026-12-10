@@ -276,7 +276,9 @@ public class MaquinaService {
         entity.setUbicacion(request.ubicacion());
         entity.setCaracteristicas(request.caracteristicas());
         entity.setIdentificadorExterno(request.identificadorExterno());
-        entity.setActivo(request.activo());
+        if (request.activo() != null) {
+            entity.setActivo(request.activo());
+        }
     }
 
     private MaquinaResponseDto toResponse(Maquina entity) {

@@ -135,6 +135,158 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+    void produccionConsultaLaUltimaPrevisionYLasAusenciasSegunSuArea() throws Exception {
+        String area = altaArea("Área previsión producción");
+        String areaAjena = altaArea("Área ajena previsión");
+        var supervisor = usuarioDeArea("prevision-supervisor-" + UUID.randomUUID(), area, "SUPERVISION_PRODUCCION");
+        var ajeno = usuarioDeArea("prevision-ajeno-" + UUID.randomUUID(), areaAjena, "SUPERVISION_PRODUCCION");
+        var tecnico = usuarioDeArea("prevision-tecnico-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+        var responsable = usuarioDeArea("prevision-responsable-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+        String linea = altaComo("lineas", """
+                {"nombre":"Línea previsión","areaId":"%s","activo":true}
+                """.formatted(area), responsable).path("id").asText();
+        String maquina = altaComo("maquinas", """
+                {"codigo":"%s","nombre":"Equipo previsión","lineaId":"%s","activo":true}
+                """.formatted("PRE-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+        UUID prevista = UUID.randomUUID();
+        UUID sinPrevision = UUID.randomUUID();
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado) VALUES (?, ?, 'EN_CURSO')", prevista, UUID.fromString(maquina));
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado) VALUES (?, ?, 'ASIGNADA')", sinPrevision, UUID.fromString(maquina));
+        String rutaEstimaciones = "/api/v1/estimaciones-reparacion";
+        String inicialJson = mvc.perform(post(rutaEstimaciones).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"intervencionId":"%s","finalizacionEstimada":"2027-01-15T12:00:00Z"}
+                        """.formatted(prevista))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String idInicial = jsonMapper.readTree(inicialJson).path("id").asText();
+        mvc.perform(put(rutaEstimaciones + "/{id}", idInicial).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"finalizacionEstimada":"2027-01-16T12:00:00Z","motivo":"Espera de repuesto"}
+                        """)).andExpect(status().isOk());
+        jdbc.update("UPDATE estimaciones_reparacion SET registrada_en = ? WHERE intervencion_id = ?",
+                Timestamp.from(Instant.parse("2027-01-01T00:00:00Z")), prevista);
+        String ruta = "/api/v1/intervenciones/previsiones-reparacion";
+        String respuesta = mvc.perform(get(ruta).with(supervisor)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(2)).andReturn().getResponse().getContentAsString();
+        JsonNode items = jsonMapper.readTree(respuesta).path("content");
+        JsonNode conFecha = StreamSupport.stream(items.spliterator(), false)
+                .filter(i -> i.path("intervencionId").asText().equals(prevista.toString())).findFirst().orElseThrow();
+        assertThat(conFecha.path("situacion").asText()).isEqualTo("PREVISTA");
+        assertThat(conFecha.path("finalizacionPrevista").asText()).isEqualTo("2027-01-16T12:00:00Z");
+        assertThat(conFecha.path("maquinaNombre").asText()).isEqualTo("Equipo previsión");
+        assertThat(StreamSupport.stream(items.spliterator(), false)
+                .filter(i -> i.path("intervencionId").asText().equals(sinPrevision.toString()))
+                .findFirst().orElseThrow().path("situacion").asText()).isEqualTo("SIN_ESTIMACION");
+        mvc.perform(get(ruta).param("size", "1").with(supervisor)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(2)).andExpect(jsonPath("$.page.totalPages").value(2));
+        mvc.perform(get(ruta).with(ajeno)).andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+        mvc.perform(get(ruta).with(tecnico)).andExpect(status().isForbidden());
+        mvc.perform(get(ruta)).andExpect(status().isUnauthorized());
+        UUID ordenAjena = UUID.randomUUID();
+        jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenAjena, UUID.fromString(areaAjena));
+        UUID parada = UUID.randomUUID();
+        jdbc.update("INSERT INTO paradas (id, maquina_id, orden_id, descripcion) VALUES (?, ?, ?, ?)",
+                parada, UUID.fromString(maquina), ordenAjena, "Parada fuera de área");
+        UUID solicitud = UUID.randomUUID();
+        jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, parada_id) VALUES (?, ?, ?)",
+                solicitud, UUID.fromString(maquina), parada);
+        jdbc.update("UPDATE intervenciones SET solicitud_id = ? WHERE id = ?", solicitud, prevista);
+        mvc.perform(get(ruta).with(supervisor)).andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1));
+    }
+
+	@Test
+    void registraYVersionaEstimacionesConAutorYAlcance() throws Exception {
+        String area = altaArea("Área estimaciones");
+        String ajena = altaArea("Área ajena estimaciones");
+        String identidad = "estimacion-" + UUID.randomUUID();
+        String actor = altaUsuario(identidad, area, true);
+        asignarRol(actor, "MANTENIMIENTO");
+        var mantenimiento = user(identidad);
+        var externo = usuarioDeArea("estimacion-externo-" + UUID.randomUUID(), ajena, "MANTENIMIENTO");
+        var sinRol = usuarioDeArea("estimacion-personal-" + UUID.randomUUID(), area, "PERSONAL");
+        var responsable = usuarioDeArea("estimacion-responsable-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+        String linea = altaComo("lineas", """
+                {"nombre":"Línea estimación","areaId":"%s","activo":true}
+                """.formatted(area), responsable).path("id").asText();
+        String maquina = altaComo("maquinas", """
+                {"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+                """.formatted("EST-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+        String solicitud = altaComo("solicitudes-mantenimiento", """
+                {"maquinaId":"%s","descripcion":"Falla"}
+                """.formatted(maquina), mantenimiento).path("id").asText();
+        UUID persona = UUID.randomUUID();
+        jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)", persona, "Técnico", UUID.fromString(area));
+        String intervencion = altaComo("intervenciones", """
+                {"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2027-01-15T10:00:00Z"}
+                """.formatted(maquina, solicitud, persona), mantenimiento).path("id").asText();
+        String ruta = "/api/v1/estimaciones-reparacion";
+        String datos = """
+                {"intervencionId":"%s","finalizacionEstimada":"2027-01-15T14:30:00-04:00"}
+                """.formatted(intervencion);
+        mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isForbidden());
+        mvc.perform(post(ruta).with(externo).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isNotFound());
+        mvc.perform(post(ruta).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(datos.replace("}", ",\"autorId\":\"" + UUID.randomUUID() + "\"}"))).andExpect(status().isBadRequest());
+        String inicialJson = mvc.perform(post(ruta).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.autorId").value(actor))
+                .andExpect(jsonPath("$.registradaEn").exists()).andExpect(jsonPath("$.revision").isNumber())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode inicial = jsonMapper.readTree(inicialJson);
+        String idInicial = inicial.path("id").asText();
+        mvc.perform(post(ruta).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isConflict());
+        String cambio = """
+                {"finalizacionEstimada":"2027-01-16T18:30:00Z","motivo":"  Falta un repuesto  "}
+                """;
+        mvc.perform(put(ruta + "/{id}", idInicial).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cambio.replace("  Falta un repuesto  ", "   "))).andExpect(status().isBadRequest());
+        mvc.perform(put(ruta + "/{id}", idInicial).with(externo).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cambio)).andExpect(status().isNotFound());
+        String nuevaJson = mvc.perform(put(ruta + "/{id}", idInicial).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cambio))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.motivo").value("Falta un repuesto"))
+                .andExpect(jsonPath("$.autorId").value(actor)).andReturn().getResponse().getContentAsString();
+        JsonNode nueva = jsonMapper.readTree(nuevaJson);
+        assertThat(nueva.path("id").asText()).isNotEqualTo(idInicial);
+        assertThat(nueva.path("revision").asLong()).isGreaterThan(inicial.path("revision").asLong());
+        mvc.perform(put(ruta + "/{id}", idInicial).with(mantenimiento).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cambio)).andExpect(status().isConflict());
+        mvc.perform(get(ruta + "/{id}", idInicial).with(mantenimiento)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.finalizacionEstimada").value("2027-01-15T18:30:00Z"));
+        mvc.perform(get(ruta).param("intervencionId", intervencion).with(mantenimiento)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(nueva.path("id").asText()));
+        mvc.perform(get(ruta).with(externo)).andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+        mvc.perform(delete(ruta + "/{id}", idInicial).with(mantenimiento).with(csrf())).andExpect(status().isMethodNotAllowed());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM estimaciones_reparacion WHERE intervencion_id = ?", Long.class,
+                UUID.fromString(intervencion))).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+                UUID.fromString(intervencion))).isEqualTo("ASIGNADA");
+        CyclicBarrier inicio = new CyclicBarrier(2);
+        String revisionActual = nueva.path("id").asText();
+        String simultaneo = cambio.replace("2027-01-16", "2027-01-17");
+        try (var ejecutor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Integer> actualizar = () -> {
+                inicio.await(10, TimeUnit.SECONDS);
+                return mvc.perform(put(ruta + "/{id}", revisionActual).with(mantenimiento).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(simultaneo)).andReturn().getResponse().getStatus();
+            };
+            var primero = ejecutor.submit(actualizar);
+            var segundo = ejecutor.submit(actualizar);
+            assertThat(new int[]{primero.get(20, TimeUnit.SECONDS), segundo.get(20, TimeUnit.SECONDS)})
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM estimaciones_reparacion WHERE intervencion_id = ?", Long.class,
+                UUID.fromString(intervencion))).isEqualTo(3);
+        UUID ordenAjena = UUID.randomUUID();
+        jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenAjena, UUID.fromString(ajena));
+        UUID paradaAjena = UUID.randomUUID();
+        jdbc.update("INSERT INTO paradas (id, maquina_id, orden_id, descripcion) VALUES (?, ?, ?, ?)",
+                paradaAjena, UUID.fromString(maquina), ordenAjena, "Parada de otra área");
+        jdbc.update("UPDATE solicitudes_mantenimiento SET parada_id = ? WHERE id = ?", paradaAjena, UUID.fromString(solicitud));
+        mvc.perform(get(ruta + "/{id}", idInicial).with(mantenimiento)).andExpect(status().isNotFound());
+        mvc.perform(get(ruta).param("intervencionId", intervencion).with(mantenimiento))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+        mvc.perform(put(ruta + "/{id}", revisionActual).with(mantenimiento).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(simultaneo)).andExpect(status().isNotFound());
+    }
+
+	@Test
 	void registraTrabajoYRepuestosConAlcanceIdempotenciaYReversion() throws Exception {
 		String area = altaArea("Área de trabajo de intervención");
 		String ajena = altaArea("Área ajena de trabajo");
@@ -4540,6 +4692,241 @@ class OptifacotryApplicationTests {
 	private ResultActions enviarReporteAvance(String orden, String datos, RequestPostProcessor usuario) throws Exception {
 		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/avance/reportes", orden).with(usuario).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(datos));
+	}
+
+	@Test
+	void consultaLineasCompatiblesConTodasLasOperacionesDeLaVersion() throws Exception {
+		String ruta = "/api/v1/ordenes-produccion/{id}/lineas-compatibles";
+		var supervisor = usuarioDeArea("supervisor-compatibilidad-linea", areaPruebas, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-compatibilidad-linea", areaPruebas, "OPERACION");
+		String areaAjena = altaArea("Área ajena de compatibilidad");
+		var supervisorAjeno = usuarioDeArea("supervisor-ajeno-compatibilidad-linea", areaAjena, "SUPERVISION_PRODUCCION");
+		var responsableAjeno = usuarioDeArea("mantenimiento-ajeno-compatibilidad", areaAjena, "RESPONSABLE_MANTENIMIENTO");
+		String directa = altaLineaPersonal("A - Compatibilidad directa");
+		String porMaquina = altaLineaPersonal("B - Compatibilidad por máquina");
+		String inconsistente = altaLineaPersonal("C - Compatibilidad inconsistente");
+		String desactivada = altaLineaPersonal("D - Compatibilidad línea inactiva");
+		String incompleta = altaLineaPersonal("E - Compatibilidad parcial");
+		String deOtraArea = altaComo("lineas", """
+				{"nombre":"F - Compatibilidad otra área","areaId":"%s","activo":true}
+				""".formatted(areaAjena), responsableAjeno).path("id").asText();
+		String producto = alta("productos", """
+				{"codigo":"%s","nombre":"Producto de compatibilidad","unidad":"ud","activo":true}
+				""".formatted("PROD-COMP-" + UUID.randomUUID())).path("id").asText();
+		String version = alta("versiones-producto", """
+				{"productoId":"%s","version":1}
+				""".formatted(producto)).path("id").asText();
+		String otraVersion = alta("versiones-producto", """
+				{"productoId":"%s","version":2}
+				""".formatted(producto)).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor)
+				.path("id").asText();
+
+		mvc.perform(get(ruta, guardarOrdenProgramada(directa)).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("SIN_VERSION"));
+		mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("SIN_OPERACIONES"))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(0));
+
+		String corte = altaOperacionProducto(version, "Corte", 1);
+		String empaque = altaOperacionProducto(version, "Empaque", 2);
+		String otroEmpaque = altaOperacionProducto(otraVersion, "Empaque", 1);
+		for (String linea : List.of(directa, porMaquina, inconsistente, desactivada, incompleta)) {
+			altaRecursoParaCompatibilidad(corte, linea, null, supervisor);
+		}
+		mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("SIN_COBERTURA_COMPLETA"))
+				.andExpect(jsonPath("$.lineas").isEmpty());
+
+		String maquinaActiva = alta("maquinas", """
+				{"codigo":"%s","lineaId":"%s","activo":true}
+				""".formatted("MAQ-COMP-" + UUID.randomUUID(), porMaquina)).path("id").asText();
+		String maquinaInactiva = alta("maquinas", """
+				{"codigo":"%s","lineaId":"%s","activo":true}
+				""".formatted("MAQ-COMP-" + UUID.randomUUID(), incompleta)).path("id").asText();
+		altaRecursoParaCompatibilidad(empaque, directa, null, supervisor);
+		altaRecursoParaCompatibilidad(empaque, null, maquinaActiva, supervisor);
+		altaRecursoParaCompatibilidad(empaque, porMaquina, maquinaActiva, supervisor);
+		altaRecursoParaCompatibilidad(empaque, inconsistente, maquinaActiva, supervisor);
+		altaRecursoParaCompatibilidad(empaque, desactivada, null, supervisor);
+		altaRecursoParaCompatibilidad(empaque, null, maquinaInactiva, supervisor);
+		altaRecursoParaCompatibilidad(otroEmpaque, incompleta, null, supervisor);
+		altaRecursoParaCompatibilidad(corte, deOtraArea, null, supervisorAjeno);
+		altaRecursoParaCompatibilidad(empaque, deOtraArea, null, supervisorAjeno);
+		jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", UUID.fromString(maquinaInactiva));
+		jdbc.update("UPDATE lineas SET activo = false WHERE id = ?", UUID.fromString(desactivada));
+
+		mvc.perform(get(ruta, orden).with(supervisor).param("size", "1")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.versionId").value(version))
+				.andExpect(jsonPath("$.estado").value("DISPONIBLE"))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(2))
+				.andExpect(jsonPath("$.lineas[0].id").value(directa));
+		mvc.perform(get(ruta, orden).with(supervisor).param("size", "1").param("page", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineas[0].id").value(porMaquina));
+		mvc.perform(get(ruta, orden).with(supervisorAjeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void exigeActividadAlConfigurarCompatibilidadYLaConservaEnEdiciones() throws Exception {
+		var supervisor = user("operador");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación para comprobar actividad", 1);
+		var datosLinea = jsonMapper.createObjectNode().put("nombre", "Línea para comprobar actividad")
+				.put("areaId", areaPruebas);
+		String linea = alta("lineas", datosLinea.toString()).path("id").asText();
+		String lineaMaquina = altaLineaPersonal("Línea de la máquina para comprobar actividad");
+		var datosMaquina = jsonMapper.createObjectNode().put("codigo", "MAQ-ACT-" + UUID.randomUUID())
+				.put("lineaId", lineaMaquina);
+		String maquina = alta("maquinas", datosMaquina.toString()).path("id").asText();
+		var recursoLinea = jsonMapper.createObjectNode().put("operacionId", operacion).put("lineaId", linea);
+		var recursoMaquina = jsonMapper.createObjectNode().put("operacionId", operacion).put("maquinaId", maquina);
+
+		enviarAlta("recursos-compatibles", recursoLinea.toString(), supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La línea debe estar activa para configurar la compatibilidad."));
+		enviarAlta("recursos-compatibles", recursoMaquina.toString(), supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La máquina debe estar activa para configurar la compatibilidad."));
+
+		String lineaRuta = "/api/v1/lineas/{id}";
+		String maquinaRuta = "/api/v1/maquinas/{id}";
+		for (var edicion : List.of(datosLinea.deepCopy().put("activo", true), datosLinea)) {
+			mvc.perform(put(lineaRuta, linea).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+					.content(edicion.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		}
+		for (var edicion : List.of(datosMaquina.deepCopy().put("activo", true), datosMaquina)) {
+			mvc.perform(put(maquinaRuta, maquina).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+					.content(edicion.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		}
+		enviarAlta("recursos-compatibles", recursoLinea.toString(), supervisor).andExpect(status().isCreated());
+		enviarAlta("recursos-compatibles", recursoMaquina.toString(), supervisor).andExpect(status().isCreated());
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/lineas-compatibles", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.pagina.totalElementos").value(2));
+	}
+
+	@Test
+	void conservaElProductoDeUnaVersionUtilizadaPorUnaOrdenOSusOperaciones() throws Exception {
+		var supervisor = user("operador");
+		String datosProducto = """
+				{"codigo":"%s","nombre":"Producto para comprobar su versión","unidad":"ud","activo":true}
+				""";
+		String producto = alta("productos", datosProducto.formatted("VERSION-BASE-" + UUID.randomUUID()))
+				.path("id").asText();
+		String otroProducto = alta("productos", datosProducto.formatted("VERSION-OTRO-" + UUID.randomUUID()))
+				.path("id").asText();
+		String datosVersion = "{\"productoId\":\"%s\",\"version\":%d}";
+		String versionConOrden = alta("versiones-producto", datosVersion.formatted(producto, 1)).path("id").asText();
+		String versionConOperacion = alta("versiones-producto", datosVersion.formatted(producto, 2)).path("id").asText();
+		String versionLibre = alta("versiones-producto", datosVersion.formatted(producto, 3)).path("id").asText();
+		altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, versionConOrden), supervisor);
+		altaOperacionProducto(versionConOperacion, "Operación para comprobar su versión", 1);
+		String ruta = "/api/v1/versiones-producto/{id}";
+
+		for (String version : List.of(versionConOrden, versionConOperacion)) {
+			for (String cambio : List.of(datosVersion.formatted(otroProducto, 4), "{\"productoId\":null,\"version\":4}")) {
+				mvc.perform(put(ruta, version).with(supervisor).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(cambio))
+						.andExpect(status().isConflict())
+						.andExpect(jsonPath("$.detail")
+								.value("No se puede cambiar el producto de una versión con órdenes u operaciones asociadas."));
+			}
+			mvc.perform(put(ruta, version).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+					.content(datosVersion.formatted(producto, 4)))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.productoId").value(producto));
+		}
+		mvc.perform(put(ruta, versionLibre).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datosVersion.formatted(otroProducto, 4)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.productoId").value(otroProducto));
+	}
+
+	private void altaRecursoParaCompatibilidad(String operacion, String linea, String maquina,
+			RequestPostProcessor supervisor) throws Exception {
+		var datos = jsonMapper.createObjectNode().put("operacionId", operacion).put("lineaId", linea)
+				.put("maquinaId", maquina);
+		altaComo("recursos-compatibles", datos.toString(), supervisor);
+	}
+
+	@Test
+	void consultaLosMaterialesYLaCoberturaDePersonalEntreDosTurnos() throws Exception {
+		String area = altaArea("Área para disponibilidad de programación");
+		var supervisor = usuarioDeArea("supervisor-disponibilidad-programacion", area, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-disponibilidad-programacion", area, "RESPONSABLE_MANTENIMIENTO");
+		var personal = usuarioDeArea("personal-disponibilidad-programacion", area, "PERSONAL");
+		var ajeno = usuarioDeArea("supervisor-ajeno-disponibilidad-programacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea a programar","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String otraLinea = altaComo("lineas", """
+				{"nombre":"Línea que ocupa personal","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para programación", 1);
+		String empaque = altaOperacionProducto(version, "Empaque para programación", 2);
+		String control = altaOperacionProducto(version, "Control para programación", 3);
+		for (String operacion : List.of(corte, empaque, control)) {
+			altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		}
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor).path("id").asText();
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("MAT-DISP-" + UUID.randomUUID())).path("id").asText();
+		String receta = "{\"operacionId\":\"%s\",\"articuloId\":\"%s\",\"cantidadPorUnidad\":%s}";
+		alta("materiales-requeridos", receta.formatted(corte, articulo, "0.5"));
+		alta("materiales-requeridos", receta.formatted(empaque, articulo, "1.5"));
+		String curso = altaCapacitacionPersonal("CAP-DISP-PROG-" + UUID.randomUUID(), true);
+		mvc.perform(put("/api/v1/lineas/{id}/requisitos-personal", linea).with(personal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"dotacionMinima":1,"capacitaciones":[%s]}
+						""".formatted(requisitoCapacitacion(curso, 1)))).andExpect(status().isOk());
+
+		String inicio = "2026-12-10T10:00:00Z";
+		String relevo = "2026-12-10T18:00:00Z";
+		String ocupado = "2026-12-10T20:00:00Z";
+		String fin = "2026-12-10T22:00:00Z";
+		String ruta = "/api/v1/ordenes-produccion/{id}/disponibilidad-programacion";
+		var consulta = get(ruta, orden).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin);
+		mvc.perform(consulta.with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).param("lineaId", otraLinea).param("inicioProgramado", inicio)
+				.param("finProgramado", fin).with(supervisor)).andExpect(status().isConflict());
+		mvc.perform(get(ruta, orden).param("lineaId", linea).param("inicioProgramado", fin)
+				.param("finProgramado", inicio).with(supervisor)).andExpect(status().isBadRequest());
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.personal.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25));
+
+		String datosPersona = """
+				{"identificacion":"%s","nombre":"Operario de programación","areaId":"%s","activo":true}
+				""";
+		String manana = altaComo("personas", datosPersona.formatted("DISP-AM-" + UUID.randomUUID(), area), personal)
+				.path("id").asText();
+		String tarde = altaComo("personas", datosPersona.formatted("DISP-PM-" + UUID.randomUUID(), area), personal)
+				.path("id").asText();
+		altaComo("periodos-personal", periodoPersona(manana, "DISPONIBILIDAD", inicio, relevo), personal);
+		altaComo("periodos-personal", periodoPersona(manana, "AUSENCIA", relevo, fin), personal);
+		altaComo("periodos-personal", periodoPersona(tarde, "DISPONIBILIDAD", relevo, fin), personal);
+		altaComo("persona-capacitaciones", """
+				{"personaId":"%s","capacitacionId":"%s","obtenidaEn":"2026-11-01"}
+				""".formatted(manana, curso), personal);
+		guardarAsignacionDePrueba(tarde, otraLinea, null, ocupado, fin);
+
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.personal.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.personal.dotacion[0].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.dotacion[1].inicio").value(relevo))
+				.andExpect(jsonPath("$.personal.dotacion[1].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.dotacion[2].inicio").value(ocupado))
+				.andExpect(jsonPath("$.personal.dotacion[2].faltantesConfirmados").value(1))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.cantidadObjetivo").isEmpty())
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada.length()").value(1))
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
+				.andExpect(jsonPath("$.materiales.requeridos").isEmpty());
 	}
 
 	private String guardarOrdenProgramada(String linea) {

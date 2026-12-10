@@ -3,12 +3,14 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.IntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ActualizarAsignacionIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.IntervencionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.PrevisionReparacionResponseDto;
 import edu.upb.optifacotry.repository.dto.request.TrabajoIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.TrabajoIntervencionResponseDto;
 import edu.upb.optifacotry.repository.dto.request.CompletarIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.CambioEstadoIntervencionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.HistorialEstadoIntervencionResponseDto;
 import edu.upb.optifacotry.service.IntervencionService;
+import edu.upb.optifacotry.service.PrevisionReparacionService;
 import edu.upb.optifacotry.service.TrabajoIntervencionService;
 import edu.upb.optifacotry.service.CambioEstadoIntervencionService;
 import jakarta.validation.Valid;
@@ -35,12 +37,14 @@ public class IntervencionController {
     private final IntervencionService service;
     private final TrabajoIntervencionService trabajos;
     private final CambioEstadoIntervencionService cambios;
+    private final PrevisionReparacionService previsiones;
 
     public IntervencionController(IntervencionService service, TrabajoIntervencionService trabajos,
-                                  CambioEstadoIntervencionService cambios) {
+                                  CambioEstadoIntervencionService cambios, PrevisionReparacionService previsiones) {
         this.service = service;
         this.trabajos = trabajos;
         this.cambios = cambios;
+        this.previsiones = previsiones;
     }
 
     @PostMapping("/{id}/esperar")
@@ -57,6 +61,11 @@ public class IntervencionController {
     public CambioEstadoIntervencionResponseDto completar(@PathVariable UUID id,
             @Valid @RequestBody CompletarIntervencionRequestDto request) {
         return cambios.completar(id, request);
+    }
+
+    @GetMapping("/previsiones-reparacion")
+    public PagedModel<PrevisionReparacionResponseDto> previsiones(@PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(previsiones.listar(pageable));
     }
 
     @GetMapping("/{id}/historial-estados")
