@@ -12,6 +12,7 @@ import edu.upb.optifacotry.repository.entity.TipoMovimientoInventario;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.repository.repos.AlmacenRepository;
+import edu.upb.optifacotry.repository.repos.IntervencionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -38,15 +39,18 @@ public class MovimientoInventarioService {
     private final EntidadesJpa entidades;
     private final JdbcTemplate jdbc;
     private final AlmacenRepository almacenes;
+    private final IntervencionRepository intervenciones;
 
     public MovimientoInventarioService(MovimientoInventarioRepository repository,
                                        PermisosService permisos,
-                                       EntidadesJpa entidades, JdbcTemplate jdbc, AlmacenRepository almacenes) {
+                                       EntidadesJpa entidades, JdbcTemplate jdbc, AlmacenRepository almacenes,
+                                       IntervencionRepository intervenciones) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.jdbc = jdbc;
         this.almacenes = almacenes;
+        this.intervenciones = intervenciones;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -227,17 +231,18 @@ public class MovimientoInventarioService {
     }
 
     private void verificarAmbito(MovimientoInventario movimiento, Set<UUID> areas) {
+        UUID intervencionId = entidades.id(movimiento.getIntervencion());
+        if (intervencionId != null && !intervenciones.exists(IntervencionRepository.visibles(areas)
+                .and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), intervencionId)))) {
+            throw new ResourceNotFoundException(intervencionId);
+        }
         AmbitoAreas.verificar(areas, () -> {
             var lote = movimiento.getLote();
             var origen = lote == null ? null : lote.getOperacionOrigen();
             var operacion = movimiento.getOperacionOrden();
-            var intervencion = movimiento.getIntervencion();
-            var maquina = intervencion == null ? null : intervencion.getMaquina();
-            var linea = maquina == null ? null : maquina.getLinea();
-            if (origen == null && operacion == null && intervencion == null) return List.copyOf(areas);
+            if (origen == null && operacion == null) return List.copyOf(areas);
             return AmbitoAreas.presentes(area(origen == null ? null : origen.getOrden()),
-                    area(operacion == null ? null : operacion.getOrden()),
-                    entidades.id(linea == null ? null : linea.getArea()));
+                    area(operacion == null ? null : operacion.getOrden()));
         });
     }
 
