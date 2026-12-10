@@ -13,6 +13,9 @@ ON CONFLICT (id) DO UPDATE SET nombre=EXCLUDED.nombre, areas_ids=EXCLUDED.areas_
 INSERT INTO usuario_roles (id, usuario_id, rol_id, asignado_en)
 SELECT '21000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', id, current_timestamp - interval '1 day'
 FROM roles WHERE codigo = 'SUPERVISION_PRODUCCION' ON CONFLICT DO NOTHING;
+INSERT INTO usuario_roles (id, usuario_id, rol_id, asignado_en)
+SELECT '21000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', id, current_timestamp - interval '1 day'
+FROM roles WHERE codigo = 'MANTENIMIENTO' ON CONFLICT DO NOTHING;
 INSERT INTO lineas (id, area_id, nombre, ubicacion, capacidad, unidad_capacidad, periodo_capacidad, dotacion_minima, activo) VALUES
 ('30000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Envasado 01','Nave A · Línea 1',1200,'unidades','1 hour',3,true),
 ('30000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Envasado 02','Nave A · Línea 2',1000,'unidades','1 hour',3,true),
@@ -31,6 +34,8 @@ INSERT INTO fuentes_integracion (id,nombre,tipo,tiempo_maximo_silencio,ultima_co
 VALUES ('40000000-0000-0000-0000-000000000001','Fuente de ejemplo · Envasado','SIMULADA',interval '5 minutes',current_timestamp - interval '20 minutes') ON CONFLICT DO NOTHING;
 INSERT INTO maquinas (id,linea_id,fuente_id,nombre,activo) VALUES
 ('50000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000001','Envasadora de ejemplo',true) ON CONFLICT DO NOTHING;
+UPDATE maquinas SET identificador_externo = 'SIM-01'
+WHERE id = '50000000-0000-0000-0000-000000000001';
 INSERT INTO mensajes_recibidos (id,fuente_id,maquina_id,valido,origen_en,recibido_en) VALUES
 ('60000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001',true,current_timestamp - interval '20 minutes',current_timestamp - interval '20 minutes') ON CONFLICT DO NOTHING;
 INSERT INTO historial_estados_operativos (id,linea_id,estado,tipo_fuente,responsable_id,origen_en,recibido_en)

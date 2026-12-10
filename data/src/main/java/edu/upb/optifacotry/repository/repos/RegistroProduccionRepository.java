@@ -6,11 +6,24 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 public interface RegistroProduccionRepository extends JpaRepository<RegistroProduccion, UUID>,
         JpaSpecificationExecutor<RegistroProduccion> {
+
+    boolean existsByOperacionOrden_Id(UUID operacionOrdenId);
+
+    boolean existsByOperacionOrden_Orden_Id(UUID ordenId);
+
+    boolean existsByOperacionOrden_Orden_Version_Id(UUID versionId);
+
+    boolean existsByOperacionOrden_Orden_Version_Producto_Id(UUID productoId);
+
+    boolean existsByLinea_Id(UUID lineaId);
+
+    Optional<RegistroProduccion> findByClaveOperacion(UUID claveOperacion);
 
     static Specification<RegistroProduccion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

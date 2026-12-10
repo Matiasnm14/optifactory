@@ -6,6 +6,9 @@ import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
+import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,6 +16,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,22 +24,28 @@ import java.util.UUID;
 public class OperacionOrdenService {
 
     private final OperacionOrdenRepository repository;
+    private final RegistroProduccionRepository registros;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public OperacionOrdenService(OperacionOrdenRepository repository,
+                                 RegistroProduccionRepository registros,
                                  PermisosService permisos,
                                  EntidadesJpa entidades) {
         this.repository = repository;
+        this.registros = registros;
         this.permisos = permisos;
         this.entidades = entidades;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<OperacionOrdenResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                OperacionOrdenRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<OperacionOrdenResponseDto> findAll(UUID ordenId, Pageable pageable) {
+        var filtro = OperacionOrdenRepository.visibles(permisos.actorActual().areas());
+        if (ordenId != null) {
+            filtro = filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("orden").get("id"), ordenId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -52,8 +62,7 @@ public class OperacionOrdenService {
     public OperacionOrdenResponseDto create(OperacionOrdenRequestDto request) {
         var actor = permisos.actorActual();
         OperacionOrden entidad = new OperacionOrden();
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
+        applyRequest(request, entidad, actor.areas());
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
@@ -65,8 +74,12 @@ public class OperacionOrdenService {
         var actor = permisos.actorActual();
         OperacionOrden entidad = entidades.bloquear(OperacionOrden.class, id);
         verificarAreas(entidad, actor.areas());
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
+        boolean cambiaOrden = !Objects.equals(entidades.id(entidad.getOrden()), request.ordenId());
+        boolean cambiaOperacion = !Objects.equals(entidades.id(entidad.getOperacionProducto()), request.operacionProductoId());
+        if ((cambiaOrden || cambiaOperacion) && registros.existsByOperacionOrden_Id(id)) {
+            throw new ConflictException("No se puede cambiar la orden ni la operación del producto cuando existen avances registrados.");
+        }
+        applyRequest(request, entidad, actor.areas());
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
@@ -83,17 +96,30 @@ public class OperacionOrdenService {
     }
 
     private void verificarAreas(OperacionOrden entidad, Set<UUID> areas) {
+        verificarAreaOrden(entidad.getOrden(), areas);
+    }
+
+    private void verificarAreaOrden(OrdenProduccion orden, Set<UUID> areas) {
         AmbitoAreas.verificar(areas, () -> {
-            var orden = entidad.getOrden();
             var lineaOrden = orden == null ? null : orden.getLinea();
             var areaLineaOrden = lineaOrden == null ? null : lineaOrden.getArea();
             return AmbitoAreas.presentes(entidades.id(areaLineaOrden));
         });
     }
 
-    private void applyRequest(OperacionOrdenRequestDto request, OperacionOrden entity) {
-        entity.setOrden(entidades.referencia(OrdenProduccion.class, request.ordenId()));
-        entity.setOperacionProducto(entidades.referencia(OperacionProducto.class, request.operacionProductoId()));
+    private void applyRequest(OperacionOrdenRequestDto request, OperacionOrden entity, Set<UUID> areas) {
+        var orden = request.ordenId() == null ? null : entidades.bloquear(OrdenProduccion.class, request.ordenId());
+        verificarAreaOrden(orden, areas);
+        var operacion = request.operacionProductoId() == null ? null
+                : entidades.bloquear(OperacionProducto.class, request.operacionProductoId());
+        if (operacion != null) {
+            UUID versionId = entidades.id(orden.getVersion());
+            if (versionId == null || !versionId.equals(entidades.id(operacion.getVersion()))) {
+                throw new InvalidRequestException("La operación del producto debe pertenecer a la versión de la orden.");
+            }
+        }
+        entity.setOrden(orden);
+        entity.setOperacionProducto(operacion);
         entity.setSecuencia(request.secuencia());
         entity.setEstado(request.estado());
     }

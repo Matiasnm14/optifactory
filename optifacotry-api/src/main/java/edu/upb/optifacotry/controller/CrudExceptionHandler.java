@@ -3,6 +3,7 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.service.exception.AsignacionPersonalConflictoException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
+import edu.upb.optifacotry.service.exception.InspeccionNoAprobableException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.core.NestedExceptionUtils;
@@ -19,6 +20,13 @@ import java.sql.SQLException;
 
 @RestControllerAdvice
 public class CrudExceptionHandler {
+
+    @ExceptionHandler(InspeccionNoAprobableException.class)
+    ProblemDetail inspeccionNoAprobable(InspeccionNoAprobableException exception) {
+        var problema = conflict(exception);
+        problema.setProperty("evaluacion", exception.evaluacion());
+        return problema;
+    }
 
     @ExceptionHandler(AsignacionPersonalConflictoException.class)
     ProblemDetail conflictoAsignacion(AsignacionPersonalConflictoException exception) {
