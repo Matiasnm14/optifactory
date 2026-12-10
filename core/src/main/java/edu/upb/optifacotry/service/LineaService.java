@@ -130,7 +130,9 @@ public class LineaService {
         if (request.dotacionMinima() != null) {
             entity.setDotacionMinima(request.dotacionMinima());
         }
-        entity.setActivo(request.activo());
+        if (request.activo() != null) {
+            entity.setActivo(request.activo());
+        }
     }
 
     private LineaResponseDto toResponse(Linea entity) {

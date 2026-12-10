@@ -5,7 +5,10 @@ import edu.upb.optifacotry.repository.dto.response.VersionProductoResponseDto;
 import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
+import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.VersionProductoRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,18 +16,24 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
 public class VersionProductoService {
 
     private final VersionProductoRepository repository;
+    private final OrdenProduccionRepository ordenes;
+    private final OperacionProductoRepository operaciones;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public VersionProductoService(VersionProductoRepository repository, EntidadesJpa entidades,
-                                AuditoriaCambioService auditoria) {
+    public VersionProductoService(VersionProductoRepository repository, OrdenProduccionRepository ordenes,
+                                  OperacionProductoRepository operaciones, EntidadesJpa entidades,
+                                  AuditoriaCambioService auditoria) {
         this.repository = repository;
+        this.ordenes = ordenes;
+        this.operaciones = operaciones;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -59,6 +68,10 @@ public class VersionProductoService {
     public VersionProductoResponseDto update(UUID id, VersionProductoRequestDto request) {
         VersionProducto entidad = entidades.bloquear(VersionProducto.class, id);
         var anterior = toResponse(entidad);
+        if (!Objects.equals(anterior.productoId(), request.productoId())
+                && (ordenes.existsByVersion_Id(id) || operaciones.existsByVersion_Id(id))) {
+            throw new ConflictException("No se puede cambiar el producto de una versión con órdenes u operaciones asociadas.");
+        }
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
