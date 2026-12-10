@@ -12,6 +12,8 @@ Un detector revisa las fuentes cada 10 segundos (`optifactory.integracion.revisi
 
 Ni la pérdida ni la recuperación crean una avería, una parada, un estado `DETENIDA` o un nuevo estado de línea o máquina. La recuperación tampoco vuelve vigente un estado operativo antiguo. La máquina y su último dato válido permanecen consultables.
 
+La recepción toma el bloqueo de la fuente **antes** de fijar `recibido_en`, y lo conserva durante la validación, el guardado del mensaje y la actualización de comunicación. El detector también obtiene su hora de evaluación después de adquirir ese mismo bloqueo. Si el detector se adelanta al procesamiento de una recepción, la recuperación usa una hora posterior a la pérdida; no reutiliza una hora capturada antes de esperar por la fuente. Los mensajes inválidos se conservan como rechazados y no generan recuperación.
+
 ## Consulta y pantalla
 
 ```http
@@ -25,5 +27,7 @@ La pantalla `/integracion/` presenta la vigencia, el último recibo y el histori
 ## Verificación
 
 `ComunicacionFuenteTests` comprueba `SIN_DATOS`, recepción válida, umbral específico de fuente, pérdida sin duplicados, rechazo sin recuperación, recuperación válida, conservación de estados operativos y acceso autorizado. El detector se ejecuta en la prueba para verificar la transición programada. Usa `OPTIFACTORY_HU23_TEST_DB_URL` para PostgreSQL local o Testcontainers si no se define.
+
+La regresión de concurrencia pausa una recepción, deja que el detector registre la pérdida y luego reanuda el mensaje. Verifica que `RECUPERACION.ocurrido_en >= PERDIDA.ocurrido_en`, que la recuperación coincida con la recepción persistida y que aparezca primero en el historial. Esta prueba falla con la captura de hora anterior al bloqueo.
 
 Para comprobar las regresiones relacionadas, ejecutar `ComunicacionFuenteTests`, `IntegracionSimuladaTests` y `MonitoreoLineaTests` sobre la misma base de pruebas. La pantalla de integración se sirve en `/integracion/`.

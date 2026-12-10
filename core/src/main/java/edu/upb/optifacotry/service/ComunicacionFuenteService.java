@@ -15,6 +15,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -44,7 +45,14 @@ public class ComunicacionFuenteService {
         this.silencioPredeterminado = BigDecimal.valueOf(silencioPredeterminado);
     }
 
-    /** Se ejecuta dentro de la transacción que guarda el mensaje válido. */
+    /** El bloqueo se conserva hasta que termina la transacción que guarda el mensaje. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Instant iniciarRecepcion(UUID fuenteId) {
+        bloquear(fuenteId);
+        return Instant.now();
+    }
+
+    /** Usa la hora obtenida por iniciarRecepcion dentro de la misma transacción. */
     @Transactional
     public void registrarValida(UUID fuenteId, Instant recibidoEn) {
         FuenteIntegracion fuente = bloquear(fuenteId);
@@ -65,8 +73,9 @@ public class ComunicacionFuenteService {
 
     /** Registra la transición una sola vez, aun con revisiones concurrentes. */
     @Transactional
-    public void evaluar(UUID fuenteId, Instant ahora) {
+    public void evaluar(UUID fuenteId) {
         FuenteIntegracion fuente = bloquear(fuenteId);
+        Instant ahora = Instant.now();
         Instant ultima = fuente.getUltimaComunicacionValida();
         if (ultima == null || "NO_ACTUALIZADA".equals(fuente.getEstado())) return;
         BigDecimal limite = limite(fuenteId);

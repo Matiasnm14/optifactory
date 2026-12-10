@@ -78,12 +78,12 @@ public class IntegracionSimuladaService {
         dato = new DatoSimuladoRequestDto(dato.fuenteId(), dato.maquinaId(),
                 limpiar(dato.identificadorExterno()), limpiar(dato.variable()), dato.valor(),
                 limpiar(dato.unidad()), limpiar(dato.estado()), dato.origenEn(), usaLista ? observaciones : null);
-        Instant recibido = Instant.now();
         Maquina maquina = dato.maquinaId() == null ? null : maquinas.findById(dato.maquinaId()).orElse(null);
         FuenteIntegracion fuente = dato.fuenteId() == null ? null : fuentes.findById(dato.fuenteId()).orElse(null);
         if (maquina != null) {
             verificarArea(maquina);
         }
+        Instant recibido = fuente == null ? Instant.now() : comunicacion.iniciarRecepcion(fuente.getId());
         String error = validar(dato, observaciones, fuente, maquina, recibido);
         MensajeRecibido mensaje = new MensajeRecibido();
         mensaje.setFuente(fuente);

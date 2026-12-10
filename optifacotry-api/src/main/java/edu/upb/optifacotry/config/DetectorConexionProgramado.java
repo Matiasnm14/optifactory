@@ -7,8 +7,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
-import java.time.Instant;
-
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @ConditionalOnProperty(name = "optifactory.integracion.monitor-activo", havingValue = "true", matchIfMissing = true)
@@ -25,7 +23,7 @@ public class DetectorConexionProgramado {
             fixedDelayString = "${optifactory.integracion.revision-ms:10000}")
     public void revisar() {
         for (var id : fuentes.fuentesConComunicacion()) {
-            comunicacion.evaluar(id, Instant.now());
+            comunicacion.evaluar(id);
         }
     }
 }
