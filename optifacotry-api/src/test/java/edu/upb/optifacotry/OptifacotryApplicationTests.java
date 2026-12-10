@@ -135,6 +135,272 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraTrabajoYRepuestosConAlcanceIdempotenciaYReversion() throws Exception {
+		String area = altaArea("Área de trabajo de intervención");
+		String ajena = altaArea("Área ajena de trabajo");
+		var responsable = usuarioDeArea("trabajo-resp-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "trabajo-tecnico-" + UUID.randomUUID();
+		String cuenta = altaUsuario(identidad, area, true);
+		asignarRol(cuenta, "MANTENIMIENTO");
+		var tecnico = user(identidad);
+		var otro = usuarioDeArea("trabajo-ajeno-" + UUID.randomUUID(), ajena, "MANTENIMIENTO");
+		var sinRol = usuarioDeArea("trabajo-personal-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea trabajo","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("TRA-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String solicitud = altaComo("solicitudes-mantenimiento", """
+				{"maquinaId":"%s","descripcion":"Anomalía"}
+				""".formatted(maquina), tecnico).path("id").asText();
+		UUID persona = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)",
+				persona, "Técnica", UUID.fromString(area));
+		String intervencion = altaComo("intervenciones", """
+				{"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2026-12-20T10:00:00Z"}
+				""".formatted(maquina, solicitud, persona), tecnico).path("id").asText();
+		String rutaEstado = "/api/v1/intervenciones/" + intervencion + "/";
+		String completar = "{\"verificacion\":\"Prueba de funcionamiento\",\"resultado\":\"Correcto\"}";
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true}
+				""".formatted("REP-" + UUID.randomUUID())).path("id").asText();
+		String clave = UUID.randomUUID().toString();
+		String datos = """
+				{"claveOperacion":"%s","diagnostico":"  Desgaste  ","actividades":" Cambio de pieza ",
+				"repuestos":[{"articuloId":"%s","cantidad":2}]}
+				""".formatted(clave, articulo);
+		String ruta = "/api/v1/intervenciones/" + intervencion + "/trabajos";
+		mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(ruta).with(otro).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isNotFound());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("\"cantidad\":2", "\"cantidad\":0"))).andExpect(status().isBadRequest());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isConflict());
+		jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion ADD CONSTRAINT prueba_rechazar_repuesto CHECK (cantidad <> 2) NOT VALID");
+		try {
+			mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM trabajos_intervencion WHERE intervencion_id = ?", Long.class,
+					UUID.fromString(intervencion))).isZero();
+			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isEqualTo("ASIGNADA");
+		} finally {
+			jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion DROP CONSTRAINT prueba_rechazar_repuesto");
+		}
+		String respuesta = mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.diagnostico").value("Desgaste"))
+				.andExpect(jsonPath("$.responsableId").value(cuenta))
+				.andExpect(jsonPath("$.repuestos[0].unidad").value("unidad"))
+				.andReturn().getResponse().getContentAsString();
+		String trabajo = jsonMapper.readTree(respuesta).path("id").asText();
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(trabajo));
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("Desgaste", "Otra causa"))).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+				UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_estados_intervencion WHERE intervencion_id = ?
+				AND estado_anterior = 'ASIGNADA' AND estado_nuevo = 'EN_CURSO' AND responsable_id = ?
+				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?", Long.class,
+				UUID.fromString(intervencion))).isZero();
+        String segundoDatos = datos.replace(clave, UUID.randomUUID().toString())
+                .replace("\"repuestos\":[{\"articuloId\":\"" + articulo + "\",\"cantidad\":2}]", "\"repuestos\":[]");
+        String segundoRespuesta = mvc.perform(post(ruta).with(tecnico).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(segundoDatos)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String segundoTrabajo = jsonMapper.readTree(segundoRespuesta).path("id").asText();
+        String listaRespuesta = mvc.perform(get(ruta).with(tecnico)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(2)).andReturn().getResponse().getContentAsString();
+        JsonNode listaTrabajos = jsonMapper.readTree(listaRespuesta).path("content");
+        assertThat(StreamSupport.stream(listaTrabajos.spliterator(), false)
+                .filter(t -> t.path("id").asText().equals(trabajo)).findFirst().orElseThrow().path("repuestos").size()).isEqualTo(1);
+        assertThat(StreamSupport.stream(listaTrabajos.spliterator(), false)
+                .filter(t -> t.path("id").asText().equals(segundoTrabajo)).findFirst().orElseThrow().path("repuestos").size()).isZero();
+		mvc.perform(get(ruta).with(otro)).andExpect(status().isNotFound());
+		mvc.perform(post(rutaEstado + "completar").with(sinRol).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isForbidden());
+		mvc.perform(post(rutaEstado + "completar").with(otro).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isNotFound());
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"verificacion\":\"  \",\"resultado\":\"Correcto\"}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(rutaEstado + "esperar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoNuevo").value("EN_ESPERA"));
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		mvc.perform(post(rutaEstado + "reanudar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoNuevo").value("EN_CURSO"));
+		jdbc.execute("""
+				ALTER TABLE historial_estados_intervencion ADD CONSTRAINT prueba_rechazar_completada
+				CHECK (estado_nuevo <> 'COMPLETADA' OR intervencion_id <> '%s'::uuid) NOT VALID
+				""".formatted(intervencion));
+		try {
+			mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
+			assertThat(jdbc.queryForObject("SELECT resultado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isNull();
+		} finally {
+			jdbc.execute("ALTER TABLE historial_estados_intervencion DROP CONSTRAINT prueba_rechazar_completada");
+		}
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoAnterior").value("EN_CURSO"))
+				.andExpect(jsonPath("$.estadoNuevo").value("COMPLETADA"))
+				.andExpect(jsonPath("$.resultado").value("Correcto"))
+				.andExpect(jsonPath("$.responsableId").value(cuenta));
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/intervenciones/{id}", intervencion).with(tecnico).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2026-12-20T10:00:00Z"}
+                        """.formatted(persona))).andExpect(status().isConflict());
+		mvc.perform(get(rutaEstado + "historial-estados").with(tecnico))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(6));
+		mvc.perform(get(rutaEstado + "historial-estados").with(otro)).andExpect(status().isNotFound());
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_estados_intervencion WHERE intervencion_id = ?
+				AND estado_nuevo IN ('EN_ESPERA', 'EN_CURSO', 'COMPLETADA')
+				AND responsable_id = ? AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(4);
+		assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class,
+				UUID.fromString(maquina))).isTrue();
+	}
+
+	@Test
+	void creaYAsignaIntervencionConHistorialYProtegeLasRelaciones() throws Exception {
+		String area = altaArea("Área de asignación de intervención");
+		String areaAjena = altaArea("Área ajena de intervención");
+		String identidad = "asignador-" + UUID.randomUUID();
+		String actor = altaUsuario(identidad, area, true);
+		asignarRol(actor, "MANTENIMIENTO");
+		var mantenimiento = user(identidad);
+		var responsable = usuarioDeArea("responsable-asignacion-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		var ajeno = usuarioDeArea("ajeno-asignacion-" + UUID.randomUUID(), areaAjena, "MANTENIMIENTO");
+		var sinRol = usuarioDeArea("personal-asignacion-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea de intervención","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("INT-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String otraMaquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Otro equipo","lineaId":"%s","activo":true}
+				""".formatted("INT-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		UUID tecnico = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)", tecnico, "Técnica", UUID.fromString(area));
+		UUID tecnicoInactivo = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, false)", tecnicoInactivo, "Inactivo", UUID.fromString(area));
+		UUID tecnicoSinArea = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, activo) VALUES (?, ?, true)", tecnicoSinArea, "Sin área");
+		UUID solicitud = UUID.randomUUID();
+		jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, descripcion) VALUES (?, ?, ?)", solicitud, UUID.fromString(maquina), "Anomalía");
+		String datos = """
+				{"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":" Alta ","fechaObjetivo":"2026-12-15T10:00:00Z"}
+				""".formatted(maquina, solicitud, tecnico);
+        enviarAlta("intervenciones", datos.replace(maquina, UUID.randomUUID().toString()), mantenimiento).andExpect(status().isConflict());
+        enviarAlta("intervenciones", datos.replace(solicitud.toString(), UUID.randomUUID().toString()), mantenimiento).andExpect(status().isConflict());
+        enviarAlta("intervenciones", datos.replace(tecnico.toString(), UUID.randomUUID().toString()), mantenimiento).andExpect(status().isConflict());
+		enviarAlta("intervenciones", datos, ajeno).andExpect(status().isForbidden());
+		enviarAlta("intervenciones", datos, sinRol).andExpect(status().isForbidden());
+		enviarAlta("intervenciones", datos.replace(tecnico.toString(), tecnicoInactivo.toString()), mantenimiento)
+				.andExpect(status().isBadRequest());
+		enviarAlta("intervenciones", datos.replace(tecnico.toString(), tecnicoSinArea.toString()), mantenimiento)
+				.andExpect(status().isForbidden());
+		enviarAlta("intervenciones", datos.replace(maquina, otraMaquina), mantenimiento).andExpect(status().isBadRequest());
+		enviarAlta("intervenciones", datos.replace(" Alta ", "  "), mantenimiento).andExpect(status().isBadRequest());
+		enviarAlta("intervenciones", datos.replace("\"prioridad\":", "\"estado\":\"COMPLETADA\",\"prioridad\":"), mantenimiento)
+				.andExpect(status().isBadRequest());
+		JsonNode creada = altaComo("intervenciones", datos, mantenimiento);
+		String id = creada.path("id").asText();
+		assertThat(creada.path("estado").asText()).isEqualTo("ASIGNADA");
+		assertThat(creada.path("prioridad").asText()).isEqualTo("Alta");
+		mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.replace(maquina, otraMaquina)
+						.replace("\"prioridad\":", "\"estado\":\"ASIGNADA\",\"prioridad\":")))
+				.andExpect(status().isBadRequest());
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_estados_intervencion
+				WHERE intervencion_id = ? AND responsable_id = ? AND cambiado_en IS NOT NULL
+				AND ((estado_anterior IS NULL AND estado_nuevo = 'PENDIENTE')
+				OR (estado_anterior = 'PENDIENTE' AND estado_nuevo = 'ASIGNADA'))
+				""", Long.class, UUID.fromString(id), UUID.fromString(actor))).isEqualTo(2);
+		mvc.perform(get("/api/v1/intervenciones/{id}/historial-estados", id).with(mantenimiento))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].estadoNuevo").value("ASIGNADA"))
+                .andExpect(jsonPath("$.content[1].estadoNuevo").value("PENDIENTE"));
+        UUID nuevoTecnico = UUID.randomUUID();
+        jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)", nuevoTecnico, "Nuevo técnico", UUID.fromString(area));
+        String asignacion = """
+                {"tecnicoId":"%s","prioridad":"URGENTE","fechaObjetivo":"2026-12-20T10:00:00Z"}
+                """.formatted(nuevoTecnico);
+        mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(asignacion))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.tecnicoId").value(nuevoTecnico.toString()));
+        mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(asignacion)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM auditoria_cambios WHERE registro_id = ? AND accion = 'ACTUALIZAR_ASIGNACION'
+                AND usuario_id = ? AND valores_anteriores->>'tecnicoId' = ? AND valores_nuevos->>'tecnicoId' = ?
+                """, Long.class, UUID.fromString(id), UUID.fromString(actor), tecnico.toString(), nuevoTecnico.toString())).isEqualTo(1);
+        mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(asignacion.replace(nuevoTecnico.toString(), UUID.randomUUID().toString())))
+                .andExpect(status().isConflict());
+        jdbc.execute("""
+                ALTER TABLE auditoria_cambios ADD CONSTRAINT prueba_fallo_auditoria_intervencion
+                CHECK (registro_id <> '%s'::uuid OR accion <> 'ACTUALIZAR_ASIGNACION') NOT VALID
+                """.formatted(id));
+        try {
+            mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON).content(asignacion.replace("URGENTE", "BAJA")))
+                    .andExpect(status().isBadRequest());
+            assertThat(jdbc.queryForObject("SELECT prioridad FROM intervenciones WHERE id = ?", String.class,
+                    UUID.fromString(id))).isEqualTo("URGENTE");
+        } finally {
+            jdbc.execute("ALTER TABLE auditoria_cambios DROP CONSTRAINT prueba_fallo_auditoria_intervencion");
+        }
+        mvc.perform(delete("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf()))
+                .andExpect(status().isMethodNotAllowed());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM historial_estados_intervencion WHERE intervencion_id = ?", Long.class,
+                UUID.fromString(id))).isEqualTo(2);
+		Long antes = jdbc.queryForObject("SELECT count(*) FROM intervenciones WHERE solicitud_id = ?", Long.class, solicitud);
+		jdbc.execute("""
+				ALTER TABLE historial_estados_intervencion ADD CONSTRAINT prueba_fallo_asignacion
+				CHECK (responsable_id <> '%s'::uuid OR estado_nuevo <> 'ASIGNADA') NOT VALID
+				""".formatted(actor));
+		try {
+			enviarAlta("intervenciones", datos, mantenimiento).andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM intervenciones WHERE solicitud_id = ?", Long.class, solicitud))
+					.isEqualTo(antes);
+		} finally {
+			jdbc.execute("ALTER TABLE historial_estados_intervencion DROP CONSTRAINT prueba_fallo_asignacion");
+		}
+		mvc.perform(put("/api/v1/intervenciones/{id}", id).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("\"prioridad\":", "\"estado\":\"COMPLETADA\",\"prioridad\":")))
+				.andExpect(status().isBadRequest());
+		assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class, UUID.fromString(id)))
+				.isEqualTo("ASIGNADA");
+		UUID historia = jdbc.queryForObject("""
+				SELECT id FROM historial_estados_intervencion WHERE intervencion_id = ? AND estado_nuevo = 'ASIGNADA'
+				""", UUID.class, UUID.fromString(id));
+		mvc.perform(get("/api/v1/historial-estados-intervencion/{id}", historia).with(mantenimiento))
+				.andExpect(status().isOk());
+		UUID tecnicoAjeno = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)", tecnicoAjeno, "Fuera", UUID.fromString(areaAjena));
+		jdbc.update("UPDATE intervenciones SET tecnico_id = ? WHERE id = ?", tecnicoAjeno, UUID.fromString(id));
+		mvc.perform(get("/api/v1/historial-estados-intervencion/{id}", historia).with(mantenimiento))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void bandejaFiltraPendientesPorAreaYReportesPorSolicitante() throws Exception {
 		String area = altaArea("Área de bandeja");
 		String otraArea = altaArea("Otra área de bandeja");
@@ -338,8 +604,10 @@ class OptifacotryApplicationTests {
 				{"maquinaId":"%s","solicitudId":"%s","estado":"PENDIENTE"}
 				""".formatted(maquina, solicitudAjena);
 		enviarAlta("intervenciones", intento, tecnico).andExpect(status().isForbidden());
-		mvc.perform(put("/api/v1/intervenciones/{id}", intervencionPropia).with(tecnico).with(csrf())
-				.contentType(MediaType.APPLICATION_JSON).content(intento)).andExpect(status().isForbidden());
+		mvc.perform(put("/api/v1/intervenciones/{id}", intervencionPropia).with(ajeno).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2026-12-20T10:00:00Z"}
+                        """.formatted(UUID.randomUUID()))).andExpect(status().isForbidden());
 		assertThat(jdbc.queryForObject("SELECT solicitud_id FROM intervenciones WHERE id = ?", UUID.class,
 				intervencionPropia)).isNull();
 	}
