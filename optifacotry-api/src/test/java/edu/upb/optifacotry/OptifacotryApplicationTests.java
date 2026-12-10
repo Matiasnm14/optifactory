@@ -3908,8 +3908,12 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.revision").value(1))
 				.andExpect(jsonPath("$.responsableId").isNotEmpty())
 				.andExpect(jsonPath("$.registradoEn").isNotEmpty());
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}/operacion-consolidacion", orden)
+				.with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"operacionOrdenId\":null}")).andExpect(status().isConflict());
 		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.estado").value("PARCIAL"))
+				.andExpect(jsonPath("$.operacionOrdenId").value(empaque))
 				.andExpect(jsonPath("$.procesadas").value(40))
 				.andExpect(jsonPath("$.pendientes").value(2))
 				.andExpect(jsonPath("$.aceptadasFaltantes").value(64));
@@ -4020,6 +4024,65 @@ class OptifacotryApplicationTests {
 						""".formatted(productoActual.path("codigo").asText()))).andExpect(status().isConflict());
 		mvc.perform(put("/api/v1/versiones-producto/{id}", version).with(supervisor).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"version\":1}")).andExpect(status().isConflict());
+	}
+
+	@Test
+	void confirmacionGlobalBloqueaAltasEnTodasLasOperacionesYPreservaReintentos() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea con resultado global confirmado"));
+		var actor = user("operador");
+		String empaque = configurarConsolidacionParaPrueba(orden, actor);
+		String version = jdbc.queryForObject("SELECT version_id FROM ordenes_produccion WHERE id = ?",
+				UUID.class, UUID.fromString(orden)).toString();
+		String corteProducto = altaOperacionProducto(version, "Corte antes del empaque", 2);
+		String corte = alta("operaciones-orden", """
+				{"ordenId":"%s","operacionProductoId":"%s","secuencia":2}
+				""".formatted(orden, corteProducto)).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para cerrar el acumulado","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
+
+		var parcial = datosReporteAvance(turno, 0, 30, 30, 0, false);
+		enviarReporteAvance(orden, parcial.toString(), actor).andExpect(status().isCreated());
+		String avance = datosAvance(corte, turno);
+		var original = alta("registros-produccion", avance);
+
+		var resultadoFinal = datosReporteAvance(turno, 1, 40, 40, 0, true);
+		enviarReporteAvance(orden, resultadoFinal.toString(), actor).andExpect(status().isCreated());
+		for (String operacion : List.of(corte, empaque)) {
+			enviarAlta("registros-produccion", datosAvance(operacion, turno), actor)
+					.andExpect(status().isConflict())
+					.andExpect(jsonPath("$.detail").value("La orden ya tiene un resultado global confirmado."));
+		}
+		assertThat(alta("registros-produccion", avance)).isEqualTo(original);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM registros_produccion WHERE operacion_orden_id IN (?, ?)",
+				Long.class, UUID.fromString(corte), UUID.fromString(empaque))).isEqualTo(1L);
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(actor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CONFIRMADO"))
+				.andExpect(jsonPath("$.procesadas").value(40));
+	}
+
+	@Test
+	void permiteRetirarLaConsolidacionYEliminarUnaOrdenSinReportes() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea con operación sin reportes"));
+		var supervisor = user("operador");
+		String operacion = configurarConsolidacionParaPrueba(orden, supervisor);
+		String ruta = "/api/v1/ordenes-produccion/{id}/operacion-consolidacion";
+
+		mvc.perform(put(ruta, orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.operacionOrdenId").value(operacion));
+		for (int intento = 0; intento < 2; intento++) {
+			mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+					.content("{\"operacionOrdenId\":null}")).andExpect(status().isNoContent());
+		}
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("SIN_OPERACION"));
+		mvc.perform(delete("/api/v1/operaciones-orden/{id}", operacion).with(supervisor).with(csrf()))
+				.andExpect(status().isNoContent());
+		mvc.perform(delete("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf()))
+				.andExpect(status().isNoContent());
 	}
 
 	private String configurarConsolidacionParaPrueba(String orden, RequestPostProcessor supervisor) throws Exception {

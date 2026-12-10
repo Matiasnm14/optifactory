@@ -1,8 +1,9 @@
 package edu.upb.optifacotry.repository.dto.request;
 
-import jakarta.validation.constraints.NotNull;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.UUID;
 
-public record OperacionConsolidacionRequestDto(@NotNull UUID operacionOrdenId) {
+public record OperacionConsolidacionRequestDto(
+        @JsonProperty(value = "operacionOrdenId", required = true) UUID operacionOrdenId) {
 }

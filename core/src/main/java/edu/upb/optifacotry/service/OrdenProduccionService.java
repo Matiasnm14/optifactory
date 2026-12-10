@@ -219,14 +219,13 @@ public class OrdenProduccionService {
             throw new ResourceNotFoundException(id);
         }
         // Mismo orden de bloqueo que en el alta de avances: primero la operación, después la orden.
-        var operacion = entidades.bloquear(OperacionOrden.class, operacionId);
+        var operacion = operacionId == null ? null : entidades.bloquear(OperacionOrden.class, operacionId);
         var orden = entidades.bloquear(OrdenProduccion.class, id);
         verificarArea(permisos.actorActual().areas(), entidades.id(orden.getArea()));
-        if (!id.equals(entidades.id(operacion.getOrden()))) {
+        if (operacion != null && !id.equals(entidades.id(operacion.getOrden()))) {
             throw new InvalidRequestException("La operación de consolidación debe pertenecer a la orden.");
         }
-        UUID actual = orden.getOperacionConsolidacionId();
-        if (operacionId.equals(actual)) {
+        if (Objects.equals(operacionId, orden.getOperacionConsolidacionId())) {
             return;
         }
         if (reportes.existsByOrdenId(id)) {
