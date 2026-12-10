@@ -9,5 +9,7 @@ import java.util.UUID;
 
 public interface OperacionProductoRepository extends JpaRepository<OperacionProducto, UUID> {
 
+    boolean existsByVersion_Id(UUID versionId);
+
     Page<OperacionProducto> findByVersion_Id(UUID versionId, Pageable pageable);
 }
