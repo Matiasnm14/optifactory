@@ -82,13 +82,34 @@ public class MovimientoInventarioService {
         movimiento.setCantidad(request.cantidad());
         aplicarContexto(request, tipo, movimiento, actor.areas());
         verificarAmbito(movimiento, actor.areas());
-        validarExistencias(tipo, movimiento);
         movimiento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
-        movimiento.setRegistradoEn(Instant.now());
         movimiento.setClaveOperacion(request.claveOperacion());
+        var anterior = repository.findByClaveOperacion(request.claveOperacion());
+        if (anterior.isPresent()) {
+            return responderReintento(anterior.get(), movimiento);
+        }
+        validarExistencias(tipo, movimiento);
+        movimiento.setRegistradoEn(Instant.now());
         var guardado = repository.saveAndFlush(movimiento);
         entidades.refrescar(guardado);
         return toResponse(guardado);
+    }
+
+    private MovimientoInventarioResponseDto responderReintento(MovimientoInventario anterior,
+                                                               MovimientoInventario solicitado) {
+        if (!Objects.equals(anterior.getTipo(), solicitado.getTipo())
+                || !Objects.equals(entidades.id(anterior.getResponsable()), entidades.id(solicitado.getResponsable()))
+                || !Objects.equals(entidades.id(anterior.getArticulo()), entidades.id(solicitado.getArticulo()))
+                || !Objects.equals(entidades.id(anterior.getAlmacen()), entidades.id(solicitado.getAlmacen()))
+                || !Objects.equals(entidades.id(anterior.getLote()), entidades.id(solicitado.getLote()))
+                || !Objects.equals(entidades.id(anterior.getOperacionOrden()), entidades.id(solicitado.getOperacionOrden()))
+                || !Objects.equals(entidades.id(anterior.getIntervencion()), entidades.id(solicitado.getIntervencion()))
+                || !Objects.equals(entidades.id(anterior.getMovimientoOrigen()), entidades.id(solicitado.getMovimientoOrigen()))
+                || anterior.getDetalleRecepcion() != null || anterior.getCantidad() == null
+                || anterior.getCantidad().compareTo(solicitado.getCantidad()) != 0) {
+            throw new ConflictException("La clave de operación ya está en uso.");
+        }
+        return toResponse(anterior);
     }
 
     private void validarCantidad(BigDecimal cantidad) {

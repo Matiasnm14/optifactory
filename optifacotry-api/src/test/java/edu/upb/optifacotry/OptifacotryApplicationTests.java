@@ -4354,6 +4354,69 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void contabilizaMovimientosUnaVezYLimitaLasSalidasYDevoluciones() throws Exception {
+		var inventario = usuarioDeArea("inventario-movimientos", altaArea("Área de movimientos"), "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, codigo, activo, requiere_lote) VALUES (?, ?, true, true)",
+				articulo, "MOV-" + articulo);
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Principal', true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, codigo) VALUES (?, ?, 'A')", lote, articulo);
+		String recurso = "movimientos-inventario";
+		String entrada = datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID());
+		var recibida = altaComo(recurso, entrada, inventario);
+		assertThat(altaComo(recurso, entrada, inventario)).isEqualTo(recibida);
+		enviarAlta(recurso, entrada.replace("\"cantidad\":100", "\"cantidad\":101"), inventario)
+				.andExpect(status().isConflict());
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 0, UUID.randomUUID()), inventario)
+				.andExpect(status().isBadRequest());
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, ?, 20, 'ACTIVA')", UUID.randomUUID(), articulo, almacen, lote);
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, almacen_id, cantidad) VALUES (?, ?, ?, 10)",
+				UUID.randomUUID(), lote, almacen);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 71, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		String salida = datosMovimiento("SALIDA", articulo, almacen, lote, 70, UUID.randomUUID());
+		var entregada = altaComo(recurso, salida, inventario);
+		assertThat(altaComo(recurso, salida, inventario)).isEqualTo(entregada);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		String origen = entregada.path("id").asText();
+		String devolucion = agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 70, UUID.randomUUID()),
+				"movimientoOrigenId", origen);
+		var devuelta = altaComo(recurso, devolucion, inventario);
+		assertThat(altaComo(recurso, devolucion, inventario)).isEqualTo(devuelta);
+		enviarAlta(recurso, agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 1, UUID.randomUUID()),
+				"movimientoOrigenId", origen), inventario).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/" + recurso + "/{id}", devuelta.path("id").asText()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.movimientoOrigenId").value(origen));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ?",
+				Long.class, articulo)).isEqualTo(3L);
+
+		var barrera = new CyclicBarrier(2);
+		String salidaConcurrente = datosMovimiento("SALIDA", articulo, almacen, lote, 40, UUID.randomUUID());
+		java.util.concurrent.Callable<String> enviar = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return altaComo(recurso, salidaConcurrente, inventario).path("id").asText();
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var primero = ejecutor.submit(enviar);
+			var segundo = ejecutor.submit(enviar);
+			assertThat(primero.get(15, TimeUnit.SECONDS)).isEqualTo(segundo.get(15, TimeUnit.SECONDS));
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ?",
+				Long.class, articulo)).isEqualTo(4L);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 31, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+	}
+
+	private static String datosMovimiento(String tipo, UUID articulo, UUID almacen, UUID lote,
+	                                     int cantidad, UUID clave) {
+		return """
+				{"tipo":"%s","articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":%s,"claveOperacion":"%s"}
+				""".formatted(tipo, articulo, almacen, lote, cantidad, clave);
+	}
+
+	@Test
 	void recuperaPorcionesYReintentosDesdeElLoteYProtegeElResultadoFinal() throws Exception {
 		var actor = user("operador");
 		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de trazabilidad de porciones"));

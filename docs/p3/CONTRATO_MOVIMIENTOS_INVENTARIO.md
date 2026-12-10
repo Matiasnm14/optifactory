@@ -17,3 +17,9 @@ Los almacenes carecen de asociación a áreas. Los movimientos generales se cons
 El alta serializa los movimientos por artículo. Se verifica el saldo del almacén y lote, las reservas vigentes y los bloqueos de calidad. Cuando el cruce entre reservas y bloqueos sea desconocido, se autoriza solo la cantidad que estaría cubierta incluso si ambos grupos fueran disjuntos. Esa cota es para decidir una salida. El saldo exacto de la #50 sigue sin verificar en ese caso.
 
 Una reserva sin lote se tiene en cuenta como restricción al validar una salida del artículo en ese almacén. La salida ordinaria utiliza el saldo libre. Consumir contra una reserva requiere integrar su liberación o consumo con el movimiento en la misma transacción. Para los bloqueos, solo la disposición de liberación reduce la restricción. Los futuros flujos de reserva, calidad y recepción deben compartir la coordinación por artículo cuando actualicen las cantidades utilizadas en esta validación.
+
+## Contabilización e historial (#57)
+
+El historial de movimientos es la fuente del saldo físico. Una entrada o devolución suma y una salida resta. El alta inserta una sola fila y la validación de saldo ocurre dentro de la misma transacción. Los movimientos permanecen disponibles mediante el listado y el detalle de la API. La edición y el borrado están deshabilitados.
+
+Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recibe el identificador y la fecha originales aunque el saldo haya cambiado. Si cambia el artículo, cantidad, almacén, lote, tipo o referencias, la API devuelve conflicto. PostgreSQL asegura que una clave solo se guarde una vez.
