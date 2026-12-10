@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -27,17 +28,19 @@ public class LineaService {
     private final LineaRepository repository;
     private final OrdenProduccionRepository ordenes;
     private final RegistroProduccionRepository registros;
+    private final ReporteAvanceOrdenRepository reportes;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
     private final JsonMapper json;
 
     public LineaService(LineaRepository repository, OrdenProduccionRepository ordenes,
-                         RegistroProduccionRepository registros, PermisosService permisos,
+                         RegistroProduccionRepository registros, ReporteAvanceOrdenRepository reportes, PermisosService permisos,
                          EntidadesJpa entidades, AuditoriaCambioService auditoria, JsonMapper json) {
         this.repository = repository;
         this.ordenes = ordenes;
         this.registros = registros;
+        this.reportes = reportes;
         this.permisos = permisos;
         this.entidades = entidades;
         this.auditoria = auditoria;
@@ -85,7 +88,7 @@ public class LineaService {
         UUID areaSolicitada = request.areaId();
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(areaSolicitada));
         if (!anterior.areaId().equals(areaSolicitada)
-                && (ordenes.existsByLinea_Id(id) || registros.existsByLinea_Id(id))) {
+                && (ordenes.existsByLinea_Id(id) || registros.existsByLinea_Id(id) || reportes.existsByLineaId(id))) {
             throw new ConflictException("No se puede cambiar el área de una línea con órdenes o avances registrados.");
         }
         applyRequest(request, entidad);

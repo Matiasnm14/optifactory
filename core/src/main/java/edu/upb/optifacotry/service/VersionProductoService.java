@@ -5,7 +5,6 @@ import edu.upb.optifacotry.repository.dto.response.VersionProductoResponseDto;
 import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
-import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.repository.repos.VersionProductoRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -22,14 +21,14 @@ import java.util.UUID;
 public class VersionProductoService {
 
     private final VersionProductoRepository repository;
-    private final RegistroProduccionRepository registros;
+    private final CatalogoAvanceProduccion catalogo;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public VersionProductoService(VersionProductoRepository repository, RegistroProduccionRepository registros,
+    public VersionProductoService(VersionProductoRepository repository, CatalogoAvanceProduccion catalogo,
                                   EntidadesJpa entidades, AuditoriaCambioService auditoria) {
         this.repository = repository;
-        this.registros = registros;
+        this.catalogo = catalogo;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -65,7 +64,7 @@ public class VersionProductoService {
         VersionProducto entidad = entidades.bloquear(VersionProducto.class, id);
         var anterior = toResponse(entidad);
         if (!Objects.equals(anterior.productoId(), request.productoId())
-                && registros.existsByOperacionOrden_Orden_Version_Id(id)) {
+                && catalogo.hayAvancesDeVersion(id)) {
             throw new ConflictException("No se puede cambiar el producto de una versión con avances de producción.");
         }
         applyRequest(request, entidad);
