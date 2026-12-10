@@ -160,6 +160,10 @@ class OptifacotryApplicationTests {
 		String intervencion = altaComo("intervenciones", """
 				{"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2026-12-20T10:00:00Z"}
 				""".formatted(maquina, solicitud, persona), tecnico).path("id").asText();
+		String rutaEstado = "/api/v1/intervenciones/" + intervencion + "/";
+		String completar = "{\"verificacion\":\"Prueba de funcionamiento\",\"resultado\":\"Correcto\"}";
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
 		String articulo = alta("articulos", """
 				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true}
 				""".formatted("REP-" + UUID.randomUUID())).path("id").asText();
@@ -209,6 +213,51 @@ class OptifacotryApplicationTests {
 		mvc.perform(get(ruta).with(tecnico)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.page.totalElements").value(1));
 		mvc.perform(get(ruta).with(otro)).andExpect(status().isNotFound());
+		mvc.perform(post(rutaEstado + "completar").with(sinRol).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isForbidden());
+		mvc.perform(post(rutaEstado + "completar").with(otro).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isNotFound());
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"verificacion\":\"  \",\"resultado\":\"Correcto\"}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(rutaEstado + "esperar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoNuevo").value("EN_ESPERA"));
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		mvc.perform(post(rutaEstado + "reanudar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoNuevo").value("EN_CURSO"));
+		jdbc.execute("""
+				ALTER TABLE historial_estados_intervencion ADD CONSTRAINT prueba_rechazar_completada
+				CHECK (estado_nuevo <> 'COMPLETADA' OR intervencion_id <> '%s'::uuid) NOT VALID
+				""".formatted(intervencion));
+		try {
+			mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
+			assertThat(jdbc.queryForObject("SELECT resultado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isNull();
+		} finally {
+			jdbc.execute("ALTER TABLE historial_estados_intervencion DROP CONSTRAINT prueba_rechazar_completada");
+		}
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoAnterior").value("EN_CURSO"))
+				.andExpect(jsonPath("$.estadoNuevo").value("COMPLETADA"))
+				.andExpect(jsonPath("$.resultado").value("Correcto"))
+				.andExpect(jsonPath("$.responsableId").value(cuenta));
+		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
+		mvc.perform(get(rutaEstado + "historial-estados").with(tecnico))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(6));
+		mvc.perform(get(rutaEstado + "historial-estados").with(otro)).andExpect(status().isNotFound());
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_estados_intervencion WHERE intervencion_id = ?
+				AND estado_nuevo IN ('EN_ESPERA', 'EN_CURSO', 'COMPLETADA')
+				AND responsable_id = ? AND cambiado_en IS NOT NULL
+				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(4);
+		assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class,
+				UUID.fromString(maquina))).isTrue();
 	}
 
 	@Test

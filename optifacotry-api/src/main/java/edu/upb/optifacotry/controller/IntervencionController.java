@@ -4,8 +4,12 @@ import edu.upb.optifacotry.repository.dto.request.IntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.IntervencionResponseDto;
 import edu.upb.optifacotry.repository.dto.request.TrabajoIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.TrabajoIntervencionResponseDto;
+import edu.upb.optifacotry.repository.dto.request.CompletarIntervencionRequestDto;
+import edu.upb.optifacotry.repository.dto.response.CambioEstadoIntervencionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.HistorialEstadoIntervencionResponseDto;
 import edu.upb.optifacotry.service.IntervencionService;
 import edu.upb.optifacotry.service.TrabajoIntervencionService;
+import edu.upb.optifacotry.service.CambioEstadoIntervencionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -33,10 +37,35 @@ public class IntervencionController {
 
     private final IntervencionService service;
     private final TrabajoIntervencionService trabajos;
+    private final CambioEstadoIntervencionService cambios;
 
-    public IntervencionController(IntervencionService service, TrabajoIntervencionService trabajos) {
+    public IntervencionController(IntervencionService service, TrabajoIntervencionService trabajos,
+                                  CambioEstadoIntervencionService cambios) {
         this.service = service;
         this.trabajos = trabajos;
+        this.cambios = cambios;
+    }
+
+    @PostMapping("/{id}/esperar")
+    public CambioEstadoIntervencionResponseDto esperar(@PathVariable UUID id) {
+        return cambios.esperar(id);
+    }
+
+    @PostMapping("/{id}/reanudar")
+    public CambioEstadoIntervencionResponseDto reanudar(@PathVariable UUID id) {
+        return cambios.reanudar(id);
+    }
+
+    @PostMapping("/{id}/completar")
+    public CambioEstadoIntervencionResponseDto completar(@PathVariable UUID id,
+            @Valid @RequestBody CompletarIntervencionRequestDto request) {
+        return cambios.completar(id, request);
+    }
+
+    @GetMapping("/{id}/historial-estados")
+    public PagedModel<HistorialEstadoIntervencionResponseDto> historialEstados(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = "cambiadoEn", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(cambios.historial(id, pageable));
     }
 
     @PostMapping("/{id}/trabajos")

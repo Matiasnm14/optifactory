@@ -36,13 +36,13 @@ Una transición al mismo estado o a otro estado no indicado se rechaza. `COMPLET
 
 ## Alcance de esta definición
 
-El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas para que las operaciones posteriores reutilicen el mismo contrato. La issue #37 implementa el alta asignada y registra sus dos estados iniciales. La #38 registra trabajo e inicia la intervención. La verificación y la finalización corresponden a #39. Antes de aplicar restricciones a registros existentes, se debe revisar cómo tratar valores históricos nulos o distintos a estos códigos.
+El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas. La issue #37 implementa el alta asignada y registra sus dos estados iniciales; la #38 registra trabajo e inicia la intervención; la #39 incorpora la verificación, el resultado y las transiciones posteriores. Los registros históricos con estados nulos o distintos de estos códigos no se convierten automáticamente.
 
 ## Alta y asignación
 
 `POST /api/v1/intervenciones` requiere `maquinaId`, `solicitudId`, `tecnicoId`, `prioridad` y `fechaObjetivo`. El técnico debe estar activo y ser visible en las áreas del usuario; la máquina también debe ser visible y corresponder a la máquina de la solicitud o de su parada. Si ambas relaciones existen, las dos deben corresponder. Los roles `MANTENIMIENTO` y `RESPONSABLE_MANTENIMIENTO` pueden realizar el alta dentro de su alcance.
 
-El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa: permite ajustar los datos de asignación dentro del alcance, pero no modifica el estado ni los datos de trabajo; para preservar esos valores deben incluirse como están registrados. Los flujos de trabajo y de cierre se implementarán en las issues correspondientes.
+El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa: permite ajustar los datos de asignación dentro del alcance, pero no modifica el estado ni los datos de trabajo; para preservar esos valores deben incluirse como están registrados.
 
 ## Registro del trabajo
 
@@ -50,4 +50,12 @@ El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE`
 
 Cada petición incluye una `claveOperacion` UUID elegida por el cliente. Repetir la misma clave y los mismos datos devuelve el trabajo anterior; reutilizarla con datos distintos produce un conflicto. El primer trabajo cambia una intervención `ASIGNADA` a `EN_CURSO` y registra el responsable y la fecha de la transición. Se permiten nuevos registros mientras está `EN_CURSO`. La intervención conserva el diagnóstico y las actividades del registro más reciente, y el historial conserva los anteriores.
 
-Los repuestos registrados describen lo utilizado en el trabajo. No descuentan existencias ni generan movimientos de inventario: la contabilización pertenece a [#57](https://github.com/Matiasnm14/optifactory/issues/57), que sigue pendiente. La verificación del resultado y la finalización se reservan para [#39](https://github.com/Matiasnm14/optifactory/issues/39).
+Los repuestos registrados describen lo utilizado en el trabajo. No descuentan existencias ni generan movimientos de inventario: la contabilización pertenece a [#57](https://github.com/Matiasnm14/optifactory/issues/57), que sigue pendiente.
+
+## Verificación y finalización
+
+Los roles `MANTENIMIENTO` y `RESPONSABLE_MANTENIMIENTO`, dentro de todas las áreas autorizadas de la intervención, pueden usar `POST /api/v1/intervenciones/{id}/esperar` y `/reanudar` para alternar entre `EN_CURSO` y `EN_ESPERA`. Cada cambio conserva estado anterior y nuevo, usuario autenticado y fecha del servidor.
+
+`POST /api/v1/intervenciones/{id}/completar` exige los campos de texto no vacíos `verificacion` y `resultado`. La intervención debe estar `EN_CURSO` y tener al menos un trabajo registrado; los datos, el cambio a `COMPLETADA` y su historial se guardan en una sola transacción. Los estados históricos sin un código reconocido o sin trabajos registrados no se completan automáticamente: requieren revisión previa.
+
+`GET /api/v1/intervenciones/{id}/historial-estados` consulta el historial paginado con el mismo alcance de áreas. Las transiciones no autorizadas o repetidas se rechazan. Completar la intervención no libera la máquina ni actualiza su disponibilidad; el retorno al servicio se aborda en #64, #65, #66 y #67.

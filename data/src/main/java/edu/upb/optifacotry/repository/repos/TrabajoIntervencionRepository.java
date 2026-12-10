@@ -10,4 +10,5 @@ import java.util.UUID;
 public interface TrabajoIntervencionRepository extends JpaRepository<TrabajoIntervencion, UUID> {
     Optional<TrabajoIntervencion> findByIntervencion_IdAndClaveOperacion(UUID intervencionId, UUID claveOperacion);
     Page<TrabajoIntervencion> findByIntervencion_Id(UUID intervencionId, Pageable pageable);
+    boolean existsByIntervencion_Id(UUID intervencionId);
 }
