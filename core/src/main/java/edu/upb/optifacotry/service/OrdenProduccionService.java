@@ -3,10 +3,16 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto.CampoProgramacion;
+import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto.EstadoAcumulado;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.entity.Linea;
+import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.Producto;
+import edu.upb.optifacotry.repository.entity.ReporteAvanceOrden;
 import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
@@ -14,19 +20,24 @@ import edu.upb.optifacotry.repository.repos.AreaRepository;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -38,22 +49,28 @@ public class OrdenProduccionService {
     private final OrdenProduccionRepository repository;
     private final AreaRepository areas;
     private final RegistroProduccionRepository registros;
+    private final ReporteAvanceOrdenRepository reportes;
     private final OperacionOrdenRepository operaciones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final CatalogoAvanceProduccion catalogo;
 
     public OrdenProduccionService(OrdenProduccionRepository repository,
                                   AreaRepository areas,
                                   RegistroProduccionRepository registros,
+                                  ReporteAvanceOrdenRepository reportes,
                                   OperacionOrdenRepository operaciones,
                                   PermisosService permisos,
-                                  EntidadesJpa entidades) {
+                                  EntidadesJpa entidades,
+                                  CatalogoAvanceProduccion catalogo) {
         this.repository = repository;
         this.areas = areas;
         this.registros = registros;
+        this.reportes = reportes;
         this.operaciones = operaciones;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.catalogo = catalogo;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -66,10 +83,166 @@ public class OrdenProduccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public OrdenProduccionResponseDto findById(UUID id) {
-        var filtro = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
-                .map(this::toResponse)
+        return toResponse(ordenVisible(id));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AvanceOrdenResponseDto obtenerAvance(UUID id) {
+        var orden = ordenVisible(id);
+        UUID origen = orden.getOperacionConsolidacionId();
+        BigDecimal objetivo = orden.getCantidadObjetivo();
+        if (origen == null) {
+            return new AvanceOrdenResponseDto(null, EstadoAcumulado.SIN_OPERACION, 0, objetivo,
+                    null, null, null, null, null);
+        }
+        var ultimo = reportes.findFirstByOrdenIdOrderByRevisionDesc(id).orElse(null);
+        if (ultimo == null) {
+            return new AvanceOrdenResponseDto(origen, EstadoAcumulado.SIN_REPORTES, 0, objetivo,
+                    null, null, null, null, null);
+        }
+        BigDecimal aceptadas = ultimo.getAceptadas();
+        BigDecimal faltantes = objetivo == null ? null : objetivo.subtract(aceptadas).max(BigDecimal.ZERO);
+        var estado = ultimo.isResultadoFinal() ? EstadoAcumulado.CONFIRMADO : EstadoAcumulado.PARCIAL;
+        return new AvanceOrdenResponseDto(origen, estado, ultimo.getRevision(), objetivo,
+                ultimo.getProcesadas(), aceptadas, ultimo.getRechazadas(), ultimo.getPendientes(), faltantes);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true)
+    public Page<ReporteAvanceOrdenResponseDto> historialAvance(UUID id, Pageable pageable) {
+        ordenVisible(id);
+        return reportes.findByOrdenId(id, pageable).map(this::respuestaReporte);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION')")
+    @Transactional
+    public ReporteAvanceOrdenResponseDto registrarReporte(UUID id, ReporteAvanceOrdenRequestDto request) {
+        var actor = permisos.actorActual();
+        CantidadesProduccion.validar(request.procesadas(), "procesadas",
+                request.aceptadas(), request.rechazadas(), request.pendientes());
+        UUID origen = ordenVisible(id).getOperacionConsolidacionId();
+        if (origen == null) {
+            throw new ConflictException("La orden requiere una operación de consolidación.");
+        }
+        var operacion = entidades.bloquear(OperacionOrden.class, origen);
+        var orden = entidades.bloquear(OrdenProduccion.class, id);
+        entidades.refrescar(orden);
+        verificarArea(actor.areas(), entidades.id(orden.getArea()));
+        if (!origen.equals(orden.getOperacionConsolidacionId())) {
+            throw new ConflictException("La operación de consolidación cambió. Consulte el avance vigente.");
+        }
+
+        var anterior = reportes.findByOrdenIdAndClaveOperacion(id, request.claveOperacion()).orElse(null);
+        if (anterior != null) {
+            validarReintento(anterior, request, actor.usuarioId());
+            return respuestaReporte(anterior);
+        }
+        var ultimo = reportes.findFirstByOrdenIdOrderByRevisionDesc(id).orElse(null);
+        long revision = ultimo == null ? 0 : ultimo.getRevision();
+        if (request.revisionAnterior() != revision) {
+            throw new ConflictException("La revisión del reporte cambió. Consulte el avance vigente.");
+        }
+        validarEstadoReporte(orden, ultimo, request);
+        catalogo.verificarParaAlta(operacion, orden);
+
+        var reporte = new ReporteAvanceOrden();
+        reporte.setOrdenId(id);
+        reporte.setOperacionOrdenId(origen);
+        reporte.setLineaId(entidades.id(orden.getLinea()));
+        reporte.setTurnoId(request.turnoId());
+        reporte.setRevision(revision + 1);
+        reporte.setClaveOperacion(request.claveOperacion());
+        reporte.setProcesadas(request.procesadas());
+        reporte.setAceptadas(request.aceptadas());
+        reporte.setRechazadas(request.rechazadas());
+        reporte.setPendientes(request.pendientes());
+        reporte.setResultadoFinal(request.resultadoFinal());
+        reporte.setDescripcion(request.descripcion().strip());
+        reporte.setResponsableId(actor.usuarioId());
+        reporte.setRegistradoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        return respuestaReporte(reportes.saveAndFlush(reporte));
+    }
+
+    private void validarEstadoReporte(OrdenProduccion orden, ReporteAvanceOrden ultimo,
+                                      ReporteAvanceOrdenRequestDto request) {
+        String estado = orden.getEstado();
+        if (request.resultadoFinal()) {
+            if (!"EN_PRODUCCION".equals(estado) && !"FINALIZADA".equals(estado)) {
+                throw new ConflictException("Solo se puede confirmar el resultado de una orden en producción o finalizada.");
+            }
+            if (request.pendientes().signum() > 0) {
+                throw new ConflictException("Se deben resolver las unidades pendientes antes de confirmar el resultado final.");
+            }
+        } else if ("CERRADA".equals(estado) || "CANCELADA".equals(estado) || "FINALIZADA".equals(estado)) {
+            throw new ConflictException("El estado de la orden no admite este reporte de avance.");
+        }
+        if (orden.getLinea() == null) {
+            throw new ConflictException("La orden debe tener una línea asignada para reportar el avance.");
+        }
+        if (ultimo != null && ultimo.isResultadoFinal()) {
+            throw new ConflictException("La orden ya tiene un resultado global confirmado.");
+        }
+        if (ultimo != null && request.procesadas().compareTo(ultimo.getProcesadas()) < 0) {
+            throw new ConflictException("Las procesadas acumuladas no pueden ser menores que las del reporte vigente.");
+        }
+        if (ultimo != null && request.rechazadas().compareTo(ultimo.getRechazadas()) < 0) {
+            throw new ConflictException("Reducir los descartes registrados requiere una corrección.");
+        }
+    }
+
+    private void validarReintento(ReporteAvanceOrden anterior, ReporteAvanceOrdenRequestDto request, UUID actorId) {
+        if (!actorId.equals(anterior.getResponsableId())
+                || request.revisionAnterior() != anterior.getRevision() - 1
+                || !request.turnoId().equals(anterior.getTurnoId())
+                || request.resultadoFinal() != anterior.isResultadoFinal()
+                || !request.descripcion().strip().equals(anterior.getDescripcion())
+                || request.procesadas().compareTo(anterior.getProcesadas()) != 0
+                || request.aceptadas().compareTo(anterior.getAceptadas()) != 0
+                || request.rechazadas().compareTo(anterior.getRechazadas()) != 0
+                || request.pendientes().compareTo(anterior.getPendientes()) != 0) {
+            throw new ConflictException("La clave de operación ya está en uso.");
+        }
+    }
+
+    private ReporteAvanceOrdenResponseDto respuestaReporte(ReporteAvanceOrden reporte) {
+        return new ReporteAvanceOrdenResponseDto(reporte.getId(), reporte.getRevision(), reporte.getOperacionOrdenId(),
+                reporte.getLineaId(), reporte.getTurnoId(), reporte.getProcesadas(), reporte.getAceptadas(),
+                reporte.getRechazadas(), reporte.getPendientes(), reporte.isResultadoFinal(), reporte.getDescripcion(),
+                reporte.getResponsableId(), reporte.getRegistradoEn());
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
+    @Transactional
+    public void configurarOperacionConsolidacion(UUID id, UUID operacionId) {
+        if (!repository.exists(filtroOrdenVisible(id))) {
+            throw new ResourceNotFoundException(id);
+        }
+        // Mismo orden de bloqueo que en el alta de avances: primero la operación, después la orden.
+        var operacion = entidades.bloquear(OperacionOrden.class, operacionId);
+        var orden = entidades.bloquear(OrdenProduccion.class, id);
+        verificarArea(permisos.actorActual().areas(), entidades.id(orden.getArea()));
+        if (!id.equals(entidades.id(operacion.getOrden()))) {
+            throw new InvalidRequestException("La operación de consolidación debe pertenecer a la orden.");
+        }
+        UUID actual = orden.getOperacionConsolidacionId();
+        if (operacionId.equals(actual)) {
+            return;
+        }
+        if (reportes.existsByOrdenId(id)) {
+            throw new ConflictException("La orden ya tiene reportes de avance registrados.");
+        }
+        orden.setOperacionConsolidacionId(operacionId);
+    }
+
+    private OrdenProduccion ordenVisible(UUID id) {
+        return repository.findOne(filtroOrdenVisible(id))
                 .orElseThrow(() -> new ResourceNotFoundException(id));
+    }
+
+    private Specification<OrdenProduccion> filtroOrdenVisible(UUID id) {
+        var filtro = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
+        return filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id));
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -144,7 +317,7 @@ public class OrdenProduccionService {
 
     private void actualizarDatosEditables(OrdenProduccionRequestDto request, OrdenProduccion entity) {
         if (request.getVersionId() != null && !request.getVersionId().equals(entidades.id(entity.getVersion()))) {
-            if (registros.existsByOperacionOrden_Orden_Id(entity.getId())) {
+            if (reportes.existsByOrdenId(entity.getId()) || registros.existsByOperacionOrden_Orden_Id(entity.getId())) {
                 throw new ConflictException("No se puede cambiar la versión del producto de una orden con avances registrados.");
             }
             if (operaciones.tieneOperacionesDeOtraVersion(entity.getId(), request.getVersionId())) {
@@ -152,9 +325,14 @@ public class OrdenProduccionService {
             }
             entity.setVersion(versionActiva(request.getVersionId()));
         }
-        if (request.getCantidadObjetivo() != null) {
+        if (request.getCantidadObjetivo() != null
+                && (entity.getCantidadObjetivo() == null
+                || request.getCantidadObjetivo().compareTo(entity.getCantidadObjetivo()) != 0)) {
             if (request.getCantidadObjetivo().signum() <= 0) {
                 throw new InvalidRequestException("La cantidad objetivo debe ser mayor que cero.");
+            }
+            if (reportes.existsByOrdenId(entity.getId())) {
+                throw new ConflictException("No se puede cambiar el objetivo de una orden con reportes de avance.");
             }
             entity.setCantidadObjetivo(request.getCantidadObjetivo());
         }

@@ -1,11 +1,16 @@
 package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.OrdenProduccionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +27,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.UUID;
 
+import static org.springframework.http.HttpStatus.CREATED;
 import static org.springframework.http.HttpStatus.NO_CONTENT;
 
 @RestController
@@ -42,6 +48,31 @@ public class OrdenProduccionController {
     @GetMapping("/{id}")
     public OrdenProduccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/avance")
+    public AvanceOrdenResponseDto obtenerAvance(@PathVariable UUID id) {
+        return service.obtenerAvance(id);
+    }
+
+    @GetMapping("/{id}/avance/reportes")
+    public PagedModel<ReporteAvanceOrdenResponseDto> historialAvance(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = "revision", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(service.historialAvance(id, pageable));
+    }
+
+    @PostMapping("/{id}/avance/reportes")
+    @ResponseStatus(CREATED)
+    public ReporteAvanceOrdenResponseDto registrarReporte(@PathVariable UUID id,
+            @Valid @RequestBody ReporteAvanceOrdenRequestDto request) {
+        return service.registrarReporte(id, request);
+    }
+
+    @PutMapping("/{id}/operacion-consolidacion")
+    @ResponseStatus(NO_CONTENT)
+    public void configurarOperacionConsolidacion(@PathVariable UUID id,
+            @Valid @RequestBody OperacionConsolidacionRequestDto request) {
+        service.configurarOperacionConsolidacion(id, request.operacionOrdenId());
     }
 
     @PostMapping

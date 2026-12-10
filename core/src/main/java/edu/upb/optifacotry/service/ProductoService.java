@@ -5,7 +5,6 @@ import edu.upb.optifacotry.repository.dto.response.ProductoResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.repos.ProductoRepository;
-import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -21,14 +20,14 @@ import java.util.UUID;
 public class ProductoService {
 
     private final ProductoRepository repository;
-    private final RegistroProduccionRepository registros;
+    private final CatalogoAvanceProduccion catalogo;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public ProductoService(ProductoRepository repository, RegistroProduccionRepository registros,
+    public ProductoService(ProductoRepository repository, CatalogoAvanceProduccion catalogo,
                            EntidadesJpa entidades, AuditoriaCambioService auditoria) {
         this.repository = repository;
-        this.registros = registros;
+        this.catalogo = catalogo;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -64,7 +63,7 @@ public class ProductoService {
         Producto entidad = entidades.bloquear(Producto.class, id);
         var anterior = toResponse(entidad);
         if (!Objects.equals(anterior.unidad(), request.unidad())
-                && registros.existsByOperacionOrden_Orden_Version_Producto_Id(id)) {
+                && catalogo.hayAvancesDeProducto(id)) {
             throw new ConflictException("No se puede cambiar la unidad de un producto con avances de producción.");
         }
         applyRequest(request, entidad);

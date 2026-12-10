@@ -4,11 +4,9 @@ import edu.upb.optifacotry.repository.dto.request.RegistroProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RegistroProduccionResponseDto;
 import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
-import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.entity.RegistroProduccion;
 import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
-import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -28,20 +26,21 @@ import java.util.UUID;
 @Service
 public class RegistroProduccionService {
 
-    private static final int MAX_DIGITOS_ENTEROS_NUMERIC = 131_072;
-    private static final int MAX_DIGITOS_DECIMALES_NUMERIC = 16_383;
     private static final Set<String> ESTADOS_SIN_ALTAS = Set.of("FINALIZADA", "CERRADA", "CANCELADA");
 
     private final RegistroProduccionRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final CatalogoAvanceProduccion catalogo;
 
     public RegistroProduccionService(RegistroProduccionRepository repository,
                                      PermisosService permisos,
-                                     EntidadesJpa entidades) {
+                                     EntidadesJpa entidades,
+                                     CatalogoAvanceProduccion catalogo) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.catalogo = catalogo;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -71,7 +70,7 @@ public class RegistroProduccionService {
         }
         var orden = entidades.bloquear(OrdenProduccion.class, ordenId);
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(entidades.id(orden.getArea())));
-        validarCantidades(request);
+        CantidadesProduccion.validar(request.total(), "total", request.aceptadas(), request.rechazadas(), request.pendientes());
         // El bloqueo de la operación serializa los reintentos. La clave única también protege entre operaciones.
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
@@ -87,7 +86,7 @@ public class RegistroProduccionService {
         if (request.lineaId() != null && !lineaId.equals(request.lineaId())) {
             throw new InvalidRequestException("La línea indicada no coincide con la línea de la orden.");
         }
-        verificarCatalogoParaAlta(operacion, orden);
+        catalogo.verificarParaAlta(operacion, orden);
         RegistroProduccion entidad = new RegistroProduccion();
         entidad.setOperacionOrden(operacion);
         entidad.setLinea(orden.getLinea());
@@ -102,28 +101,6 @@ public class RegistroProduccionService {
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
-    }
-
-    private void verificarCatalogoParaAlta(OperacionOrden operacion, OrdenProduccion orden) {
-        var operacionProducto = operacion.getOperacionProducto();
-        if (operacionProducto == null) {
-            throw new ConflictException("La operación de la orden debe estar vinculada a una operación del producto.");
-        }
-        UUID versionId = entidades.id(orden.getVersion());
-        if (versionId == null || !versionId.equals(entidades.id(operacionProducto.getVersion()))) {
-            throw new ConflictException("La operación del producto debe pertenecer a la versión de la orden.");
-        }
-
-        // Serializa el primer avance con los cambios de producto y de unidad del catálogo.
-        var version = entidades.bloquear(VersionProducto.class, versionId);
-        UUID productoId = entidades.id(version.getProducto());
-        if (productoId == null) {
-            throw new ConflictException("La versión de la orden debe estar vinculada a un producto.");
-        }
-        String unidad = entidades.bloquear(Producto.class, productoId).getUnidad();
-        if (unidad == null || unidad.isBlank()) {
-            throw new ConflictException("El producto debe tener una unidad para registrar el avance.");
-        }
     }
 
     private RegistroProduccionResponseDto responderReintento(RegistroProduccion anterior,
@@ -153,32 +130,6 @@ public class RegistroProduccionService {
     @PreAuthorize("denyAll()")
     public void delete(UUID id) {
         throw new ForbiddenOperationException("La cuenta no tiene permiso para esta operación.");
-    }
-
-    private static void validarCantidades(RegistroProduccionRequestDto request) {
-        validarCantidad(request.total(), "total");
-        validarCantidad(request.aceptadas(), "aceptadas");
-        validarCantidad(request.rechazadas(), "rechazadas");
-        validarCantidad(request.pendientes(), "pendientes");
-
-        BigDecimal suma = request.aceptadas().add(request.rechazadas()).add(request.pendientes());
-        if (request.total().compareTo(suma) != 0) {
-            throw new InvalidRequestException("El total procesado debe ser igual a la suma de aceptadas, rechazadas y pendientes.");
-        }
-    }
-
-    private static void validarCantidad(BigDecimal cantidad, String campo) {
-        if (cantidad == null) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' es obligatoria.");
-        }
-        if (cantidad.signum() < 0) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' no puede ser negativa.");
-        }
-        // Límites de NUMERIC sin precisión declarada en PostgreSQL.
-        if (cantidad.scale() > MAX_DIGITOS_DECIMALES_NUMERIC
-                || (long) cantidad.precision() - cantidad.scale() > MAX_DIGITOS_ENTEROS_NUMERIC) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' excede el rango decimal admitido.");
-        }
     }
 
     private RegistroProduccionResponseDto toResponse(RegistroProduccion entity) {
