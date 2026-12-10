@@ -54,13 +54,7 @@ public class IntegracionSimuladaService {
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional(readOnly = true)
     public List<MaquinaSimuladaResponseDto> maquinasDisponibles() {
-        var filtro = MaquinaRepository.visibles(permisos.actorActual().areas()).and((raiz, consulta, criterios) -> {
-            var fuente = raiz.join("fuente");
-            return criterios.and(criterios.isTrue(raiz.get("activo")),
-                    criterios.equal(criterios.upper(fuente.get("tipo")), "SIMULADA"),
-                    criterios.isNotNull(raiz.get("identificadorExterno")),
-                    criterios.notEqual(raiz.get("identificadorExterno"), ""));
-        });
+        var filtro = MaquinaRepository.simuladasActivas(permisos.actorActual().areas());
         return maquinas.findAll(filtro).stream()
                 .map(maquina -> new MaquinaSimuladaResponseDto(maquina.getId(), maquina.getCodigo(),
                         maquina.getNombre(), maquina.getFuente().getId(), maquina.getIdentificadorExterno()))
