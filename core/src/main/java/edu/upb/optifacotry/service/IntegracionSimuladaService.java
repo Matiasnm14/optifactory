@@ -35,11 +35,12 @@ public class IntegracionSimuladaService {
     private final EstadoOperativoRepository estados;
     private final PermisosService permisos;
     private final JsonMapper json;
+    private final ComunicacionFuenteService comunicacion;
 
     public IntegracionSimuladaService(FuenteIntegracionRepository fuentes, MaquinaRepository maquinas,
             MensajeRecibidoRepository mensajes, MedicionMaquinaRepository mediciones,
             EstadoOperativoRepository estados,
-            PermisosService permisos, JsonMapper json) {
+            PermisosService permisos, JsonMapper json, ComunicacionFuenteService comunicacion) {
         this.fuentes = fuentes;
         this.maquinas = maquinas;
         this.mensajes = mensajes;
@@ -47,6 +48,7 @@ public class IntegracionSimuladaService {
         this.estados = estados;
         this.permisos = permisos;
         this.json = json;
+        this.comunicacion = comunicacion;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -76,12 +78,12 @@ public class IntegracionSimuladaService {
         dato = new DatoSimuladoRequestDto(dato.fuenteId(), dato.maquinaId(),
                 limpiar(dato.identificadorExterno()), limpiar(dato.variable()), dato.valor(),
                 limpiar(dato.unidad()), limpiar(dato.estado()), dato.origenEn(), usaLista ? observaciones : null);
-        Instant recibido = Instant.now();
         Maquina maquina = dato.maquinaId() == null ? null : maquinas.findById(dato.maquinaId()).orElse(null);
         FuenteIntegracion fuente = dato.fuenteId() == null ? null : fuentes.findById(dato.fuenteId()).orElse(null);
         if (maquina != null) {
             verificarArea(maquina);
         }
+        Instant recibido = fuente == null ? Instant.now() : comunicacion.iniciarRecepcion(fuente.getId());
         String error = validar(dato, observaciones, fuente, maquina, recibido);
         MensajeRecibido mensaje = new MensajeRecibido();
         mensaje.setFuente(fuente);
@@ -113,7 +115,7 @@ public class IntegracionSimuladaService {
                 estado.setRecibidoEn(recibido);
                 estados.save(estado);
             }
-            fuentes.registrarComunicacionValida(fuente.getId(), recibido);
+            comunicacion.registrarValida(fuente.getId(), recibido);
         }
         return respuesta(mensaje);
     }
