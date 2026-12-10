@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestD
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.OrdenProduccionService;
@@ -48,6 +49,12 @@ public class OrdenProduccionController {
     @GetMapping("/{id}")
     public OrdenProduccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/lineas-compatibles")
+    public LineasCompatiblesResponseDto obtenerLineasCompatibles(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = {"nombre", "id"}) Pageable pageable) {
+        return service.obtenerLineasCompatibles(id, pageable);
     }
 
     @GetMapping("/{id}/avance")

@@ -6,6 +6,10 @@ import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto.Camp
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto.EstadoAcumulado;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto.EstadoCompatibilidad;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto.OpcionLinea;
+import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto.Pagina;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.entity.Linea;
@@ -17,7 +21,9 @@ import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.AreaRepository;
+import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
+import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
@@ -51,6 +57,8 @@ public class OrdenProduccionService {
     private final RegistroProduccionRepository registros;
     private final ReporteAvanceOrdenRepository reportes;
     private final OperacionOrdenRepository operaciones;
+    private final LineaRepository lineas;
+    private final OperacionProductoRepository operacionesProducto;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final CatalogoAvanceProduccion catalogo;
@@ -60,6 +68,8 @@ public class OrdenProduccionService {
                                   RegistroProduccionRepository registros,
                                   ReporteAvanceOrdenRepository reportes,
                                   OperacionOrdenRepository operaciones,
+                                  LineaRepository lineas,
+                                  OperacionProductoRepository operacionesProducto,
                                   PermisosService permisos,
                                   EntidadesJpa entidades,
                                   CatalogoAvanceProduccion catalogo) {
@@ -68,6 +78,8 @@ public class OrdenProduccionService {
         this.registros = registros;
         this.reportes = reportes;
         this.operaciones = operaciones;
+        this.lineas = lineas;
+        this.operacionesProducto = operacionesProducto;
         this.permisos = permisos;
         this.entidades = entidades;
         this.catalogo = catalogo;
@@ -84,6 +96,31 @@ public class OrdenProduccionService {
     @Transactional(readOnly = true)
     public OrdenProduccionResponseDto findById(UUID id) {
         return toResponse(ordenVisible(id));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public LineasCompatiblesResponseDto obtenerLineasCompatibles(UUID id, Pageable pageable) {
+        var orden = ordenVisible(id);
+        UUID versionId = entidades.id(orden.getVersion());
+        if (versionId == null) {
+            return respuestaLineasCompatibles(null, EstadoCompatibilidad.SIN_VERSION, Page.empty(pageable));
+        }
+        if (!operacionesProducto.existsByVersion_Id(versionId)) {
+            return respuestaLineasCompatibles(versionId, EstadoCompatibilidad.SIN_OPERACIONES, Page.empty(pageable));
+        }
+        var compatibles = lineas.findCompatiblesConVersion(entidades.id(orden.getArea()), versionId, pageable);
+        var estado = compatibles.getTotalElements() == 0
+                ? EstadoCompatibilidad.SIN_COBERTURA_COMPLETA : EstadoCompatibilidad.DISPONIBLE;
+        return respuestaLineasCompatibles(versionId, estado, compatibles);
+    }
+
+    private LineasCompatiblesResponseDto respuestaLineasCompatibles(UUID versionId, EstadoCompatibilidad estado,
+            Page<Linea> resultado) {
+        var opciones = resultado.map(linea -> new OpcionLinea(linea.getId(), linea.getNombre(), linea.getUbicacion()));
+        var pagina = new Pagina(resultado.getNumber(), resultado.getSize(),
+                resultado.getTotalElements(), resultado.getTotalPages());
+        return new LineasCompatiblesResponseDto(versionId, estado, opciones.getContent(), pagina);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
