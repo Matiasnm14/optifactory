@@ -317,13 +317,20 @@ class OptifacotryApplicationTests {
 		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
 		String articulo = alta("articulos", """
-				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true}
+				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true,"requiereLote":true}
 				""".formatted("REP-" + UUID.randomUUID())).path("id").asText();
+		UUID almacen = UUID.randomUUID(), otroAlmacen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID(), otroLote = UUID.randomUUID();
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true), (?, true)", almacen, otroAlmacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?), (?, ?)",
+				lote, UUID.fromString(articulo), otroLote, UUID.fromString(articulo));
+		alta("movimientos-inventario", datosMovimiento("ENTRADA", UUID.fromString(articulo), almacen, lote, 3, UUID.randomUUID()));
+		alta("movimientos-inventario", datosMovimiento("ENTRADA", UUID.fromString(articulo), otroAlmacen, otroLote, 9, UUID.randomUUID()));
 		String clave = UUID.randomUUID().toString();
 		String datos = """
 				{"claveOperacion":"%s","diagnostico":"  Desgaste  ","actividades":" Cambio de pieza ",
-				"repuestos":[{"articuloId":"%s","cantidad":2}]}
-				""".formatted(clave, articulo);
+				"repuestos":[{"articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":2}]}
+				""".formatted(clave, articulo, almacen, lote);
 		String ruta = "/api/v1/intervenciones/" + intervencion + "/trabajos";
 		mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
 				.andExpect(status().isForbidden());
@@ -332,7 +339,11 @@ class OptifacotryApplicationTests {
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(datos.replace("\"cantidad\":2", "\"cantidad\":0"))).andExpect(status().isBadRequest());
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isConflict());
+				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isNotFound());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("\"cantidad\":2", "\"cantidad\":4"))).andExpect(status().isConflict());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(lote.toString(), otroLote.toString()))).andExpect(status().isConflict());
 		jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion ADD CONSTRAINT prueba_rechazar_repuesto CHECK (cantidad <> 2) NOT VALID");
 		try {
 			mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
@@ -341,6 +352,8 @@ class OptifacotryApplicationTests {
 					UUID.fromString(intervencion))).isZero();
 			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
 					UUID.fromString(intervencion))).isEqualTo("ASIGNADA");
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?",
+					Long.class, UUID.fromString(intervencion))).isZero();
 		} finally {
 			jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion DROP CONSTRAINT prueba_rechazar_repuesto");
 		}
@@ -348,12 +361,17 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.diagnostico").value("Desgaste"))
 				.andExpect(jsonPath("$.responsableId").value(cuenta))
 				.andExpect(jsonPath("$.repuestos[0].unidad").value("unidad"))
+				.andExpect(jsonPath("$.repuestos[0].almacenId").value(almacen.toString()))
+				.andExpect(jsonPath("$.repuestos[0].loteId").value(lote.toString()))
+				.andExpect(jsonPath("$.repuestos[0].movimientoId").isNotEmpty())
 				.andReturn().getResponse().getContentAsString();
 		String trabajo = jsonMapper.readTree(respuesta).path("id").asText();
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(trabajo));
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(datos.replace("Desgaste", "Otra causa"))).andExpect(status().isConflict());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(almacen.toString(), otroAlmacen.toString()))).andExpect(status().isConflict());
 		assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
 				UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
 		assertThat(jdbc.queryForObject("""
@@ -361,9 +379,16 @@ class OptifacotryApplicationTests {
 				AND estado_anterior = 'ASIGNADA' AND estado_nuevo = 'EN_CURSO' AND responsable_id = ?
 				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(1);
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?", Long.class,
-				UUID.fromString(intervencion))).isZero();
-        String segundoDatos = datos.replace(clave, UUID.randomUUID().toString())
-                .replace("\"repuestos\":[{\"articuloId\":\"" + articulo + "\",\"cantidad\":2}]", "\"repuestos\":[]");
+				UUID.fromString(intervencion))).isEqualTo(1L);
+		assertThat(jdbc.queryForObject("""
+				SELECT cantidad FROM movimientos_inventario
+				WHERE id = ? AND tipo = 'SALIDA' AND articulo_id = ? AND almacen_id = ? AND lote_id = ?
+				""", java.math.BigDecimal.class,
+				UUID.fromString(jsonMapper.readTree(respuesta).path("repuestos").get(0).path("movimientoId").asText()),
+				UUID.fromString(articulo), almacen, lote)).isEqualByComparingTo("2");
+        String segundoDatos = """
+                {"claveOperacion":"%s","diagnostico":"Desgaste","actividades":"Cambio de pieza","repuestos":[]}
+                """.formatted(UUID.randomUUID());
         String segundoRespuesta = mvc.perform(post(ruta).with(tecnico).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(segundoDatos)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

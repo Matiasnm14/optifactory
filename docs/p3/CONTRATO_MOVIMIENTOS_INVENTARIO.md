@@ -18,7 +18,7 @@ El alta serializa los movimientos por artículo. Se verifica el saldo del almac�
 
 Una reserva sin lote reduce el saldo global del artículo en el almacén una sola vez. La salida debe caber tanto en el saldo de su lote como en el saldo global. El cálculo usa `DisponibilidadInventario`. Los movimientos y las reservas toman el mismo bloqueo de artículo. Consumir contra una reserva requiere integrar su liberación o consumo con el movimiento. Para los bloqueos solo la disposición de liberación reduce la restricción. Sus rutas de escritura siguen cerradas y deberán usar el mismo bloqueo cuando se habiliten.
 
-Para producción, la orden debe estar en producción y el artículo debe estar en los materiales de la operación. Una intervención completada rechaza salidas nuevas. La contabilización de repuestos declarados en trabajos queda pendiente en #57. El registro del trabajo todavía carece de asignación de almacén y lote.
+Para producción, la orden debe estar en producción y el artículo debe estar en los materiales de la operación. Una intervención completada rechaza salidas nuevas. Al registrar un trabajo, el repuesto indica almacén y lote cuando corresponde. Se registra una salida vinculada al repuesto en la misma transacción. Un reenvío equivalente del trabajo conserva sus movimientos originales.
 
 La unidad y el requisito de lote quedan fijos desde el primer movimiento. Las entradas y salidas respetan ese requisito. Una devolución conserva el lote de la salida original y permite devolver un artículo desactivado a un almacén activo.
 

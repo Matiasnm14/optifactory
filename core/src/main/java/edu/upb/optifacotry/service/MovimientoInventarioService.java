@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.MovimientoInventarioRequestDto;
+import edu.upb.optifacotry.repository.dto.request.TrabajoIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.MovimientoInventarioResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.Intervencion;
@@ -72,12 +73,29 @@ public class MovimientoInventarioService {
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public MovimientoInventarioResponseDto create(MovimientoInventarioRequestDto request) {
+        return toResponse(registrar(request));
+    }
+
+    // Solo se llama desde el alta de trabajos, con sus permisos y su transacción.
+    MovimientoInventario registrarConsumoMantenimiento(UUID intervencionId,
+            TrabajoIntervencionRequestDto.Repuesto repuesto) {
+        return registrar(new MovimientoInventarioRequestDto(TipoMovimientoInventario.SALIDA.name(),
+                repuesto.articuloId(), repuesto.loteId(), repuesto.almacenId(), repuesto.cantidad(),
+                null, intervencionId, null, null, null, null, UUID.randomUUID()));
+    }
+
+    private MovimientoInventario registrar(MovimientoInventarioRequestDto request) {
         var actor = permisos.actorActual();
         var tipo = tipoDe(request.tipo());
         if (request.articuloId() == null || request.almacenId() == null || request.claveOperacion() == null) {
             throw new InvalidRequestException("El movimiento requiere artículo, almacén y clave de operación.");
         }
         validarCantidad(request.cantidad());
+        // Mismo orden que en el alta de trabajos: intervención antes de artículo.
+        if (tipo == TipoMovimientoInventario.SALIDA && request.intervencionId() != null) {
+            verificarIntervencion(request.intervencionId(), actor.areas());
+            entidades.bloquear(Intervencion.class, request.intervencionId());
+        }
         // Las altas de un mismo artículo comparten el bloqueo hasta contabilizarse.
         var articulo = entidades.bloquear(Articulo.class, request.articuloId());
         var movimiento = new MovimientoInventario();
@@ -93,17 +111,17 @@ public class MovimientoInventarioService {
         movimiento.setClaveOperacion(request.claveOperacion());
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
-            return responderReintento(anterior.get(), movimiento);
+            verificarReintento(anterior.get(), movimiento);
+            return anterior.get();
         }
         validarExistencias(tipo, movimiento);
         movimiento.setRegistradoEn(Instant.now());
         var guardado = repository.saveAndFlush(movimiento);
         entidades.refrescar(guardado);
-        return toResponse(guardado);
+        return guardado;
     }
 
-    private MovimientoInventarioResponseDto responderReintento(MovimientoInventario anterior,
-                                                               MovimientoInventario solicitado) {
+    private void verificarReintento(MovimientoInventario anterior, MovimientoInventario solicitado) {
         if (!Objects.equals(anterior.getTipo(), solicitado.getTipo())
                 || !Objects.equals(entidades.id(anterior.getResponsable()), entidades.id(solicitado.getResponsable()))
                 || !Objects.equals(entidades.id(anterior.getArticulo()), entidades.id(solicitado.getArticulo()))
@@ -116,7 +134,6 @@ public class MovimientoInventarioService {
                 || anterior.getCantidad().compareTo(solicitado.getCantidad()) != 0) {
             throw new ConflictException("La clave de operación ya está en uso.");
         }
-        return toResponse(anterior);
     }
 
     private void validarCantidad(BigDecimal cantidad) {
@@ -158,8 +175,7 @@ public class MovimientoInventarioService {
 
     private void validarDestino(MovimientoInventario movimiento) {
         UUID intervencionId = entidades.id(movimiento.getIntervencion());
-        if (intervencionId != null && EstadoIntervencion.COMPLETADA.name().equals(
-                entidades.bloquear(Intervencion.class, intervencionId).getEstado())) {
+        if (intervencionId != null && EstadoIntervencion.COMPLETADA.name().equals(movimiento.getIntervencion().getEstado())) {
             throw new ConflictException("La intervención completada no admite salidas nuevas.");
         }
         var operacion = movimiento.getOperacionOrden();
@@ -269,10 +285,7 @@ public class MovimientoInventarioService {
 
     private void verificarAmbito(MovimientoInventario movimiento, Set<UUID> areas) {
         UUID intervencionId = entidades.id(movimiento.getIntervencion());
-        if (intervencionId != null && !intervenciones.exists(IntervencionRepository.visibles(areas)
-                .and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), intervencionId)))) {
-            throw new ResourceNotFoundException(intervencionId);
-        }
+        if (intervencionId != null) verificarIntervencion(intervencionId, areas);
         AmbitoAreas.verificar(areas, () -> {
             var lote = movimiento.getLote();
             var origen = lote == null ? null : lote.getOperacionOrigen();
@@ -281,6 +294,13 @@ public class MovimientoInventarioService {
             return AmbitoAreas.presentes(area(origen == null ? null : origen.getOrden()),
                     area(operacion == null ? null : operacion.getOrden()));
         });
+    }
+
+    private void verificarIntervencion(UUID id, Set<UUID> areas) {
+        if (!intervenciones.exists(IntervencionRepository.visibles(areas)
+                .and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))) {
+            throw new ResourceNotFoundException(id);
+        }
     }
 
     private UUID area(OrdenProduccion orden) {

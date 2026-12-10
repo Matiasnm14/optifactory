@@ -2,13 +2,11 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.TrabajoIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.TrabajoIntervencionResponseDto;
-import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.HistorialEstadoIntervencion;
 import edu.upb.optifacotry.repository.entity.Intervencion;
 import edu.upb.optifacotry.repository.entity.RepuestoTrabajoIntervencion;
 import edu.upb.optifacotry.repository.entity.TrabajoIntervencion;
 import edu.upb.optifacotry.repository.entity.Usuario;
-import edu.upb.optifacotry.repository.repos.ArticuloRepository;
 import edu.upb.optifacotry.repository.repos.HistorialEstadoIntervencionRepository;
 import edu.upb.optifacotry.repository.repos.IntervencionRepository;
 import edu.upb.optifacotry.repository.repos.RepuestoTrabajoIntervencionRepository;
@@ -23,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -34,18 +33,18 @@ public class TrabajoIntervencionService {
     private final IntervencionRepository intervenciones;
     private final TrabajoIntervencionRepository trabajos;
     private final RepuestoTrabajoIntervencionRepository repuestos;
-    private final ArticuloRepository articulos;
+    private final MovimientoInventarioService inventario;
     private final HistorialEstadoIntervencionRepository historial;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public TrabajoIntervencionService(IntervencionRepository intervenciones, TrabajoIntervencionRepository trabajos,
-            RepuestoTrabajoIntervencionRepository repuestos, ArticuloRepository articulos,
+            RepuestoTrabajoIntervencionRepository repuestos, MovimientoInventarioService inventario,
             HistorialEstadoIntervencionRepository historial, PermisosService permisos, EntidadesJpa entidades) {
         this.intervenciones = intervenciones;
         this.trabajos = trabajos;
         this.repuestos = repuestos;
-        this.articulos = articulos;
+        this.inventario = inventario;
         this.historial = historial;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -60,21 +59,23 @@ public class TrabajoIntervencionService {
         comprobarVisible(id, actor.areas());
         List<TrabajoIntervencionRequestDto.Repuesto> solicitados = request.repuestos() == null
                 ? List.of() : request.repuestos();
-        Set<UUID> ids = new HashSet<>();
+        Set<OrigenRepuesto> origenes = new HashSet<>();
         for (var repuesto : solicitados) {
-            if (!ids.add(repuesto.articuloId())) {
-                throw new InvalidRequestException("Cada artículo puede aparecer una sola vez en el trabajo.");
+            if (!origenes.add(new OrigenRepuesto(repuesto.articuloId(), repuesto.almacenId(), repuesto.loteId()))) {
+                throw new InvalidRequestException("Agrupe los repuestos del mismo artículo, almacén y lote.");
             }
         }
         var existente = trabajos.findByIntervencion_IdAndClaveOperacion(id, request.claveOperacion());
         if (existente.isPresent()) {
             var anterior = toResponse(existente.get());
             var cantidades = anterior.repuestos().stream().collect(Collectors.toMap(
-                    TrabajoIntervencionResponseDto.Repuesto::articuloId,
+                    r -> new OrigenRepuesto(r.articuloId(), r.almacenId(), r.loteId()),
                     TrabajoIntervencionResponseDto.Repuesto::cantidad));
             boolean mismosRepuestos = cantidades.size() == solicitados.size()
-                    && solicitados.stream().allMatch(r -> cantidades.containsKey(r.articuloId())
-                            && cantidades.get(r.articuloId()).compareTo(r.cantidad()) == 0);
+                    && solicitados.stream().allMatch(r -> {
+                        var cantidad = cantidades.get(new OrigenRepuesto(r.articuloId(), r.almacenId(), r.loteId()));
+                        return cantidad != null && cantidad.compareTo(r.cantidad()) == 0;
+                    });
             if (!anterior.diagnostico().equals(request.diagnostico().strip())
                     || !anterior.actividades().equals(request.actividades().strip()) || !mismosRepuestos) {
                 throw new ConflictException("La clave de operación ya corresponde a otro trabajo.");
@@ -85,14 +86,6 @@ public class TrabajoIntervencionService {
         if (!EstadoIntervencion.ASIGNADA.name().equals(estado) && !EstadoIntervencion.EN_CURSO.name().equals(estado)) {
             throw new ConflictException("Solo se puede registrar trabajo en una intervención asignada o en curso.");
         }
-        List<Articulo> articulosValidos = solicitados.stream().map(r -> {
-            Articulo articulo = articulos.findById(r.articuloId())
-                    .orElseThrow(() -> new ConflictException("El artículo indicado no existe."));
-            if (!Boolean.TRUE.equals(articulo.getActivo()) || articulo.getUnidad() == null || articulo.getUnidad().isBlank()) {
-                throw new InvalidRequestException("El repuesto debe ser un artículo activo con unidad registrada.");
-            }
-            return articulo;
-        }).toList();
         Instant fecha = Instant.now();
         Usuario responsable = entidades.referencia(Usuario.class, actor.usuarioId());
         TrabajoIntervencion trabajo = new TrabajoIntervencion();
@@ -103,12 +96,20 @@ public class TrabajoIntervencionService {
         trabajo.setResponsable(responsable);
         trabajo.setRegistradoEn(fecha);
         trabajos.saveAndFlush(trabajo);
-        for (int i = 0; i < solicitados.size(); i++) {
+        // Todos los trabajos adquieren los bloqueos de artículo en el mismo orden.
+        for (var repuesto : solicitados.stream()
+                .sorted(Comparator.comparing(TrabajoIntervencionRequestDto.Repuesto::articuloId)).toList()) {
+            var movimiento = inventario.registrarConsumoMantenimiento(id, repuesto);
+            var articulo = movimiento.getArticulo();
+            if (articulo.getUnidad() == null || articulo.getUnidad().isBlank()) {
+                throw new InvalidRequestException("El repuesto debe tener una unidad registrada.");
+            }
             var item = new RepuestoTrabajoIntervencion();
             item.setTrabajo(trabajo);
-            item.setArticulo(articulosValidos.get(i));
-            item.setCantidad(solicitados.get(i).cantidad());
-            item.setUnidad(articulosValidos.get(i).getUnidad().strip());
+            item.setArticulo(articulo);
+            item.setCantidad(repuesto.cantidad());
+            item.setUnidad(articulo.getUnidad().strip());
+            item.setMovimiento(movimiento);
             repuestos.save(item);
         }
         if (EstadoIntervencion.ASIGNADA.name().equals(estado)) {
@@ -155,10 +156,18 @@ public class TrabajoIntervencionService {
     private TrabajoIntervencionResponseDto toResponse(TrabajoIntervencion trabajo,
             List<RepuestoTrabajoIntervencion> registros) {
         var items = registros.stream()
-                .map(r -> new TrabajoIntervencionResponseDto.Repuesto(entidades.id(r.getArticulo()),
-                        r.getCantidad(), r.getUnidad())).toList();
+                .map(r -> {
+                    var movimiento = r.getMovimiento();
+                    return new TrabajoIntervencionResponseDto.Repuesto(entidades.id(r.getArticulo()),
+                            r.getCantidad(), r.getUnidad(),
+                            movimiento == null ? null : entidades.id(movimiento.getAlmacen()),
+                            movimiento == null ? null : entidades.id(movimiento.getLote()),
+                            entidades.id(movimiento));
+                }).toList();
         return new TrabajoIntervencionResponseDto(trabajo.getId(), entidades.id(trabajo.getIntervencion()),
                 trabajo.getClaveOperacion(), trabajo.getDiagnostico(), trabajo.getActividades(),
                 entidades.id(trabajo.getResponsable()), trabajo.getRegistradoEn(), items);
     }
+
+    private record OrigenRepuesto(UUID articuloId, UUID almacenId, UUID loteId) {}
 }
