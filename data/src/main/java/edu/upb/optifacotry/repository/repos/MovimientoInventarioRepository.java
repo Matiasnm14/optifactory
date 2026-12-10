@@ -20,12 +20,8 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
             var lote = raiz.join("lote", JoinType.LEFT);
             var operacionOrigenLote = lote.join("operacionOrigen", JoinType.LEFT);
             var ordenOperacionOrigenLote = operacionOrigenLote.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrigenLote = ordenOperacionOrigenLote.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrigenLote = lineaOrdenOperacionOrigenLote.join("area", JoinType.LEFT);
             var operacionOrden = raiz.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrden = operacionOrden.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrden = ordenOperacionOrden.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrden = lineaOrdenOperacionOrden.join("area", JoinType.LEFT);
             var intervencion = raiz.join("intervencion", JoinType.LEFT);
             var maquinaIntervencion = intervencion.join("maquina", JoinType.LEFT);
             var lineaMaquinaIntervencion = maquinaIntervencion.join("linea", JoinType.LEFT);
@@ -33,13 +29,16 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
             var movimientoOrigen = raiz.join("movimientoOrigen", JoinType.LEFT);
             var operacionOrdenMovimientoOrigen = movimientoOrigen.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrdenMovimientoOrigen = operacionOrdenMovimientoOrigen.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrdenMovimientoOrigen = ordenOperacionOrdenMovimientoOrigen.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrdenMovimientoOrigen = lineaOrdenOperacionOrdenMovimientoOrigen.join("area", JoinType.LEFT);
-            return AmbitoConsulta.visibles(criterios,
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrigenLote.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrden.get("id"), areas),
+            var maquinaOrigen = movimientoOrigen.join("intervencion", JoinType.LEFT).join("maquina", JoinType.LEFT);
+            var lineaOrigen = maquinaOrigen.join("linea", JoinType.LEFT);
+            var generales = criterios.and(operacionOrigenLote.get("id").isNull(), operacionOrden.get("id").isNull(),
+                    intervencion.get("id").isNull(), movimientoOrigen.get("id").isNull());
+            return criterios.or(generales, AmbitoConsulta.visibles(criterios,
+                    AmbitoConsulta.area(ordenOperacionOrigenLote.get("area").get("id"), areas),
+                    AmbitoConsulta.area(ordenOperacionOrden.get("area").get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaIntervencion.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrdenMovimientoOrigen.get("id"), areas));
+                    AmbitoConsulta.area(ordenOperacionOrdenMovimientoOrigen.get("area").get("id"), areas),
+                    AmbitoConsulta.area(lineaOrigen.get("area").get("id"), areas)));
         };
     }
 }
