@@ -13,6 +13,7 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.UUID;
 
 @Getter
 @Setter
@@ -29,6 +30,9 @@ public class OrdenProduccion extends BaseEntity {
 
     @Column(name = "cantidad_objetivo", columnDefinition = "numeric")
     private BigDecimal cantidadObjetivo;
+
+    @Column(name = "operacion_consolidacion_id")
+    private UUID operacionConsolidacionId;
 
     @Column(name = "prioridad", columnDefinition = "text")
     private String prioridad;

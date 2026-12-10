@@ -26,8 +26,6 @@ import java.util.UUID;
 @Service
 public class RegistroProduccionService {
 
-    private static final int MAX_DIGITOS_ENTEROS_NUMERIC = 131_072;
-    private static final int MAX_DIGITOS_DECIMALES_NUMERIC = 16_383;
     private static final Set<String> ESTADOS_SIN_ALTAS = Set.of("FINALIZADA", "CERRADA", "CANCELADA");
 
     private final RegistroProduccionRepository repository;
@@ -69,7 +67,7 @@ public class RegistroProduccionService {
         }
         var orden = entidades.bloquear(OrdenProduccion.class, ordenId);
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(entidades.id(orden.getArea())));
-        validarCantidades(request);
+        CantidadesProduccion.validar(request.total(), "total", request.aceptadas(), request.rechazadas(), request.pendientes());
         // El bloqueo de la operación serializa los reintentos. La clave única también protege entre operaciones.
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
@@ -128,32 +126,6 @@ public class RegistroProduccionService {
     @PreAuthorize("denyAll()")
     public void delete(UUID id) {
         throw new ForbiddenOperationException("La cuenta no tiene permiso para esta operación.");
-    }
-
-    private static void validarCantidades(RegistroProduccionRequestDto request) {
-        validarCantidad(request.total(), "total");
-        validarCantidad(request.aceptadas(), "aceptadas");
-        validarCantidad(request.rechazadas(), "rechazadas");
-        validarCantidad(request.pendientes(), "pendientes");
-
-        BigDecimal suma = request.aceptadas().add(request.rechazadas()).add(request.pendientes());
-        if (request.total().compareTo(suma) != 0) {
-            throw new InvalidRequestException("El total procesado debe ser igual a la suma de aceptadas, rechazadas y pendientes.");
-        }
-    }
-
-    private static void validarCantidad(BigDecimal cantidad, String campo) {
-        if (cantidad == null) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' es obligatoria.");
-        }
-        if (cantidad.signum() < 0) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' no puede ser negativa.");
-        }
-        // Límites de NUMERIC sin precisión declarada en PostgreSQL.
-        if (cantidad.scale() > MAX_DIGITOS_DECIMALES_NUMERIC
-                || (long) cantidad.precision() - cantidad.scale() > MAX_DIGITOS_ENTEROS_NUMERIC) {
-            throw new InvalidRequestException("La cantidad '" + campo + "' excede el rango decimal admitido.");
-        }
     }
 
     private RegistroProduccionResponseDto toResponse(RegistroProduccion entity) {
