@@ -2,7 +2,6 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.MovimientoInventarioRequestDto;
 import edu.upb.optifacotry.repository.dto.response.MovimientoInventarioResponseDto;
-import edu.upb.optifacotry.repository.entity.Almacen;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.Intervencion;
 import edu.upb.optifacotry.repository.entity.Lote;
@@ -12,6 +11,7 @@ import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.TipoMovimientoInventario;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
+import edu.upb.optifacotry.repository.repos.AlmacenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -37,14 +37,16 @@ public class MovimientoInventarioService {
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final JdbcTemplate jdbc;
+    private final AlmacenRepository almacenes;
 
     public MovimientoInventarioService(MovimientoInventarioRepository repository,
                                        PermisosService permisos,
-                                       EntidadesJpa entidades, JdbcTemplate jdbc) {
+                                       EntidadesJpa entidades, JdbcTemplate jdbc, AlmacenRepository almacenes) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.jdbc = jdbc;
+        this.almacenes = almacenes;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -77,7 +79,8 @@ public class MovimientoInventarioService {
         var movimiento = new MovimientoInventario();
         movimiento.setTipo(tipo.name());
         movimiento.setArticulo(articulo);
-        movimiento.setAlmacen(entidades.referencia(Almacen.class, request.almacenId()));
+        movimiento.setAlmacen(almacenes.findById(request.almacenId())
+                .orElseThrow(() -> new ResourceNotFoundException(request.almacenId())));
         movimiento.setLote(entidades.referencia(Lote.class, request.loteId()));
         movimiento.setCantidad(request.cantidad());
         aplicarContexto(request, tipo, movimiento, actor.areas());

@@ -14,6 +14,7 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
         JpaSpecificationExecutor<MovimientoInventario> {
 
     Optional<MovimientoInventario> findByClaveOperacion(UUID claveOperacion);
+    boolean existsByArticulo_Id(UUID articuloId);
 
     static Specification<MovimientoInventario> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

@@ -4357,13 +4357,24 @@ class OptifacotryApplicationTests {
 	void contabilizaMovimientosUnaVezYLimitaLasSalidasYDevoluciones() throws Exception {
 		var inventario = usuarioDeArea("inventario-movimientos", altaArea("Área de movimientos"), "INVENTARIO");
 		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), lote = UUID.randomUUID();
-		jdbc.update("INSERT INTO articulos (id, codigo, activo, requiere_lote) VALUES (?, ?, true, true)",
+		jdbc.update("INSERT INTO articulos (id, codigo, unidad, activo, requiere_lote) VALUES (?, ?, 'g', true, true)",
 				articulo, "MOV-" + articulo);
 		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Principal', true)", almacen);
 		jdbc.update("INSERT INTO lotes (id, articulo_id, codigo) VALUES (?, ?, 'A')", lote, articulo);
 		String recurso = "movimientos-inventario";
 		String entrada = datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID());
 		var recibida = altaComo(recurso, entrada, inventario);
+		enviarAlta(recurso, datosMovimiento("ENTRADA", articulo, UUID.randomUUID(), lote, 10, UUID.randomUUID()),
+				inventario).andExpect(status().isNotFound());
+		String articuloEditado = """
+				{"codigo":"%s","nombre":"Material de prueba","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("MOV-" + articulo);
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado.replace("\"kg\"", "\"g\"")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.unidad").value("g"));
 		assertThat(altaComo(recurso, entrada, inventario)).isEqualTo(recibida);
 		enviarAlta(recurso, entrada.replace("\"cantidad\":100", "\"cantidad\":101"), inventario)
 				.andExpect(status().isConflict());

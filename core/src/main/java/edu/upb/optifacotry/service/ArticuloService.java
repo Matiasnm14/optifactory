@@ -4,6 +4,8 @@ import edu.upb.optifacotry.repository.dto.request.ArticuloRequestDto;
 import edu.upb.optifacotry.repository.dto.response.ArticuloResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.repos.ArticuloRepository;
+import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -11,6 +13,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -19,12 +22,14 @@ public class ArticuloService {
     private final ArticuloRepository repository;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
+    private final MovimientoInventarioRepository movimientos;
 
     public ArticuloService(ArticuloRepository repository, EntidadesJpa entidades,
-                           AuditoriaCambioService auditoria) {
+                           AuditoriaCambioService auditoria, MovimientoInventarioRepository movimientos) {
         this.repository = repository;
         this.entidades = entidades;
         this.auditoria = auditoria;
+        this.movimientos = movimientos;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD', 'SUPERVISION_PRODUCCION')")
@@ -62,6 +67,9 @@ public class ArticuloService {
     @Transactional
     public ArticuloResponseDto update(UUID id, ArticuloRequestDto request) {
         Articulo entidad = entidades.bloquear(Articulo.class, id);
+        if (!Objects.equals(entidad.getUnidad(), request.unidad()) && movimientos.existsByArticulo_Id(id)) {
+            throw new ConflictException("No se puede cambiar la unidad de un artículo con movimientos registrados.");
+        }
         var anterior = toResponse(entidad);
         applyRequest(request, entidad);
         repository.flush();
