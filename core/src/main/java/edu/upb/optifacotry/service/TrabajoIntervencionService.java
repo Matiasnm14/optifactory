@@ -133,7 +133,12 @@ public class TrabajoIntervencionService {
     @Transactional(readOnly = true)
     public Page<TrabajoIntervencionResponseDto> listar(UUID id, Pageable pageable) {
         comprobarVisible(id, permisos.actorActual().areas());
-        return trabajos.findByIntervencion_Id(id, pageable).map(this::toResponse);
+        var pagina = trabajos.findByIntervencion_Id(id, pageable);
+        if (pagina.isEmpty()) return pagina.map(t -> toResponse(t, List.of()));
+        var ids = pagina.getContent().stream().map(TrabajoIntervencion::getId).toList();
+        var porTrabajo = repuestos.findByTrabajo_IdInOrderById(ids).stream()
+                .collect(Collectors.groupingBy(r -> entidades.id(r.getTrabajo())));
+        return pagina.map(t -> toResponse(t, porTrabajo.getOrDefault(t.getId(), List.of())));
     }
 
     private void comprobarVisible(UUID id, Set<UUID> areas) {
@@ -144,7 +149,12 @@ public class TrabajoIntervencionService {
     }
 
     private TrabajoIntervencionResponseDto toResponse(TrabajoIntervencion trabajo) {
-        var items = repuestos.findByTrabajo_IdOrderById(trabajo.getId()).stream()
+        return toResponse(trabajo, repuestos.findByTrabajo_IdOrderById(trabajo.getId()));
+    }
+
+    private TrabajoIntervencionResponseDto toResponse(TrabajoIntervencion trabajo,
+            List<RepuestoTrabajoIntervencion> registros) {
+        var items = registros.stream()
                 .map(r -> new TrabajoIntervencionResponseDto.Repuesto(entidades.id(r.getArticulo()),
                         r.getCantidad(), r.getUnidad())).toList();
         return new TrabajoIntervencionResponseDto(trabajo.getId(), entidades.id(trabajo.getIntervencion()),

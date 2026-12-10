@@ -7,4 +7,5 @@ import java.util.UUID;
 
 public interface RepuestoTrabajoIntervencionRepository extends JpaRepository<RepuestoTrabajoIntervencion, UUID> {
     List<RepuestoTrabajoIntervencion> findByTrabajo_IdOrderById(UUID trabajoId);
+    List<RepuestoTrabajoIntervencion> findByTrabajo_IdInOrderById(List<UUID> trabajoIds);
 }

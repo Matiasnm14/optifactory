@@ -13,6 +13,8 @@ import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -97,8 +99,10 @@ public class CambioEstadoIntervencionService {
     public Page<HistorialEstadoIntervencionResponseDto> historial(UUID id, Pageable pageable) {
         var actor = permisos.actorActual();
         comprobarVisible(id, actor.areas());
+        Pageable ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by(
+                Sort.Order.desc("cambiadoEn"), Sort.Order.desc("ordenEmpate"), Sort.Order.desc("id")));
         return historial.findAll(HistorialEstadoIntervencionRepository.visibles(actor.areas())
-                .and((r, q, c) -> c.equal(r.get("intervencion").get("id"), id)), pageable)
+                .and((r, q, c) -> c.equal(r.get("intervencion").get("id"), id)), ordenado)
                 .map(e -> new HistorialEstadoIntervencionResponseDto(e.getId(), id, e.getEstadoAnterior(),
                         e.getEstadoNuevo(), entidades.id(e.getResponsable()), e.getCambiadoEn()));
     }

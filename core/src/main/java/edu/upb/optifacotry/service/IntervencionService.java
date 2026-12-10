@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.IntervencionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ActualizarAsignacionIntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.IntervencionResponseDto;
 import edu.upb.optifacotry.repository.entity.Intervencion;
 import edu.upb.optifacotry.repository.entity.HistorialEstadoIntervencion;
@@ -10,6 +11,9 @@ import edu.upb.optifacotry.repository.entity.Persona;
 import edu.upb.optifacotry.repository.entity.SolicitudMantenimiento;
 import edu.upb.optifacotry.repository.repos.IntervencionRepository;
 import edu.upb.optifacotry.repository.repos.HistorialEstadoIntervencionRepository;
+import edu.upb.optifacotry.repository.repos.MaquinaRepository;
+import edu.upb.optifacotry.repository.repos.PersonaRepository;
+import edu.upb.optifacotry.repository.repos.SolicitudMantenimientoRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -32,13 +36,23 @@ public class IntervencionService {
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final HistorialEstadoIntervencionRepository historial;
+    private final MaquinaRepository maquinas;
+    private final PersonaRepository personas;
+    private final SolicitudMantenimientoRepository solicitudes;
+    private final AuditoriaCambioService auditoria;
 
     public IntervencionService(IntervencionRepository repository, PermisosService permisos, EntidadesJpa entidades,
-                               HistorialEstadoIntervencionRepository historial) {
+                               HistorialEstadoIntervencionRepository historial, MaquinaRepository maquinas,
+                               PersonaRepository personas, SolicitudMantenimientoRepository solicitudes,
+                               AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.historial = historial;
+        this.maquinas = maquinas;
+        this.personas = personas;
+        this.solicitudes = solicitudes;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -85,37 +99,27 @@ public class IntervencionService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
-    public IntervencionResponseDto update(UUID id, IntervencionRequestDto request) {
+    public IntervencionResponseDto update(UUID id, ActualizarAsignacionIntervencionRequestDto request) {
         var actor = permisos.actorActual();
         Intervencion entidad = entidades.bloquear(Intervencion.class, id);
         verificarAreas(entidad, actor.areas());
-        Intervencion propuesta = new Intervencion();
-        applyRequest(request, propuesta);
-        verificarAreas(propuesta, actor.areas());
         if (!EstadoIntervencion.ASIGNADA.name().equals(entidad.getEstado())) {
             throw new ConflictException("Solo se pueden editar los datos de una intervención asignada.");
         }
-        if (!Objects.equals(request.maquinaId(), entidades.id(entidad.getMaquina()))
-                || !Objects.equals(request.solicitudId(), entidades.id(entidad.getSolicitud()))) {
-            throw new InvalidRequestException("La máquina y la solicitud de origen no se pueden cambiar.");
-        }
-        if (!Objects.equals(request.estado(), entidad.getEstado())
-                || !Objects.equals(request.diagnostico(), entidad.getDiagnostico())
-                || !Objects.equals(request.actividades(), entidad.getActividades())
-                || !Objects.equals(request.resultado(), entidad.getResultado())
-                || !Objects.equals(request.verificacion(), entidad.getVerificacion())
-                || !Objects.equals(request.inicioIndisponibilidad(), entidad.getInicioIndisponibilidad())
-                || !Objects.equals(request.finIndisponibilidad(), entidad.getFinIndisponibilidad())
-                || !Objects.equals(request.ventanaConfirmada(), entidad.getVentanaConfirmada())) {
-            throw new InvalidRequestException("Esta operación no permite modificar el estado ni el trabajo de mantenimiento.");
-        }
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
-        validarAsignacion(request);
+        Persona tecnico = obtenerTecnico(request.tecnicoId(), actor.areas());
+        var anterior = toResponse(entidad);
+        entidad.setTecnico(tecnico);
         entidad.setPrioridad(request.prioridad().strip());
+        entidad.setFechaObjetivo(request.fechaObjetivo());
+        verificarAreas(entidad, actor.areas());
         repository.flush();
-        entidades.refrescar(entidad);
-        return toResponse(entidad);
+        var actual = toResponse(entidad);
+        if (!Objects.equals(anterior.tecnicoId(), actual.tecnicoId())
+                || !Objects.equals(anterior.prioridad(), actual.prioridad())
+                || !Objects.equals(anterior.fechaObjetivo(), actual.fechaObjetivo())) {
+            auditoria.auditarCambioDeCatalogo("intervenciones", id, "ACTUALIZAR_ASIGNACION", anterior, actual);
+        }
+        return actual;
     }
 
     private void validarAsignacion(IntervencionRequestDto request) {
@@ -123,17 +127,15 @@ public class IntervencionService {
                 || request.prioridad() == null || request.prioridad().isBlank() || request.fechaObjetivo() == null) {
             throw new InvalidRequestException("La intervención requiere máquina, solicitud, técnico, prioridad y fecha objetivo.");
         }
-        Maquina maquina = entidades.bloquear(Maquina.class, request.maquinaId());
+        Maquina maquina = maquinas.findById(request.maquinaId())
+                .orElseThrow(() -> new ConflictException("La máquina indicada no existe."));
         AmbitoAreas.verificar(permisos.actorActual().areas(), () -> {
             var linea = maquina.getLinea();
             return AmbitoAreas.presentes(entidades.id(linea == null ? null : linea.getArea()));
         });
-        Persona tecnico = entidades.bloquear(Persona.class, request.tecnicoId());
-        AmbitoAreas.verificar(permisos.actorActual().areas(), () -> AmbitoAreas.dePersona(tecnico));
-        if (!Boolean.TRUE.equals(tecnico.getActivo())) {
-            throw new InvalidRequestException("El técnico asignado debe estar activo.");
-        }
-        SolicitudMantenimiento solicitud = entidades.bloquear(SolicitudMantenimiento.class, request.solicitudId());
+        obtenerTecnico(request.tecnicoId(), permisos.actorActual().areas());
+        SolicitudMantenimiento solicitud = solicitudes.findById(request.solicitudId())
+                .orElseThrow(() -> new ConflictException("La solicitud indicada no existe."));
         UUID maquinaSolicitud = entidades.id(solicitud.getMaquina());
         UUID maquinaParada = solicitud.getParada() == null ? null : entidades.id(solicitud.getParada().getMaquina());
         if ((maquinaSolicitud == null && maquinaParada == null)
@@ -141,6 +143,16 @@ public class IntervencionService {
                 || (maquinaParada != null && !maquinaParada.equals(request.maquinaId()))) {
             throw new InvalidRequestException("La solicitud y su parada deben corresponder a la máquina de la intervención.");
         }
+    }
+
+    private Persona obtenerTecnico(UUID id, Set<UUID> areas) {
+        Persona tecnico = personas.findById(id)
+                .orElseThrow(() -> new ConflictException("El técnico indicado no existe."));
+        AmbitoAreas.verificar(areas, () -> AmbitoAreas.dePersona(tecnico));
+        if (!Boolean.TRUE.equals(tecnico.getActivo())) {
+            throw new InvalidRequestException("El técnico asignado debe estar activo.");
+        }
+        return tecnico;
     }
 
     private void registrarEstado(Intervencion intervencion, EstadoIntervencion anterior, EstadoIntervencion nuevo,
@@ -152,16 +164,6 @@ public class IntervencionService {
         registro.setResponsable(responsable);
         registro.setCambiadoEn(fecha);
         historial.save(registro);
-    }
-
-    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
-    @Transactional
-    public void delete(UUID id) {
-        var actor = permisos.actorActual();
-        Intervencion entidad = entidades.bloquear(Intervencion.class, id);
-        verificarAreas(entidad, actor.areas());
-        repository.delete(entidad);
-        repository.flush();
     }
 
     private void verificarAreas(Intervencion entidad, Set<UUID> areas) {
