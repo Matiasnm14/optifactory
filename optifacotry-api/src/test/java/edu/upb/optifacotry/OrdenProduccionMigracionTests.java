@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.core.io.ClassPathResource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -21,6 +23,20 @@ class OrdenProduccionMigracionTests {
 
     @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @Test
+    void cargaDatosDeDemoConElInicializadorDeSpringYSePuedeRepetir() {
+        String esquema = "demo_monitoreo";
+        migrar(esquema, "14");
+        var jdbc = jdbc(esquema);
+        var inicializador = new ResourceDatabasePopulator(new ClassPathResource("demo/monitoreo.sql"));
+        inicializador.execute(jdbc.getDataSource());
+        inicializador.execute(jdbc.getDataSource());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE codigo LIKE 'OP-DEMO-%'", Long.class))
+                .isEqualTo(3L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE codigo LIKE 'OP-DEMO-%' AND area_id IS NOT NULL", Long.class))
+                .isEqualTo(3L);
+    }
 
     @Test
     void conservaOrdenesV7YSigueLaSecuenciaDeCodigosCanonicos() {
