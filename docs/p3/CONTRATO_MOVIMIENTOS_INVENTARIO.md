@@ -11,3 +11,9 @@ Contrato de [#54](https://github.com/Matiasnm14/optifactory/issues/54) para regi
 La cantidad de una devolución, sumada a todas las devoluciones previas, no puede superar su salida de origen. El servidor asigna la fecha y el responsable usando la sesión. El cliente usa el mismo UUID de operación al reenviar un alta. Una vez contabilizado, el historial conserva el movimiento y su contexto.
 
 Los almacenes carecen de asociación a áreas. Los movimientos generales se consultan con el rol de inventario y un ámbito operativo vigente. Los movimientos vinculados con producción, mantenimiento o un lote producido también respetan las áreas de esas referencias.
+
+## Validación de salidas (#56)
+
+El alta serializa los movimientos por artículo. Se verifica el saldo del almacén y lote, las reservas vigentes y los bloqueos de calidad. Cuando el cruce entre reservas y bloqueos sea desconocido, se autoriza solo la cantidad que estaría cubierta incluso si ambos grupos fueran disjuntos. Esa cota es para decidir una salida. El saldo exacto de la #50 sigue sin verificar en ese caso.
+
+Una reserva sin lote se tiene en cuenta como restricción al validar una salida del artículo en ese almacén. La salida ordinaria utiliza el saldo libre. Consumir contra una reserva requiere integrar su liberación o consumo con el movimiento en la misma transacción. Para los bloqueos, solo la disposición de liberación reduce la restricción. Los futuros flujos de reserva, calidad y recepción deben compartir la coordinación por artículo cuando actualicen las cantidades utilizadas en esta validación.
