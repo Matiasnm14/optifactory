@@ -1,0 +1,48 @@
+# Diseño de la programación de una orden
+
+La #13 define cómo Supervisión de Producción elige una línea, un turno de inicio y un período para una orden de su área. [Tarea #13](https://github.com/Matiasnm14/optifactory/issues/13) · [HU-03](https://github.com/Matiasnm14/optifactory/issues/11)
+
+## Selección
+
+1. Consultar `GET /api/v1/ordenes-produccion/{id}` para mostrar la orden, su objetivo y la programación que tenga registrada.
+2. Consultar `GET /api/v1/ordenes-produccion/{id}/lineas-compatibles` y ofrecer las líneas que tienen cobertura para toda la versión de la orden. Si la consulta indica que falta la versión, las operaciones o la cobertura, mostrar esa causa y dejar la selección pendiente. Una falla de la consulta se muestra como error de carga. [Contrato de compatibilidad](CONTRATO_COMPATIBILIDAD_LINEAS.md)
+3. Consultar `GET /api/v1/turnos` y mostrar el horario de cada turno del catálogo. El supervisor elige el turno en el que empieza la orden y escribe la fecha y hora de inicio y fin. El fin puede quedar en un turno posterior.
+
+## Período y turnos
+
+- El período incluye el instante inicial y excluye el final. El fin debe ser estrictamente posterior al inicio. Dos períodos que se tocan en un extremo se consideran consecutivos.
+- El inicio debe estar dentro del turno seleccionado en la zona horaria de planta. Si la hora final del turno es anterior a su hora inicial, el turno termina al día siguiente. En un turno de 22:00 a 06:00, un inicio a las 02:00 pertenece al turno que empezó la noche anterior.
+- La interfaz presenta fechas y horas en la zona de planta. El backend toma como referencia la configuración `optifactory.planta.zona-horaria`, cuyo valor predeterminado es `America/La_Paz`. La propuesta envía fecha y hora con offset o en UTC para preservar los instantes. [Uso de la zona configurada](../../core/src/main/java/edu/upb/optifacotry/service/VigenciaCapacitacion.java)
+- La #14 revisa conflictos a lo largo de todo el período. La #15 revisa personal disponible durante las partes de los turnos que la orden ocupa e informa cuando falten datos. [Conflictos #14](https://github.com/Matiasnm14/optifactory/issues/14) · [Materiales y personal #15](https://github.com/Matiasnm14/optifactory/issues/15)
+
+## Consulta de materiales y personal
+
+`GET /api/v1/ordenes-produccion/{id}/disponibilidad-programacion` recibe `lineaId`, `inicioProgramado` y `finProgramado`. La consulta requiere `SUPERVISION_PRODUCCION` sobre el área de la orden y comprueba que la línea siga siendo compatible. Devuelve dos resultados independientes.
+
+- **Materiales.** Multiplica las cantidades por unidad de las operaciones por el objetivo de la orden y suma por artículo en su unidad. Identifica las operaciones cuya receta falta o tiene datos inconsistentes. Las cantidades conocidas se muestran aunque la receta esté incompleta. Si falta un objetivo válido, la consulta sigue indicando qué recetas necesitan revisión y deja vacías las cantidades requeridas. El saldo sigue como `NO_VERIFICADO` hasta contar con el cálculo de Inventario. [Disponibilidad de inventario #50](https://github.com/Matiasnm14/optifactory/issues/50) · [Consulta de inventario #51](https://github.com/Matiasnm14/optifactory/issues/51)
+- **Personal.** Evalúa dotación y capacitaciones requeridas por tramo del período. Usa la disponibilidad registrada, descuenta ausencias y compromisos con otra línea u orden y cuenta personas distintas. `CUBIERTO` indica que el mínimo se cumple con los datos confirmados. `FALTANTE` indica que ni siquiera las personas que podrían cubrir el tramo alcanzan el mínimo. `NO_VERIFICADO` indica que faltan horarios, requisitos o datos de capacitación para concluir. La respuesta entrega cantidades por tramo, sin exponer nombres, motivos de ausencia ni datos de otras asignaciones.
+
+La consulta informa los hallazgos. La asignación de personas, las reservas de stock y la confirmación de la orden corresponden a sus respectivos flujos.
+
+## Datos para confirmar
+
+| Campo | Contenido |
+| --- | --- |
+| `lineaId` | UUID de una línea compatible del área de la orden. |
+| `turnoId` | UUID del turno que contiene el inicio programado. |
+| `inicioProgramado` | Fecha y hora de inicio con offset o en UTC. |
+| `finProgramado` | Fecha y hora de fin con offset o en UTC. |
+
+La #16 definirá la acción que recibe la selección, vuelve a verificar la línea y los controles de programación, guarda los datos y registra el responsable y la fecha del servidor. El estado `PROGRAMADA` se establece al confirmar. El contrato actual de lectura ya contiene los cuatro campos. [Respuesta de orden](../../data/src/main/java/edu/upb/optifacotry/repository/dto/response/OrdenProduccionResponseDto.java) · [Confirmación e historial #16](https://github.com/Matiasnm14/optifactory/issues/16)
+
+## Casos de aceptación
+
+| Selección | Resultado esperado |
+| --- | --- |
+| Turno de mañana, orden de 06:00 a 14:00. | El período ocupa 8 horas de un turno. |
+| Turno de mañana, orden de 06:00 a 18:00. | El período ocupa 12 horas. La mañana aporta 8 horas y la tarde 4. |
+| Turno de noche, orden del 10 de diciembre a las 22:00 al 11 de diciembre a las 06:00. | El período ocupa un turno nocturno de 8 horas. |
+| Turno de noche, inicio el 11 de diciembre a las 02:00. | El inicio corresponde a la noche del 10 de diciembre. |
+| Turno de mañana, inicio a las 14:00. | La selección debe corregirse al turno que comienza a las 14:00. |
+| Fin igual o anterior al inicio. | El período debe corregirse antes de confirmar. |
+| Una línea pierde cobertura después de seleccionarla. | La verificación de la #16 debe rechazar la confirmación y permitir elegir otra línea. |

@@ -4265,6 +4265,89 @@ class OptifacotryApplicationTests {
 		altaComo("recursos-compatibles", datos.toString(), supervisor);
 	}
 
+	@Test
+	void consultaLosMaterialesYLaCoberturaDePersonalEntreDosTurnos() throws Exception {
+		String area = altaArea("Área para disponibilidad de programación");
+		var supervisor = usuarioDeArea("supervisor-disponibilidad-programacion", area, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-disponibilidad-programacion", area, "RESPONSABLE_MANTENIMIENTO");
+		var personal = usuarioDeArea("personal-disponibilidad-programacion", area, "PERSONAL");
+		var ajeno = usuarioDeArea("supervisor-ajeno-disponibilidad-programacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea a programar","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String otraLinea = altaComo("lineas", """
+				{"nombre":"Línea que ocupa personal","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para programación", 1);
+		String empaque = altaOperacionProducto(version, "Empaque para programación", 2);
+		String control = altaOperacionProducto(version, "Control para programación", 3);
+		for (String operacion : List.of(corte, empaque, control)) {
+			altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		}
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor).path("id").asText();
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("MAT-DISP-" + UUID.randomUUID())).path("id").asText();
+		String receta = "{\"operacionId\":\"%s\",\"articuloId\":\"%s\",\"cantidadPorUnidad\":%s}";
+		alta("materiales-requeridos", receta.formatted(corte, articulo, "0.5"));
+		alta("materiales-requeridos", receta.formatted(empaque, articulo, "1.5"));
+		String curso = altaCapacitacionPersonal("CAP-DISP-PROG-" + UUID.randomUUID(), true);
+		mvc.perform(put("/api/v1/lineas/{id}/requisitos-personal", linea).with(personal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"dotacionMinima":1,"capacitaciones":[%s]}
+						""".formatted(requisitoCapacitacion(curso, 1)))).andExpect(status().isOk());
+
+		String inicio = "2026-12-10T10:00:00Z";
+		String relevo = "2026-12-10T18:00:00Z";
+		String ocupado = "2026-12-10T20:00:00Z";
+		String fin = "2026-12-10T22:00:00Z";
+		String ruta = "/api/v1/ordenes-produccion/{id}/disponibilidad-programacion";
+		var consulta = get(ruta, orden).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin);
+		mvc.perform(consulta.with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).param("lineaId", otraLinea).param("inicioProgramado", inicio)
+				.param("finProgramado", fin).with(supervisor)).andExpect(status().isConflict());
+		mvc.perform(get(ruta, orden).param("lineaId", linea).param("inicioProgramado", fin)
+				.param("finProgramado", inicio).with(supervisor)).andExpect(status().isBadRequest());
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.personal.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25));
+
+		String datosPersona = """
+				{"identificacion":"%s","nombre":"Operario de programación","areaId":"%s","activo":true}
+				""";
+		String manana = altaComo("personas", datosPersona.formatted("DISP-AM-" + UUID.randomUUID(), area), personal)
+				.path("id").asText();
+		String tarde = altaComo("personas", datosPersona.formatted("DISP-PM-" + UUID.randomUUID(), area), personal)
+				.path("id").asText();
+		altaComo("periodos-personal", periodoPersona(manana, "DISPONIBILIDAD", inicio, relevo), personal);
+		altaComo("periodos-personal", periodoPersona(manana, "AUSENCIA", relevo, fin), personal);
+		altaComo("periodos-personal", periodoPersona(tarde, "DISPONIBILIDAD", relevo, fin), personal);
+		altaComo("persona-capacitaciones", """
+				{"personaId":"%s","capacitacionId":"%s","obtenidaEn":"2026-11-01"}
+				""".formatted(manana, curso), personal);
+		guardarAsignacionDePrueba(tarde, otraLinea, null, ocupado, fin);
+
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.personal.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.personal.dotacion[0].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.dotacion[1].inicio").value(relevo))
+				.andExpect(jsonPath("$.personal.dotacion[1].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.dotacion[2].inicio").value(ocupado))
+				.andExpect(jsonPath("$.personal.dotacion[2].faltantesConfirmados").value(1))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.cantidadObjetivo").isEmpty())
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada.length()").value(1))
+				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
+				.andExpect(jsonPath("$.materiales.requeridos").isEmpty());
+	}
+
 	private String guardarOrdenProgramada(String linea) {
 		UUID id = UUID.randomUUID();
 		int filas = jdbc.update("""

@@ -9,14 +9,14 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 public interface LineaRepository extends JpaRepository<Linea, UUID>, JpaSpecificationExecutor<Linea> {
 
-    @Query("""
-            select l from Linea l
-            where l.area.id = :areaId and l.activo = true
+    String COBERTURA_VERSION = """
+            l.area.id = :areaId and l.activo = true
               and exists (select op.id from OperacionProducto op where op.version.id = :versionId)
               and not exists (
                   select op.id from OperacionProducto op
@@ -31,8 +31,13 @@ public interface LineaRepository extends JpaRepository<Linea, UUID>, JpaSpecific
                                  and (lineaDeclarada.id is null or lineaDeclarada.id = l.id)))
                   )
               )
-            """)
+            """;
+
+    @Query("select l from Linea l where " + COBERTURA_VERSION)
     Page<Linea> findCompatiblesConVersion(UUID areaId, UUID versionId, Pageable pageable);
+
+    @Query("select l from Linea l where l.id = :lineaId and " + COBERTURA_VERSION)
+    Optional<Linea> findCompatibleConVersion(UUID areaId, UUID versionId, UUID lineaId);
 
     static Specification<Linea> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
