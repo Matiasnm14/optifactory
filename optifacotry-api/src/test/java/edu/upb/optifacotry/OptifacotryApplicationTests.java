@@ -135,6 +135,83 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void registraTrabajoYRepuestosConAlcanceIdempotenciaYReversion() throws Exception {
+		String area = altaArea("Área de trabajo de intervención");
+		String ajena = altaArea("Área ajena de trabajo");
+		var responsable = usuarioDeArea("trabajo-resp-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+		String identidad = "trabajo-tecnico-" + UUID.randomUUID();
+		String cuenta = altaUsuario(identidad, area, true);
+		asignarRol(cuenta, "MANTENIMIENTO");
+		var tecnico = user(identidad);
+		var otro = usuarioDeArea("trabajo-ajeno-" + UUID.randomUUID(), ajena, "MANTENIMIENTO");
+		var sinRol = usuarioDeArea("trabajo-personal-" + UUID.randomUUID(), area, "PERSONAL");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea trabajo","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo","lineaId":"%s","activo":true}
+				""".formatted("TRA-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String solicitud = altaComo("solicitudes-mantenimiento", """
+				{"maquinaId":"%s","descripcion":"Anomalía"}
+				""".formatted(maquina), tecnico).path("id").asText();
+		UUID persona = UUID.randomUUID();
+		jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)",
+				persona, "Técnica", UUID.fromString(area));
+		String intervencion = altaComo("intervenciones", """
+				{"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2026-12-20T10:00:00Z"}
+				""".formatted(maquina, solicitud, persona), tecnico).path("id").asText();
+		String articulo = alta("articulos", """
+				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true}
+				""".formatted("REP-" + UUID.randomUUID())).path("id").asText();
+		String clave = UUID.randomUUID().toString();
+		String datos = """
+				{"claveOperacion":"%s","diagnostico":"  Desgaste  ","actividades":" Cambio de pieza ",
+				"repuestos":[{"articuloId":"%s","cantidad":2}]}
+				""".formatted(clave, articulo);
+		String ruta = "/api/v1/intervenciones/" + intervencion + "/trabajos";
+		mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isForbidden());
+		mvc.perform(post(ruta).with(otro).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isNotFound());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("\"cantidad\":2", "\"cantidad\":0"))).andExpect(status().isBadRequest());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isConflict());
+		jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion ADD CONSTRAINT prueba_rechazar_repuesto CHECK (cantidad <> 2) NOT VALID");
+		try {
+			mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+					.andExpect(status().isBadRequest());
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM trabajos_intervencion WHERE intervencion_id = ?", Long.class,
+					UUID.fromString(intervencion))).isZero();
+			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+					UUID.fromString(intervencion))).isEqualTo("ASIGNADA");
+		} finally {
+			jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion DROP CONSTRAINT prueba_rechazar_repuesto");
+		}
+		String respuesta = mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.diagnostico").value("Desgaste"))
+				.andExpect(jsonPath("$.responsableId").value(cuenta))
+				.andExpect(jsonPath("$.repuestos[0].unidad").value("unidad"))
+				.andReturn().getResponse().getContentAsString();
+		String trabajo = jsonMapper.readTree(respuesta).path("id").asText();
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(trabajo));
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("Desgaste", "Otra causa"))).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
+				UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM historial_estados_intervencion WHERE intervencion_id = ?
+				AND estado_anterior = 'ASIGNADA' AND estado_nuevo = 'EN_CURSO' AND responsable_id = ?
+				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(1);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?", Long.class,
+				UUID.fromString(intervencion))).isZero();
+		mvc.perform(get(ruta).with(tecnico)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1));
+		mvc.perform(get(ruta).with(otro)).andExpect(status().isNotFound());
+	}
+
+	@Test
 	void creaYAsignaIntervencionConHistorialYProtegeLasRelaciones() throws Exception {
 		String area = altaArea("Área de asignación de intervención");
 		String areaAjena = altaArea("Área ajena de intervención");

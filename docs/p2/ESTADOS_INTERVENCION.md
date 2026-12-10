@@ -36,10 +36,18 @@ Una transición al mismo estado o a otro estado no indicado se rechaza. `COMPLET
 
 ## Alcance de esta definición
 
-El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas para que las operaciones posteriores reutilicen el mismo contrato. La issue #37 implementa el alta asignada y registra sus dos estados iniciales. El registro del trabajo y las transiciones posteriores corresponden a #38 y #39. Antes de aplicar restricciones a registros existentes, se debe revisar cómo tratar valores históricos nulos o distintos a estos códigos.
+El enum `EstadoIntervencion` contiene los códigos y transiciones permitidas para que las operaciones posteriores reutilicen el mismo contrato. La issue #37 implementa el alta asignada y registra sus dos estados iniciales. La #38 registra trabajo e inicia la intervención. La verificación y la finalización corresponden a #39. Antes de aplicar restricciones a registros existentes, se debe revisar cómo tratar valores históricos nulos o distintos a estos códigos.
 
 ## Alta y asignación
 
 `POST /api/v1/intervenciones` requiere `maquinaId`, `solicitudId`, `tecnicoId`, `prioridad` y `fechaObjetivo`. El técnico debe estar activo y ser visible en las áreas del usuario; la máquina también debe ser visible y corresponder a la máquina de la solicitud o de su parada. Si ambas relaciones existen, las dos deben corresponder. Los roles `MANTENIMIENTO` y `RESPONSABLE_MANTENIMIENTO` pueden realizar el alta dentro de su alcance.
 
 El servidor crea la intervención como `ASIGNADA` y guarda el inicio `PENDIENTE` y la transición a `ASIGNADA` con responsable y fecha en la misma transacción. El alta no acepta un estado ni datos de trabajo enviados por el cliente. `PUT /api/v1/intervenciones/{id}` recibe la representación completa: permite ajustar los datos de asignación dentro del alcance, pero no modifica el estado ni los datos de trabajo; para preservar esos valores deben incluirse como están registrados. Los flujos de trabajo y de cierre se implementarán en las issues correspondientes.
+
+## Registro del trabajo
+
+`POST /api/v1/intervenciones/{id}/trabajos` registra diagnóstico, actividades y una lista opcional de repuestos. Cada repuesto indica `articuloId` y una `cantidad` positiva; se guarda la unidad del artículo activo al momento del registro. La lista puede estar vacía y no admite repetir el mismo artículo en un registro. La identidad y la fecha provienen del servidor. `GET /api/v1/intervenciones/{id}/trabajos` devuelve el historial paginado para usuarios de mantenimiento con acceso a todas las áreas relacionadas.
+
+Cada petición incluye una `claveOperacion` UUID elegida por el cliente. Repetir la misma clave y los mismos datos devuelve el trabajo anterior; reutilizarla con datos distintos produce un conflicto. El primer trabajo cambia una intervención `ASIGNADA` a `EN_CURSO` y registra el responsable y la fecha de la transición. Se permiten nuevos registros mientras está `EN_CURSO`. La intervención conserva el diagnóstico y las actividades del registro más reciente, y el historial conserva los anteriores.
+
+Los repuestos registrados describen lo utilizado en el trabajo. No descuentan existencias ni generan movimientos de inventario: la contabilización pertenece a [#57](https://github.com/Matiasnm14/optifactory/issues/57), que sigue pendiente. La verificación del resultado y la finalización se reservan para [#39](https://github.com/Matiasnm14/optifactory/issues/39).

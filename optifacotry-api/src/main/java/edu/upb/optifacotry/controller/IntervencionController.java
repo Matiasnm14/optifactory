@@ -2,9 +2,13 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.IntervencionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.IntervencionResponseDto;
+import edu.upb.optifacotry.repository.dto.request.TrabajoIntervencionRequestDto;
+import edu.upb.optifacotry.repository.dto.response.TrabajoIntervencionResponseDto;
 import edu.upb.optifacotry.service.IntervencionService;
+import edu.upb.optifacotry.service.TrabajoIntervencionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -28,9 +32,23 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class IntervencionController {
 
     private final IntervencionService service;
+    private final TrabajoIntervencionService trabajos;
 
-    public IntervencionController(IntervencionService service) {
+    public IntervencionController(IntervencionService service, TrabajoIntervencionService trabajos) {
         this.service = service;
+        this.trabajos = trabajos;
+    }
+
+    @PostMapping("/{id}/trabajos")
+    public TrabajoIntervencionResponseDto registrarTrabajo(@PathVariable UUID id,
+            @Valid @RequestBody TrabajoIntervencionRequestDto request) {
+        return trabajos.registrar(id, request);
+    }
+
+    @GetMapping("/{id}/trabajos")
+    public PagedModel<TrabajoIntervencionResponseDto> listarTrabajos(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = "registradoEn", direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(trabajos.listar(id, pageable));
     }
 
     @GetMapping
