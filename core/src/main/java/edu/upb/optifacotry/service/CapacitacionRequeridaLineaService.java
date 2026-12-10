@@ -157,7 +157,7 @@ public class CapacitacionRequeridaLineaService {
         repository.flush();
     }
 
-    private RequisitosPersonalResponseDto requisitos(Linea linea, UUID operacionId) {
+    RequisitosPersonalResponseDto requisitos(Linea linea, UUID operacionId) {
         var cantidades = new TreeMap<UUID, Integer>();
         for (var requisito : repository.findByLinea_IdOrderByIdAsc(linea.getId())) {
             UUID capacitacionId = entidades.id(requisito.getCapacitacion());

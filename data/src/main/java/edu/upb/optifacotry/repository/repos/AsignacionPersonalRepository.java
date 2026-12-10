@@ -5,13 +5,36 @@ import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface AsignacionPersonalRepository extends JpaRepository<AsignacionPersonal, UUID>,
         JpaSpecificationExecutor<AsignacionPersonal> {
+
+    @Query("""
+            select a.persona.id as personaId, a.inicio as inicio, a.fin as fin,
+                   linea.id as lineaId, op.id as operacionOrdenId, orden.id as ordenId
+            from AsignacionPersonal a
+            left join a.linea linea
+            left join a.operacionOrden op
+            left join op.orden orden
+            where a.persona.id in :personas and a.inicio < :hasta and a.fin > :desde and a.inicio < a.fin
+            order by a.inicio
+            """)
+    List<AsignacionIntervalo> buscarEnPeriodo(Set<UUID> personas, Instant desde, Instant hasta);
+
+    interface AsignacionIntervalo {
+        UUID getPersonaId();
+        UUID getLineaId();
+        UUID getOperacionOrdenId();
+        UUID getOrdenId();
+        Instant getInicio();
+        Instant getFin();
+    }
 
     static Specification<AsignacionPersonal> solapadas(UUID personaId, Instant desde, Instant hasta) {
         return (raiz, consulta, criterios) -> criterios.and(

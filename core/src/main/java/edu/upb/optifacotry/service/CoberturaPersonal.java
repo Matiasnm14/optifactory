@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -14,6 +15,10 @@ final class CoberturaPersonal {
     }
 
     static int minima(IntervaloConsulta intervalo, List<Tramo> tramos) {
+        return conteos(intervalo, tramos).values().stream().mapToInt(Integer::intValue).min().orElseThrow();
+    }
+
+    static NavigableMap<Instant, Integer> conteos(IntervaloConsulta intervalo, List<Tramo> tramos) {
         var cambios = new TreeMap<Instant, Map<UUID, Integer>>();
         cambios.put(intervalo.desde(), new HashMap<>());
         for (Tramo tramo : tramos) {
@@ -27,17 +32,17 @@ final class CoberturaPersonal {
         }
 
         var presentes = new HashMap<UUID, Integer>();
-        int minimo = Integer.MAX_VALUE;
-        for (var cambio : cambios.headMap(intervalo.hasta()).values()) {
-            for (var movimiento : cambio.entrySet()) {
+        var conteos = new TreeMap<Instant, Integer>();
+        for (var cambio : cambios.headMap(intervalo.hasta()).entrySet()) {
+            for (var movimiento : cambio.getValue().entrySet()) {
                 presentes.compute(movimiento.getKey(), (personaId, cantidad) -> {
                     int total = (cantidad == null ? 0 : cantidad) + movimiento.getValue();
                     return total > 0 ? total : null;
                 });
             }
-            minimo = Math.min(minimo, presentes.size());
+            conteos.put(cambio.getKey(), presentes.size());
         }
-        return minimo;
+        return conteos;
     }
 
     static List<Tramo> disponiblesEn(Tramo asignacion, List<Tramo> disponibles, List<Tramo> ausenciasOrdenadas) {
