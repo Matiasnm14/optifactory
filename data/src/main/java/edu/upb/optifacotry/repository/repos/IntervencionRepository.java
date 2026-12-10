@@ -6,6 +6,9 @@ import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
@@ -14,6 +17,10 @@ import java.util.UUID;
 
 public interface IntervencionRepository extends JpaRepository<Intervencion, UUID>,
         JpaSpecificationExecutor<Intervencion> {
+
+    @Override
+    @EntityGraph(attributePaths = "maquina")
+    Page<Intervencion> findAll(Specification<Intervencion> filtro, Pageable pageable);
 
     static Specification<Intervencion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> visiblesDesde(raiz, areas, criterios);

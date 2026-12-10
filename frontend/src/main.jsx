@@ -44,6 +44,42 @@ function Orders({ line }) {
   </div>) : <span className="muted">Sin orden activa</span>}
     {line.conflictoOrdenesActivas && <span className="warning">Revisar: varias órdenes activas</span>}</>;
 }
+function PrevisionesReparacion({ refresh }) {
+  const [page, setPage] = useState(0), [data, setData] = useState(null), [error, setError] = useState('');
+  const [loading, setLoading] = useState(true), [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError('');
+    api(`/api/v1/intervenciones/previsiones-reparacion?page=${page}&size=8`, { signal: controller.signal })
+      .then(result => {
+        if (page > 0 && page >= result.page.totalPages) { setPage(Math.max(0, result.page.totalPages - 1)); return; }
+        setData(result);
+      })
+      .catch(e => { if (e.name !== 'AbortError') { setData(null); setError(e.message); } })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [page, refresh, retry]);
+  return <section className="panel predictions" aria-labelledby="previsiones-title">
+    <div className="panel-title"><div><h2 id="previsiones-title">Previsión de reparaciones</h2>
+      <p>Intervenciones de todas tus áreas autorizadas. La fecha es prevista y no confirma el retorno al servicio.</p></div></div>
+    {error ? <div className="empty" role="alert"><h3>No pudimos consultar las previsiones</h3><p>{error}</p>
+      <button onClick={() => setRetry(n => n + 1)}>Reintentar</button></div>
+      : !data && loading ? <div className="empty" role="status">Cargando previsiones…</div>
+      : !data?.content?.length ? <div className="empty"><h3>No hay intervenciones para mostrar</h3></div>
+      : <div className="table-wrap" aria-busy={loading}><table><thead><tr><th>Máquina</th><th>Intervención</th><th>Estado</th><th>Finalización prevista</th></tr></thead>
+        <tbody>{data.content.map(item => <tr key={item.intervencionId}>
+          <td><strong className="line-name">{item.maquinaNombre || 'Máquina sin nombre'}</strong><span className="muted">{item.maquinaCodigo || 'Sin código'}</span></td>
+          <td><span className="muted">{item.intervencionId}</span></td><td>{item.estadoIntervencion || 'No registrado'}</td>
+          <td>{item.situacion === 'PREVISTA' ? <><strong>Prevista</strong><time className="muted" dateTime={item.finalizacionPrevista}>{formatDate(item.finalizacionPrevista)}</time></>
+            : item.situacion === 'DATOS_INCOMPLETOS' ? 'Estimación histórica incompleta' : 'Sin estimación'}</td>
+        </tr>)}</tbody></table></div>}
+    <footer className="panel-footer"><span>Las fechas se muestran en tu zona horaria.</span><div className="pagination">
+      <button disabled={loading || page === 0} onClick={() => setPage(p => p - 1)}>Anterior</button>
+      <span>Página {page + 1} de {Math.max(1, data?.page.totalPages || 1)}</span>
+      <button disabled={loading || !data || page + 1 >= data.page.totalPages} onClick={() => setPage(p => p + 1)}>Siguiente</button>
+    </div></footer>
+  </section>;
+}
 function App() {
   const [areas, setAreas] = useState([]), [area, setArea] = useState('');
   const [page, setPage] = useState(0), [sort, setSort] = useState('nombre,asc');
@@ -164,6 +200,7 @@ function App() {
           <footer className="panel-footer"><span role="status">{updated ? `Última consulta: ${formatDate(updated)}` : 'Esperando datos'}{loading && data ? ' · Actualizando…' : ''}</span>
             <div className="pagination"><button disabled={loading || page === 0} onClick={() => setPage(p => p - 1)}>Anterior</button><span>Página {page + 1} de {Math.max(1, data?.page.totalPages || 1)}</span><button disabled={loading || !data || page + 1 >= data.page.totalPages} onClick={() => setPage(p => p + 1)}>Siguiente</button></div></footer>
         </section>
+        <PrevisionesReparacion refresh={refresh} />
         <div className="note"><span aria-hidden="true">ⓘ</span><p><strong>Un dato vencido conserva su último estado conocido.</strong> La falta de comunicación no significa que una línea esté detenida. Las fechas se muestran en tu zona horaria.</p></div>
       </div>
     </main>
