@@ -22,7 +22,7 @@ class EstimacionReparacionMigrationTests {
     @Test
     void v20ConservaLegadoYProtegeNuevosRegistros() {
         String esquema = "estimaciones_v20";
-        migrar(esquema, "19");
+        migrar(esquema, "18");
         var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         dataSource.setSchema(esquema);
         var jdbc = new JdbcTemplate(dataSource);
