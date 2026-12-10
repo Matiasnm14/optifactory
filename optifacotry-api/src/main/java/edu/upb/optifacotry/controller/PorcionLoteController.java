@@ -4,6 +4,7 @@ import edu.upb.optifacotry.service.PorcionLoteService;
 import edu.upb.optifacotry.service.PorcionLoteService.Paso;
 import edu.upb.optifacotry.service.PorcionLoteService.Porcion;
 import edu.upb.optifacotry.service.PorcionLoteService.TipoPaso;
+import edu.upb.optifacotry.service.PorcionLoteService.Traza;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,7 +24,12 @@ public class PorcionLoteController {
     @PostMapping("/lotes/{id}/porciones")
     @ResponseStatus(HttpStatus.CREATED)
     public Porcion crearRaiz(@PathVariable UUID id, @RequestBody CrearRaiz request) {
-        return service.crearRaiz(id, request.cantidad());
+        return service.crearRaiz(id, request.registroProduccionId());
+    }
+
+    @GetMapping("/lotes/{id}/porciones")
+    public List<Traza> trazabilidad(@PathVariable UUID id) {
+        return service.trazabilidad(id);
     }
 
     @GetMapping("/porciones-lote/{id}")
@@ -34,7 +40,7 @@ public class PorcionLoteController {
     @PostMapping("/porciones-lote/{id}/divisiones")
     @ResponseStatus(HttpStatus.CREATED)
     public List<Porcion> dividir(@PathVariable UUID id, @RequestBody Division request) {
-        return service.dividir(id, request.cantidades());
+        return service.dividir(id, request.cantidades(), request.claveOperacion());
     }
 
     @GetMapping("/porciones-lote/{id}/pasos")
@@ -45,10 +51,10 @@ public class PorcionLoteController {
     @PostMapping("/porciones-lote/{id}/pasos")
     @ResponseStatus(HttpStatus.CREATED)
     public Paso registrarPaso(@PathVariable UUID id, @RequestBody NuevoPaso request) {
-        return service.registrarPaso(id, request.operacionOrdenId(), request.tipo());
+        return service.registrarPaso(id, request.operacionOrdenId(), request.tipo(), request.claveOperacion());
     }
 
-    public record CrearRaiz(BigDecimal cantidad) {}
-    public record Division(List<BigDecimal> cantidades) {}
-    public record NuevoPaso(UUID operacionOrdenId, TipoPaso tipo) {}
+    public record CrearRaiz(UUID registroProduccionId) {}
+    public record Division(List<BigDecimal> cantidades, UUID claveOperacion) {}
+    public record NuevoPaso(UUID operacionOrdenId, TipoPaso tipo, UUID claveOperacion) {}
 }
