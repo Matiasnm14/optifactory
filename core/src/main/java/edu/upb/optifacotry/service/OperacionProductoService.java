@@ -4,7 +4,9 @@ import edu.upb.optifacotry.repository.dto.request.OperacionProductoRequestDto;
 import edu.upb.optifacotry.repository.dto.response.OperacionProductoResponseDto;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
+import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -20,12 +22,15 @@ import java.util.UUID;
 public class OperacionProductoService {
 
     private final OperacionProductoRepository repository;
+    private final OperacionOrdenRepository operacionesOrden;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public OperacionProductoService(OperacionProductoRepository repository, EntidadesJpa entidades,
+    public OperacionProductoService(OperacionProductoRepository repository, OperacionOrdenRepository operacionesOrden,
+                                EntidadesJpa entidades,
                                 AuditoriaCambioService auditoria) {
         this.repository = repository;
+        this.operacionesOrden = operacionesOrden;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -66,6 +71,9 @@ public class OperacionProductoService {
     public OperacionProductoResponseDto update(UUID id, OperacionProductoRequestDto request) {
         OperacionProducto entidad = entidades.bloquear(OperacionProducto.class, id);
         var anterior = toResponse(entidad);
+        if (!request.versionId().equals(anterior.versionId()) && operacionesOrden.existsByOperacionProducto_Id(id)) {
+            throw new ConflictException("No se puede cambiar la versión de una operación de producto asignada a una orden.");
+        }
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
