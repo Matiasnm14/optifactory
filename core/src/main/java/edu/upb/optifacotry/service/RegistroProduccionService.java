@@ -4,9 +4,11 @@ import edu.upb.optifacotry.repository.dto.request.RegistroProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RegistroProduccionResponseDto;
 import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
+import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.entity.RegistroProduccion;
 import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
+import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -85,6 +87,7 @@ public class RegistroProduccionService {
         if (request.lineaId() != null && !lineaId.equals(request.lineaId())) {
             throw new InvalidRequestException("La línea indicada no coincide con la línea de la orden.");
         }
+        verificarCatalogoParaAlta(operacion, orden);
         RegistroProduccion entidad = new RegistroProduccion();
         entidad.setOperacionOrden(operacion);
         entidad.setLinea(orden.getLinea());
@@ -99,6 +102,28 @@ public class RegistroProduccionService {
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
+    }
+
+    private void verificarCatalogoParaAlta(OperacionOrden operacion, OrdenProduccion orden) {
+        var operacionProducto = operacion.getOperacionProducto();
+        if (operacionProducto == null) {
+            throw new ConflictException("La operación de la orden debe estar vinculada a una operación del producto.");
+        }
+        UUID versionId = entidades.id(orden.getVersion());
+        if (versionId == null || !versionId.equals(entidades.id(operacionProducto.getVersion()))) {
+            throw new ConflictException("La operación del producto debe pertenecer a la versión de la orden.");
+        }
+
+        // Serializa el primer avance con los cambios de producto y de unidad del catálogo.
+        var version = entidades.bloquear(VersionProducto.class, versionId);
+        UUID productoId = entidades.id(version.getProducto());
+        if (productoId == null) {
+            throw new ConflictException("La versión de la orden debe estar vinculada a un producto.");
+        }
+        String unidad = entidades.bloquear(Producto.class, productoId).getUnidad();
+        if (unidad == null || unidad.isBlank()) {
+            throw new ConflictException("El producto debe tener una unidad para registrar el avance.");
+        }
     }
 
     private RegistroProduccionResponseDto responderReintento(RegistroProduccion anterior,

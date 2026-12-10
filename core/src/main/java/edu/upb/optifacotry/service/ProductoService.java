@@ -5,6 +5,8 @@ import edu.upb.optifacotry.repository.dto.response.ProductoResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.Producto;
 import edu.upb.optifacotry.repository.repos.ProductoRepository;
+import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -12,18 +14,21 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
 public class ProductoService {
 
     private final ProductoRepository repository;
+    private final RegistroProduccionRepository registros;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public ProductoService(ProductoRepository repository, EntidadesJpa entidades,
-                                AuditoriaCambioService auditoria) {
+    public ProductoService(ProductoRepository repository, RegistroProduccionRepository registros,
+                           EntidadesJpa entidades, AuditoriaCambioService auditoria) {
         this.repository = repository;
+        this.registros = registros;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -58,6 +63,10 @@ public class ProductoService {
     public ProductoResponseDto update(UUID id, ProductoRequestDto request) {
         Producto entidad = entidades.bloquear(Producto.class, id);
         var anterior = toResponse(entidad);
+        if (!Objects.equals(anterior.unidad(), request.unidad())
+                && registros.existsByOperacionOrden_Orden_Version_Producto_Id(id)) {
+            throw new ConflictException("No se puede cambiar la unidad de un producto con avances de producción.");
+        }
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);

@@ -3394,12 +3394,15 @@ class OptifacotryApplicationTests {
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(lineaAjena)))
 				.andExpect(status().isForbidden());
 
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id IN (?, ?)",
+				UUID.fromString(version), UUID.fromString(propia), UUID.fromString(ajena));
+		String operacionProducto = altaOperacionProducto(version, "Operación en ambas áreas", 1);
 		String operacionPropia = altaComo("operaciones-orden", """
-				{"ordenId":"%s","secuencia":1}
-				""".formatted(propia), supervisorLocal).path("id").asText();
+				{"ordenId":"%s","operacionProductoId":"%s","secuencia":1}
+				""".formatted(propia, operacionProducto), supervisorLocal).path("id").asText();
 		String operacionAjena = altaComo("operaciones-orden", """
-				{"ordenId":"%s","secuencia":1}
-				""".formatted(ajena), supervisorAjeno).path("id").asText();
+				{"ordenId":"%s","operacionProductoId":"%s","secuencia":1}
+				""".formatted(ajena, operacionProducto), supervisorAjeno).path("id").asText();
 		String turno = alta("turnos", """
 				{"nombre":"Turno de prueba de avance","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
@@ -3477,9 +3480,10 @@ class OptifacotryApplicationTests {
 	void validaCantidadesExactasDelAvanceYConservaElHistorico() throws Exception {
 		String linea = altaLineaPersonal("Línea para validar cantidades");
 		String orden = guardarOrdenProgramada(linea);
-		String operacion = alta("operaciones-orden", """
-				{"ordenId":"%s","secuencia":1}
-				""".formatted(orden)).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
+				UUID.fromString(version), UUID.fromString(orden));
+		String operacion = altaOperacionDeOrden(orden, version);
 		String turno = alta("turnos", """
 				{"nombre":"Turno para validar cantidades","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
@@ -3532,9 +3536,10 @@ class OptifacotryApplicationTests {
 	void unReintentoConcurrenteDevuelveElMismoAvance() throws Exception {
 		String linea = altaLineaPersonal("Línea para probar reintentos");
 		String orden = guardarOrdenProgramada(linea);
-		String operacion = alta("operaciones-orden", """
-				{"ordenId":"%s","secuencia":1}
-				""".formatted(orden)).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
+				UUID.fromString(version), UUID.fromString(orden));
+		String operacion = altaOperacionDeOrden(orden, version);
 		String turno = alta("turnos", """
 				{"nombre":"Turno para probar reintentos","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
@@ -3573,9 +3578,7 @@ class OptifacotryApplicationTests {
 		mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"versionId\":\"%s\"}".formatted(version)))
 				.andExpect(status().isOk());
-		String operacion = alta("operaciones-orden", """
-				{"ordenId":"%s","secuencia":1}
-				""".formatted(orden)).path("id").asText();
+		String operacion = altaOperacionDeOrden(orden, version);
 		String turno = alta("turnos", """
 				{"nombre":"Turno para proteger avances","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
@@ -3647,6 +3650,96 @@ class OptifacotryApplicationTests {
 		mvc.perform(put(ruta, operacion).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(datos.deepCopy().put("estado", "COMPLETADA").toString()))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.operacionProductoId").value(corte));
+	}
+
+	@Test
+	void conservaLaUnidadDelAvanceAnteCambiosDeCatalogo() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para proteger la unidad"));
+		String codigo = "PRUEBA-UNIDAD-" + UUID.randomUUID();
+		var productoRequest = jsonMapper.createObjectNode().put("codigo", codigo)
+				.put("nombre", "Producto de prueba").put("unidad", "ud").put("activo", true);
+		String producto = alta("productos", productoRequest.toString()).path("id").asText();
+		var versionRequest = jsonMapper.createObjectNode().put("productoId", producto).put("version", 1);
+		String version = alta("versiones-producto", versionRequest.toString()).path("id").asText();
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
+				UUID.fromString(version), UUID.fromString(orden));
+		String operacion = altaOperacionDeOrden(orden, version);
+		String turno = alta("turnos", """
+				{"nombre":"Turno para proteger unidad","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var operador = user("operador");
+		String rutaProducto = "/api/v1/productos/{id}";
+		mvc.perform(put(rutaProducto, producto).with(operador).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(productoRequest.deepCopy().put("unidad", "kg").toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.unidad").value("kg"));
+		var avance = alta("registros-produccion", datosAvance(operacion, turno));
+
+		mvc.perform(put(rutaProducto, producto).with(operador).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(productoRequest.toString())).andExpect(status().isConflict());
+		mvc.perform(put(rutaProducto, producto).with(operador).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(productoRequest.deepCopy().put("unidad", "kg").put("nombre", "Nombre corregido").toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.unidad").value("kg"));
+		String otroProducto = alta("productos", productoRequest.deepCopy().put("codigo", codigo + "-2").toString())
+				.path("id").asText();
+		String rutaVersion = "/api/v1/versiones-producto/{id}";
+		mvc.perform(put(rutaVersion, version).with(operador).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(versionRequest.deepCopy().put("productoId", otroProducto).toString()))
+				.andExpect(status().isConflict());
+		mvc.perform(get(rutaVersion, version).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.productoId").value(producto));
+		mvc.perform(get("/api/v1/registros-produccion/{id}", avance.path("id").asText()).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.total").value(4));
+	}
+
+	@Test
+	void exigeOperacionDeCatalogoAntesDelAltaYRespetaLosReintentosHistoricos() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para validar referencia de avance"));
+		String version = altaVersionParaOrden(true);
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
+				UUID.fromString(version), UUID.fromString(orden));
+		String operacion = alta("operaciones-orden", """
+				{"ordenId":"%s","secuencia":1}
+				""".formatted(orden)).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para validar referencia","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String datos = datosAvance(operacion, turno);
+		var operador = user("operador");
+		enviarAlta("registros-produccion", datos, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La operación de la orden debe estar vinculada a una operación del producto."));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM registros_produccion WHERE operacion_orden_id = ?",
+				Long.class, UUID.fromString(operacion))).isZero();
+
+		String operacionAjena = altaOperacionProducto(altaVersionParaOrden(true), "Operación de otra versión", 1);
+		jdbc.update("UPDATE operaciones_orden SET operacion_producto_id = ? WHERE id = ?",
+				UUID.fromString(operacionAjena), UUID.fromString(operacion));
+		enviarAlta("registros-produccion", datos, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La operación del producto debe pertenecer a la versión de la orden."));
+
+		String correcta = altaOperacionProducto(version, "Operación correcta", 1);
+		mvc.perform(put("/api/v1/operaciones-orden/{id}", operacion).with(operador).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"ordenId":"%s","operacionProductoId":"%s","secuencia":1}
+						""".formatted(orden, correcta))).andExpect(status().isOk());
+		var avance = alta("registros-produccion", datos);
+
+		jdbc.update("UPDATE operaciones_orden SET operacion_producto_id = null WHERE id = ?",
+				UUID.fromString(operacion));
+		assertThat(alta("registros-produccion", datos)).isEqualTo(avance);
+	}
+
+	private String altaOperacionDeOrden(String orden, String version) throws Exception {
+		String operacionProducto = altaOperacionProducto(version, "Operación de prueba", 1);
+		return alta("operaciones-orden", """
+				{"ordenId":"%s","operacionProductoId":"%s","secuencia":1}
+				""".formatted(orden, operacionProducto)).path("id").asText();
+	}
+
+	private static String datosAvance(String operacion, String turno) {
+		return """
+				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s",
+				 "total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
+				""".formatted(operacion, turno, UUID.randomUUID());
 	}
 
 	private String guardarOrdenProgramada(String linea) {
