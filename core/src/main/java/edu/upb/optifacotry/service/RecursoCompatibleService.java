@@ -150,8 +150,8 @@ public class RecursoCompatibleService {
         if (response.maquinaId() != null) {
             Maquina maquina = entidades.bloquear(Maquina.class, response.maquinaId());
             entidades.refrescar(maquina);
-            if (Boolean.FALSE.equals(maquina.getActivo())) {
-                throw new ConflictException("No se puede asignar una máquina desactivada.");
+            if (!Boolean.TRUE.equals(maquina.getActivo())) {
+                throw new ConflictException("La máquina debe estar activa para configurar la compatibilidad.");
             }
             UUID lineaId = entidades.id(maquina.getLinea());
             if (lineaId != null) {
@@ -159,7 +159,11 @@ public class RecursoCompatibleService {
             }
         }
         for (UUID lineaId : lineas) {
-            RecursosActivos.verificarLinea(entidades, lineaId);
+            var linea = entidades.bloquear(Linea.class, lineaId);
+            entidades.refrescar(linea);
+            if (!Boolean.TRUE.equals(linea.getActivo())) {
+                throw new ConflictException("La línea debe estar activa para configurar la compatibilidad.");
+            }
         }
     }
 

@@ -17,8 +17,6 @@ public interface RegistroProduccionRepository extends JpaRepository<RegistroProd
 
     boolean existsByOperacionOrden_Orden_Id(UUID ordenId);
 
-    boolean existsByOperacionOrden_Orden_Version_Id(UUID versionId);
-
     boolean existsByOperacionOrden_Orden_Version_Producto_Id(UUID productoId);
 
     boolean existsByLinea_Id(UUID lineaId);

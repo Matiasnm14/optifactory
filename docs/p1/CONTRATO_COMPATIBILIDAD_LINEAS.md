@@ -14,6 +14,10 @@ Supervisión de Producción configura los vínculos por operación mediante la A
 
 Varias alternativas para una operación cuentan como una sola cobertura. Una operación de otra versión no aporta cobertura. La disponibilidad en un horario, los conflictos y los faltantes de materiales o personal se validan en las tareas de programación.
 
+El catálogo exige que las líneas y máquinas estén activas explícitamente para crear o cambiar un vínculo de compatibilidad. Un recurso con actividad sin confirmar debe activarse antes de vincularlo. Al editar una línea o máquina, omitir `activo` conserva su estado. Los vínculos históricos se conservan y la consulta comprueba el estado vigente del recurso.
+
+Mientras una versión esté vinculada a una orden u operación, el catálogo conserva el producto asociado y permite editar los demás datos de la versión.
+
 ## Consulta por orden
 
 `GET /api/v1/ordenes-produccion/{id}/lineas-compatibles` devuelve la versión de la orden, las opciones paginadas y el estado de la verificación. Requiere `SUPERVISION_PRODUCCION` y acceso vigente al área de la orden.

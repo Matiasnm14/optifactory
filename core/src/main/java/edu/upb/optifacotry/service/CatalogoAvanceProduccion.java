@@ -47,10 +47,6 @@ class CatalogoAvanceProduccion {
         }
     }
 
-    boolean hayAvancesDeVersion(UUID versionId) {
-        return registros.existsByOperacionOrden_Orden_Version_Id(versionId) || reportes.existsByVersionId(versionId);
-    }
-
     boolean hayAvancesDeProducto(UUID productoId) {
         return registros.existsByOperacionOrden_Orden_Version_Producto_Id(productoId)
                 || reportes.existsByProductoId(productoId);

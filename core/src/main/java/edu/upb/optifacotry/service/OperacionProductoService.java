@@ -93,7 +93,9 @@ public class OperacionProductoService {
     }
 
     private void applyRequest(OperacionProductoRequestDto request, OperacionProducto entity) {
-        entity.setVersion(entidades.referencia(VersionProducto.class, request.versionId()));
+        if (!request.versionId().equals(entidades.id(entity.getVersion()))) {
+            entity.setVersion(entidades.bloquear(VersionProducto.class, request.versionId()));
+        }
         entity.setNombre(request.nombre());
         entity.setSecuencia(request.secuencia());
     }

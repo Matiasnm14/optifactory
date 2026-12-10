@@ -21,13 +21,6 @@ public interface ReporteAvanceOrdenRepository extends JpaRepository<ReporteAvanc
     @Query("""
             select case when count(r) > 0 then true else false end
             from ReporteAvanceOrden r join OrdenProduccion o on o.id = r.ordenId
-            where o.version.id = :versionId
-            """)
-    boolean existsByVersionId(UUID versionId);
-
-    @Query("""
-            select case when count(r) > 0 then true else false end
-            from ReporteAvanceOrden r join OrdenProduccion o on o.id = r.ordenId
             where o.version.producto.id = :productoId
             """)
     boolean existsByProductoId(UUID productoId);
