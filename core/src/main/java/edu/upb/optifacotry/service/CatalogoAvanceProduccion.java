@@ -7,6 +7,7 @@ import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -17,12 +18,14 @@ class CatalogoAvanceProduccion {
     private final EntidadesJpa entidades;
     private final RegistroProduccionRepository registros;
     private final ReporteAvanceOrdenRepository reportes;
+    private final JdbcTemplate jdbc;
 
     CatalogoAvanceProduccion(EntidadesJpa entidades, RegistroProduccionRepository registros,
-                            ReporteAvanceOrdenRepository reportes) {
+                            ReporteAvanceOrdenRepository reportes, JdbcTemplate jdbc) {
         this.entidades = entidades;
         this.registros = registros;
         this.reportes = reportes;
+        this.jdbc = jdbc;
     }
 
     void verificarParaAlta(OperacionOrden operacion, OrdenProduccion orden) {
@@ -49,6 +52,10 @@ class CatalogoAvanceProduccion {
 
     boolean hayAvancesDeProducto(UUID productoId) {
         return registros.existsByOperacionOrden_Orden_Version_Producto_Id(productoId)
-                || reportes.existsByProductoId(productoId);
+                || reportes.existsByProductoId(productoId)
+                || Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM porciones_lote p JOIN ordenes_produccion o ON o.id = p.orden_id
+                               JOIN versiones_producto v ON v.id = o.version_id WHERE v.producto_id = ?)
+                """, Boolean.class, productoId));
     }
 }

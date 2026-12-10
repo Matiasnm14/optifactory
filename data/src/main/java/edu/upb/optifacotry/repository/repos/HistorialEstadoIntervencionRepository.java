@@ -18,10 +18,34 @@ public interface HistorialEstadoIntervencionRepository extends JpaRepository<His
                 return criterios.disjunction();
             }
             var intervencion = raiz.join("intervencion", JoinType.LEFT);
-            var maquinaIntervencion = intervencion.join("maquina", JoinType.LEFT);
-            var lineaMaquinaIntervencion = maquinaIntervencion.join("linea", JoinType.LEFT);
-            var areaLineaMaquinaIntervencion = lineaMaquinaIntervencion.join("area", JoinType.LEFT);
-            return areaLineaMaquinaIntervencion.get("id").in(areas);
+            var maquina = intervencion.join("maquina", JoinType.LEFT);
+            var lineaMaquina = maquina.join("linea", JoinType.LEFT);
+            var areaLineaMaquina = lineaMaquina.join("area", JoinType.LEFT);
+            var solicitud = intervencion.join("solicitud", JoinType.LEFT);
+            var maquinaSolicitud = solicitud.join("maquina", JoinType.LEFT);
+            var lineaMaquinaSolicitud = maquinaSolicitud.join("linea", JoinType.LEFT);
+            var areaLineaMaquinaSolicitud = lineaMaquinaSolicitud.join("area", JoinType.LEFT);
+            var paradaSolicitud = solicitud.join("parada", JoinType.LEFT);
+            var lineaParadaSolicitud = paradaSolicitud.join("linea", JoinType.LEFT);
+            var areaLineaParadaSolicitud = lineaParadaSolicitud.join("area", JoinType.LEFT);
+            var maquinaParadaSolicitud = paradaSolicitud.join("maquina", JoinType.LEFT);
+            var lineaMaquinaParadaSolicitud = maquinaParadaSolicitud.join("linea", JoinType.LEFT);
+            var areaLineaMaquinaParadaSolicitud = lineaMaquinaParadaSolicitud.join("area", JoinType.LEFT);
+            var ordenParadaSolicitud = paradaSolicitud.join("orden", JoinType.LEFT);
+            var areaOrdenParadaSolicitud = ordenParadaSolicitud.join("area", JoinType.LEFT);
+            var lineaOrdenParadaSolicitud = ordenParadaSolicitud.join("linea", JoinType.LEFT);
+            var areaLineaOrdenParadaSolicitud = lineaOrdenParadaSolicitud.join("area", JoinType.LEFT);
+            var tecnico = intervencion.join("tecnico", JoinType.LEFT);
+            var areaTecnico = tecnico.join("area", JoinType.LEFT);
+            var usuarioTecnico = tecnico.join("usuario", JoinType.LEFT);
+            return AmbitoConsulta.visibles(criterios,
+                    AmbitoConsulta.area(areaLineaMaquina.get("id"), areas),
+                    AmbitoConsulta.area(areaLineaMaquinaSolicitud.get("id"), areas),
+                    AmbitoConsulta.area(areaLineaParadaSolicitud.get("id"), areas),
+                    AmbitoConsulta.area(areaLineaMaquinaParadaSolicitud.get("id"), areas),
+                    AmbitoConsulta.area(areaOrdenParadaSolicitud.get("id"), areas),
+                    AmbitoConsulta.area(areaLineaOrdenParadaSolicitud.get("id"), areas),
+                    AmbitoConsulta.persona(criterios, areaTecnico.get("id"), usuarioTecnico.get("areasIds"), areas));
         };
     }
 }
