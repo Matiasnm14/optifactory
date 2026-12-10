@@ -4303,6 +4303,49 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isNoContent());
 	}
 
+	@Test
+	void recuperaPorcionesYReintentosDesdeElLoteYProtegeElResultadoFinal() throws Exception {
+		var actor = user("operador");
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de trazabilidad de porciones"));
+		String operacion = configurarConsolidacionParaPrueba(orden, actor);
+		String turno = alta("turnos", """
+				{"nombre":"Turno de porciones","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
+		String registro = alta("registros-produccion", """
+				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s",
+				 "total":100,"aceptadas":100,"rechazadas":0,"pendientes":0}
+				""".formatted(operacion, turno, UUID.randomUUID())).path("id").asText();
+		UUID lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO lotes (id, codigo, operacion_origen_id) VALUES (?, ?, ?)",
+				lote, "POR-" + lote, UUID.fromString(operacion));
+		String rutaLote = "lotes/" + lote + "/porciones";
+		String raiz = altaComo(rutaLote, """
+				{"registroProduccionId":"%s"}
+				""".formatted(registro), actor).path("id").asText();
+		String division = """
+				{"cantidades":[60,40],"claveOperacion":"%s"}
+				""".formatted(UUID.randomUUID());
+		String rutaDivision = "porciones-lote/" + raiz + "/divisiones";
+		var hijas = altaComo(rutaDivision, division, actor);
+		assertThat(altaComo(rutaDivision, division, actor)).isEqualTo(hijas);
+		String rutaPasos = "porciones-lote/" + hijas.get(0).path("id").asText() + "/pasos";
+		String reproceso = """
+				{"operacionOrdenId":"%s","tipo":"REPROCESO","claveOperacion":"%s"}
+				""".formatted(operacion, UUID.randomUUID());
+		var paso = altaComo(rutaPasos, reproceso, actor);
+		assertThat(altaComo(rutaPasos, reproceso, actor)).isEqualTo(paso);
+		mvc.perform(get("/api/v1/" + rutaLote).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(3))
+				.andExpect(jsonPath("$[0].porcion.estado").value("DIVIDIDA"));
+		enviarReporteAvance(orden, datosReporteAvance(turno, 0, 100, 100, 0, true).toString(), actor)
+				.andExpect(status().isCreated());
+		enviarAlta(rutaPasos, """
+				{"operacionOrdenId":"%s","tipo":"DESCARTE","claveOperacion":"%s"}
+				""".formatted(operacion, UUID.randomUUID()), actor)
+				.andExpect(status().isConflict());
+	}
+
 	private String configurarConsolidacionParaPrueba(String orden, RequestPostProcessor supervisor) throws Exception {
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
