@@ -5,12 +5,14 @@ import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestD
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
-import edu.upb.optifacotry.service.OrdenProduccionService;
+import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
+import edu.upb.optifacotry.service.OrdenProduccionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -41,10 +43,13 @@ public class OrdenProduccionController {
 
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
+    private final ConflictosProgramacionService conflictos;
 
-    public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad) {
+    public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
+                                     ConflictosProgramacionService conflictos) {
         this.service = service;
         this.disponibilidad = disponibilidad;
+        this.conflictos = conflictos;
     }
 
     @GetMapping
@@ -67,6 +72,13 @@ public class OrdenProduccionController {
     public DisponibilidadProgramacionResponseDto consultarDisponibilidadProgramacion(@PathVariable UUID id,
             @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado) {
         return disponibilidad.consultar(id, lineaId, inicioProgramado, finProgramado);
+    }
+
+    @GetMapping("/{id}/conflictos-programacion")
+    public ConflictosProgramacionResponseDto consultarConflictosProgramacion(@PathVariable UUID id,
+            @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return conflictos.consultar(id, lineaId, inicioProgramado, finProgramado, pageable);
     }
 
     @GetMapping("/{id}/avance")

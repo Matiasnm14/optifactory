@@ -4157,6 +4157,76 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.materiales.requeridos").isEmpty());
 	}
 
+	@Test
+	void detectaSolapamientosDeProgramacionSinConfundirLimitesONivelesDeVerificacion() throws Exception {
+		var supervisor = usuarioDeArea("supervisor-conflictos-programacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-conflictos-programacion", areaPruebas, "OPERACION");
+		var ajeno = usuarioDeArea("ajeno-conflictos-programacion", altaArea("Área ajena de conflictos"),
+				"SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para comparar períodos");
+		String otraLinea = altaLineaPersonal("Otra línea para comparar períodos");
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para comparar períodos", 1);
+		altaRecursoParaCompatibilidad(corte, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String inicio = "2026-12-10T18:00:00Z";
+		String fin = "2026-12-10T22:00:00Z";
+		jdbc.update("""
+				UPDATE ordenes_produccion SET estado = 'PROGRAMADA', linea_id = ?,
+					inicio_programado = CAST(? AS timestamptz), fin_programado = CAST(? AS timestamptz) WHERE id = ?
+				""", UUID.fromString(linea), inicio, fin, UUID.fromString(orden));
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", "2026-12-10T10:00:00Z", inicio);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", fin, "2026-12-11T02:00:00Z");
+		guardarPeriodoDeOrden(linea, "CANCELADA", inicio, fin);
+		guardarPeriodoDeOrden(linea, "FINALIZADA", inicio, fin);
+		guardarPeriodoDeOrden(linea, "BORRADOR", inicio, fin);
+		guardarPeriodoDeOrden(otraLinea, "EN_PRODUCCION", inicio, fin);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", null, inicio);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", fin, null);
+
+		String ruta = "/api/v1/ordenes-produccion/{id}/conflictos-programacion";
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("SIN_CONFLICTOS"))
+				.andExpect(jsonPath("$.estadoMantenimiento").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(0));
+		guardarPeriodoDeOrden(linea, "PAUSADA", "2026-12-10T17:00:00Z", null);
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.ordenesSinPeriodoVerificado").value(1));
+
+		String previo = guardarPeriodoDeOrden(linea, "PROGRAMADA", "2026-12-10T17:30:00Z", "2026-12-10T18:30:00Z");
+		String siguiente = guardarPeriodoDeOrden(linea, "EN_PRODUCCION", "2026-12-10T20:00:00Z", "2026-12-10T23:00:00Z");
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin).param("size", "1")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("CONFLICTOS"))
+				.andExpect(jsonPath("$.ordenesSinPeriodoVerificado").value(1))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(2))
+				.andExpect(jsonPath("$.conflictos[0].ordenId").value(previo))
+				.andExpect(jsonPath("$.conflictos[0].inicioSolapamiento").value(inicio))
+				.andExpect(jsonPath("$.conflictos[0].finSolapamiento").value("2026-12-10T18:30:00Z"));
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin).param("size", "1").param("page", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.conflictos[0].ordenId").value(siguiente))
+				.andExpect(jsonPath("$.conflictos[0].finSolapamiento").value(fin));
+		mvc.perform(get(ruta, orden).with(ajeno).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(operador).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", fin).param("finProgramado", inicio)).andExpect(status().isBadRequest());
+	}
+
+	private String guardarPeriodoDeOrden(String linea, String estado, String inicio, String fin) {
+		String orden = guardarOrdenProgramada(linea);
+		jdbc.update("""
+				UPDATE ordenes_produccion SET estado = ?, inicio_programado = CAST(? AS timestamptz),
+					fin_programado = CAST(? AS timestamptz) WHERE id = ?
+				""", estado, inicio, fin, UUID.fromString(orden));
+		return orden;
+	}
+
 	private String guardarOrdenProgramada(String linea) {
 		UUID id = UUID.randomUUID();
 		int filas = jdbc.update("""

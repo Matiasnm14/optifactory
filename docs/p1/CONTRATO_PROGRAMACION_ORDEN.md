@@ -24,6 +24,14 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 
 La consulta informa los hallazgos. La asignación de personas, las reservas de stock y la confirmación de la orden corresponden a sus respectivos flujos.
 
+## Consulta de conflictos
+
+`GET /api/v1/ordenes-produccion/{id}/conflictos-programacion` recibe la línea y el período propuestos. Requiere `SUPERVISION_PRODUCCION` sobre el área de la orden y verifica la compatibilidad de la línea.
+
+- Compara las ventanas programadas de otras órdenes de la misma línea en `PROGRAMADA`, `EN_PRODUCCION` o `PAUSADA`. Las ventanas consecutivas pueden compartir su límite. Al reprogramar, la consulta excluye la propia orden.
+- Devuelve los cruces conocidos paginados, con el código y el tramo exacto del solapamiento. Si hay una orden cuyo período incompleto o inválido impide descartar un cruce, muestra su presencia en `ordenesSinPeriodoVerificado`. El resultado de órdenes solo es `SIN_CONFLICTOS` si la consulta pudo descartar todos los cruces.
+- La verificación de ventanas de mantenimiento se devuelve por separado como `NO_VERIFICADO` hasta integrar la fuente de la #47. La #16 debe volver a comprobar los conflictos cuando confirme la programación, porque otra orden puede ocupar la misma línea después de la consulta. [Ventanas #47](https://github.com/Matiasnm14/optifactory/issues/47) · [Confirmación #16](https://github.com/Matiasnm14/optifactory/issues/16)
+
 ## Datos para confirmar
 
 | Campo | Contenido |
