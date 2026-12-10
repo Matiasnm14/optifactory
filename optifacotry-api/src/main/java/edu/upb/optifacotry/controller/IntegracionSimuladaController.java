@@ -2,8 +2,10 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.DatoSimuladoRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DatoSimuladoResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ConexionFuenteResponseDto;
 import edu.upb.optifacotry.repository.dto.response.MaquinaSimuladaResponseDto;
 import edu.upb.optifacotry.service.IntegracionSimuladaService;
+import edu.upb.optifacotry.service.ComunicacionFuenteService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,9 +22,11 @@ import java.util.UUID;
 @RequestMapping("/api/v1/integracion/simulada")
 public class IntegracionSimuladaController {
     private final IntegracionSimuladaService service;
+    private final ComunicacionFuenteService comunicacion;
 
-    public IntegracionSimuladaController(IntegracionSimuladaService service) {
+    public IntegracionSimuladaController(IntegracionSimuladaService service, ComunicacionFuenteService comunicacion) {
         this.service = service;
+        this.comunicacion = comunicacion;
     }
 
     @GetMapping("/maquinas")
@@ -44,5 +48,9 @@ public class IntegracionSimuladaController {
     @GetMapping("/maquinas/{maquinaId}/ultimo-valor")
     public DatoSimuladoResponseDto ultimoValor(@PathVariable UUID maquinaId, @RequestParam String variable) {
         return service.ultimoValido(maquinaId, variable);
+    }
+    @GetMapping("/maquinas/{maquinaId}/conexion")
+    public ConexionFuenteResponseDto conexion(@PathVariable UUID maquinaId) {
+        return comunicacion.consultar(maquinaId);
     }
 }

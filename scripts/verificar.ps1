@@ -14,6 +14,8 @@ Push-Location $projectRoot
 $testEnvironment = [ordered]@{
     OPTIFACTORY_API_TEST_DB_URL = 'jdbc:postgresql://localhost:5432/optifactory_test_api'
     OPTIFACTORY_HU01_TEST_DB_URL = 'jdbc:postgresql://localhost:5432/optifactory_test_hu01'
+    OPTIFACTORY_HU22_TEST_DB_URL = 'jdbc:postgresql://localhost:5432/optifactory_test_hu01'
+    OPTIFACTORY_HU23_TEST_DB_URL = 'jdbc:postgresql://localhost:5432/optifactory_test_hu01'
     OPTIFACTORY_TEST_DB_URL = 'jdbc:postgresql://localhost:5432/optifactory_test_api'
     OPTIFACTORY_TEST_DB_USERNAME = 'optifactory_demo'
     OPTIFACTORY_TEST_DB_PASSWORD = 'demo-local-hu01'
