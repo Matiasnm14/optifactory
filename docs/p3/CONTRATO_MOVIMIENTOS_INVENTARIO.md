@@ -16,7 +16,11 @@ Los almacenes carecen de asociación a áreas. Los movimientos generales se cons
 
 El alta serializa los movimientos por artículo. Se verifica el saldo del almacén y lote, las reservas vigentes y los bloqueos de calidad. Cuando el cruce entre reservas y bloqueos sea desconocido, se autoriza solo la cantidad que estaría cubierta incluso si ambos grupos fueran disjuntos. Esa cota es para decidir una salida. El saldo exacto de la #50 sigue sin verificar en ese caso.
 
-Una reserva sin lote se tiene en cuenta como restricción al validar una salida del artículo en ese almacén. La salida ordinaria utiliza el saldo libre. Consumir contra una reserva requiere integrar su liberación o consumo con el movimiento en la misma transacción. Para los bloqueos, solo la disposición de liberación reduce la restricción. Los futuros flujos de reserva, calidad y recepción deben compartir la coordinación por artículo cuando actualicen las cantidades utilizadas en esta validación.
+Una reserva sin lote reduce el saldo global del artículo en el almacén una sola vez. La salida debe caber tanto en el saldo de su lote como en el saldo global. El cálculo usa `DisponibilidadInventario`. Los movimientos y las reservas toman el mismo bloqueo de artículo. Consumir contra una reserva requiere integrar su liberación o consumo con el movimiento. Para los bloqueos solo la disposición de liberación reduce la restricción. Sus rutas de escritura siguen cerradas y deberán usar el mismo bloqueo cuando se habiliten.
+
+Para producción, la orden debe estar en producción y el artículo debe estar en los materiales de la operación. Una intervención completada rechaza salidas nuevas. La contabilización de repuestos declarados en trabajos queda pendiente en #57. El registro del trabajo todavía carece de asignación de almacén y lote.
+
+La unidad y el requisito de lote quedan fijos desde el primer movimiento. Las entradas y salidas respetan ese requisito. Una devolución conserva el lote de la salida original y permite devolver un artículo desactivado a un almacén activo.
 
 ## Contabilización e historial (#57)
 

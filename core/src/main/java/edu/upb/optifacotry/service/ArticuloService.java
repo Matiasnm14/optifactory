@@ -67,8 +67,11 @@ public class ArticuloService {
     @Transactional
     public ArticuloResponseDto update(UUID id, ArticuloRequestDto request) {
         Articulo entidad = entidades.bloquear(Articulo.class, id);
-        if (!Objects.equals(entidad.getUnidad(), request.unidad()) && movimientos.existsByArticulo_Id(id)) {
-            throw new ConflictException("No se puede cambiar la unidad de un artículo con movimientos registrados.");
+        boolean cambiaUnidad = !Objects.equals(entidad.getUnidad(), request.unidad());
+        boolean cambiaLote = request.requiereLote() != null
+                && Boolean.TRUE.equals(entidad.getRequiereLote()) != request.requiereLote();
+        if ((cambiaUnidad || cambiaLote) && movimientos.existsByArticulo_Id(id)) {
+            throw new ConflictException("No se puede cambiar la unidad o el uso de lotes de un artículo con movimientos registrados.");
         }
         var anterior = toResponse(entidad);
         applyRequest(request, entidad);

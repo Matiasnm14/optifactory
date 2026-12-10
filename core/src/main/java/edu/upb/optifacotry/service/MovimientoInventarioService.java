@@ -129,12 +129,14 @@ public class MovimientoInventarioService {
     private void validarExistencias(TipoMovimientoInventario tipo, MovimientoInventario movimiento) {
         var articulo = movimiento.getArticulo();
         var lote = movimiento.getLote();
-        if (!Boolean.TRUE.equals(articulo.getActivo()) || !Boolean.TRUE.equals(movimiento.getAlmacen().getActivo())) {
-            throw new ConflictException("El artículo y el almacén deben estar activos.");
+        if (!Boolean.TRUE.equals(movimiento.getAlmacen().getActivo())
+                || (tipo != TipoMovimientoInventario.DEVOLUCION && !Boolean.TRUE.equals(articulo.getActivo()))) {
+            throw new ConflictException("El almacén debe estar activo. Una entrada o salida requiere un artículo activo.");
         }
         UUID articuloId = entidades.id(articulo);
-        if ((lote == null && Boolean.TRUE.equals(articulo.getRequiereLote()))
-                || (lote != null && !articuloId.equals(entidades.id(lote.getArticulo())))) {
+        if (tipo != TipoMovimientoInventario.DEVOLUCION
+                && ((lote != null) != Boolean.TRUE.equals(articulo.getRequiereLote())
+                || (lote != null && !articuloId.equals(entidades.id(lote.getArticulo()))))) {
             throw new InvalidRequestException("Indique un lote que corresponda al artículo cuando sea requerido.");
         }
         if (tipo == TipoMovimientoInventario.DEVOLUCION) {
@@ -149,11 +151,44 @@ public class MovimientoInventarioService {
             }
         }
         if (tipo == TipoMovimientoInventario.SALIDA) {
+            validarDestino(movimiento);
             validarSalida(movimiento, articuloId, entidades.id(lote), entidades.id(movimiento.getAlmacen()));
         }
     }
 
+    private void validarDestino(MovimientoInventario movimiento) {
+        UUID intervencionId = entidades.id(movimiento.getIntervencion());
+        if (intervencionId != null && EstadoIntervencion.COMPLETADA.name().equals(
+                entidades.bloquear(Intervencion.class, intervencionId).getEstado())) {
+            throw new ConflictException("La intervención completada no admite salidas nuevas.");
+        }
+        var operacion = movimiento.getOperacionOrden();
+        if (operacion != null) {
+            UUID ordenId = entidades.id(operacion.getOrden());
+            if (ordenId == null || !"EN_PRODUCCION".equals(
+                    entidades.bloquear(OrdenProduccion.class, ordenId).getEstado())) {
+                throw new ConflictException("La orden debe estar en producción para registrar una salida.");
+            }
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM materiales_requeridos WHERE operacion_id = ? AND articulo_id = ?)
+                    """, Boolean.class, entidades.id(operacion.getOperacionProducto()), entidades.id(movimiento.getArticulo())))) {
+                throw new InvalidRequestException("El artículo no está entre los materiales requeridos de la operación.");
+            }
+        }
+    }
+
     private void validarSalida(MovimientoInventario movimiento, UUID articulo, UUID lote, UUID almacen) {
+        if (movimiento.getCantidad().compareTo(saldoUtilizable(articulo, almacen, lote, false, null)) > 0) {
+            throw new ConflictException("La salida supera la cantidad utilizable verificable.");
+        }
+    }
+
+    BigDecimal saldoUtilizable(UUID articulo, UUID almacen, UUID lote, boolean sinAsignar, UUID excluirReserva) {
+        BigDecimal global = saldo(articulo, almacen, null, true, excluirReserva);
+        return sinAsignar ? global : saldo(articulo, almacen, lote, false, excluirReserva).min(global);
+    }
+
+    private BigDecimal saldo(UUID articulo, UUID almacen, UUID lote, boolean global, UUID excluirReserva) {
         BigDecimal existentes = jdbc.queryForObject("""
                 SELECT CASE WHEN count(*) FILTER (
                                 WHERE cantidad IS NULL OR cantidad <= 0 OR tipo IS NULL
@@ -161,33 +196,35 @@ public class MovimientoInventarioService {
                             ELSE coalesce(sum(CASE WHEN tipo = 'SALIDA' THEN -cantidad ELSE cantidad END), 0)
                        END
                 FROM movimientos_inventario
-                WHERE articulo_id = ? AND almacen_id = ? AND lote_id IS NOT DISTINCT FROM cast(? AS uuid)
-                """, BigDecimal.class, articulo, almacen, lote);
+                WHERE articulo_id = ? AND almacen_id = ?
+                    AND (? OR lote_id IS NOT DISTINCT FROM cast(? AS uuid))
+                """, BigDecimal.class, articulo, almacen, global, lote);
         BigDecimal reservas = jdbc.queryForObject("""
                 SELECT CASE WHEN count(*) FILTER (WHERE cantidad IS NULL OR cantidad < 0) > 0 THEN NULL
                             ELSE coalesce(sum(cantidad), 0) END
                 FROM reservas_materiales
                 WHERE articulo_id = ? AND almacen_id = ?
-                    AND (lote_id IS NULL OR lote_id = cast(? AS uuid))
-                    AND upper(coalesce(estado, '')) NOT IN ('LIBERADA', 'CANCELADA', 'CONSUMIDA')
-                """, BigDecimal.class, articulo, almacen, lote);
-        BigDecimal bloqueos = lote == null ? BigDecimal.ZERO : jdbc.queryForObject("""
+                    AND (? OR lote_id IS NOT DISTINCT FROM cast(? AS uuid))
+                    AND id IS DISTINCT FROM cast(? AS uuid)
+                    AND upper(btrim(coalesce(estado, ''))) NOT IN ('LIBERADA', 'CANCELADA', 'CONSUMIDA')
+                """, BigDecimal.class, articulo, almacen, global, lote, excluirReserva);
+        BigDecimal bloqueos = jdbc.queryForObject("""
                 SELECT CASE WHEN count(*) FILTER (WHERE b.cantidad IS NULL OR b.cantidad < 0) > 0 THEN NULL
                             ELSE coalesce(sum(greatest(b.cantidad - coalesce(l.cantidad, 0), 0)), 0) END
                 FROM bloqueos_lote b
+                JOIN lotes lote_bloqueado ON lote_bloqueado.id = b.lote_id
                 LEFT JOIN LATERAL (
                     SELECT sum(d.cantidad) AS cantidad FROM disposiciones_lote d
-                    WHERE d.bloqueo_id = b.id AND d.decision = 'LIBERACION' AND d.cantidad > 0
+                    WHERE d.bloqueo_id = b.id AND upper(btrim(d.decision)) = 'LIBERACION' AND d.cantidad > 0
                 ) l ON true
-                WHERE b.lote_id = ? AND b.almacen_id = ?
-                """, BigDecimal.class, lote, almacen);
-        if (existentes == null || reservas == null || bloqueos == null) {
+                WHERE lote_bloqueado.articulo_id = ? AND b.almacen_id = ?
+                    AND (? OR b.lote_id IS NOT DISTINCT FROM cast(? AS uuid))
+                """, BigDecimal.class, articulo, almacen, global, lote);
+        if (existentes == null || existentes.signum() < 0 || reservas == null || bloqueos == null) {
             throw new ConflictException("El saldo utilizable no se puede verificar.");
         }
         // Sin un cruce confirmado, esta cota permite únicamente salidas cubiertas incluso si son disjuntos.
-        if (movimiento.getCantidad().compareTo(existentes.subtract(reservas).subtract(bloqueos)) > 0) {
-            throw new ConflictException("La salida supera la cantidad utilizable verificable.");
-        }
+        return DisponibilidadInventario.calcular(existentes, reservas, bloqueos, BigDecimal.ZERO).disponibles();
     }
 
     private TipoMovimientoInventario tipoDe(String tipo) {

@@ -4527,6 +4527,9 @@ class OptifacotryApplicationTests {
 		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado.replace("\"kg\"", "\"g\"")))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.unidad").value("g"));
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado.replace("\"kg\"}", "\"g\",\"requiereLote\":false}")))
+				.andExpect(status().isConflict());
 		assertThat(altaComo(recurso, entrada, inventario)).isEqualTo(recibida);
 		enviarAlta(recurso, entrada.replace("\"cantidad\":100", "\"cantidad\":101"), inventario)
 				.andExpect(status().isConflict());
@@ -4546,8 +4549,10 @@ class OptifacotryApplicationTests {
 		String origen = entregada.path("id").asText();
 		String devolucion = agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 70, UUID.randomUUID()),
 				"movimientoOrigenId", origen);
+		jdbc.update("UPDATE articulos SET activo = false WHERE id = ?", articulo);
 		var devuelta = altaComo(recurso, devolucion, inventario);
 		assertThat(altaComo(recurso, devolucion, inventario)).isEqualTo(devuelta);
+		jdbc.update("UPDATE articulos SET activo = true WHERE id = ?", articulo);
 		enviarAlta(recurso, agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 1, UUID.randomUUID()),
 				"movimientoOrigenId", origen), inventario).andExpect(status().isConflict());
 		mvc.perform(get("/api/v1/" + recurso + "/{id}", devuelta.path("id").asText()).with(inventario))
@@ -4573,6 +4578,23 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void descuentaLaReservaSinLoteSoloDelSaldoGlobal() throws Exception {
+		var inventario = usuarioDeArea("inventario-reserva-global", altaArea("Área de reserva global"), "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), loteA = UUID.randomUUID(), loteB = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?), (?, ?)", loteA, articulo, loteB, articulo);
+		String recurso = "movimientos-inventario";
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, almacen, loteA, 100, UUID.randomUUID()), inventario);
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, almacen, loteB, 100, UUID.randomUUID()), inventario);
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, 150, 'ACTIVA')", UUID.randomUUID(), articulo, almacen);
+		altaComo(recurso, datosMovimiento("SALIDA", articulo, almacen, loteA, 50, UUID.randomUUID()), inventario);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, loteB, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+	}
+
+	@Test
 	void exigeElAmbitoCompletoDeLaIntervencionEnAltasEHistorial() throws Exception {
 		String areaMaquina = altaArea("Área de máquina para movimientos");
 		String areaTecnico = altaArea("Área de técnico para movimientos");
@@ -4586,7 +4608,7 @@ class OptifacotryApplicationTests {
 		jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
 		jdbc.update("INSERT INTO personas (id, area_id) VALUES (?, ?)", tecnico, UUID.fromString(areaTecnico));
 		jdbc.update("INSERT INTO intervenciones (id, maquina_id, tecnico_id) VALUES (?, ?, ?)", intervencion, maquina, tecnico);
-		jdbc.update("INSERT INTO articulos (id, activo) VALUES (?, true)", articulo);
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
 		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
 		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
 		String recurso = "movimientos-inventario";
@@ -4598,6 +4620,9 @@ class OptifacotryApplicationTests {
 		jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[?, ?] WHERE id = ?",
 				UUID.fromString(areaMaquina), UUID.fromString(areaTecnico), UUID.fromString(usuario));
 		String salidaId = altaComo(recurso, salida, inventario).path("id").asText();
+		jdbc.update("UPDATE intervenciones SET estado = 'COMPLETADA' WHERE id = ?", intervencion);
+		enviarAlta(recurso, agregarCampo(datosMovimiento("SALIDA", articulo, almacen, lote, 1, UUID.randomUUID()),
+				"intervencionId", intervencion.toString()), inventario).andExpect(status().isConflict());
 		String devolucion = agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 1, UUID.randomUUID()),
 				"movimientoOrigenId", salidaId);
 		String devolucionId = altaComo(recurso, devolucion, inventario).path("id").asText();
