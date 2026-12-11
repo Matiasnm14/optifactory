@@ -12,7 +12,8 @@ public record AvanceOrdenResponseDto(
         BigDecimal aceptadas,
         BigDecimal rechazadas,
         BigDecimal pendientes,
-        BigDecimal aceptadasFaltantes
+        BigDecimal aceptadasFaltantes,
+        UUID ultimaCorreccionId
 ) {
     public enum EstadoAcumulado {
         SIN_OPERACION, SIN_REPORTES, PARCIAL, CONFIRMADO

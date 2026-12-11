@@ -4896,22 +4896,28 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
-	void corrigeSolamenteElReporteGlobalVigenteYConservaElAcumuladoOriginal() throws Exception {
+	void aplicaLaUltimaCorreccionGlobalYConservaElReporteOriginal() throws Exception {
 		String orden = ordenParaCorreccion();
 		var actor = user("operador");
 		String turno = turnoParaCorreccion();
+		String avance = crearAvanceParaCorreccion(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", UUID.fromString(orden));
 		String recurso = "correcciones-produccion";
 		var parcial = deserializar(enviarReporteAvance(orden,
 				datosReporteAvance(turno, 0, 3, 3, 0, false).toString(), actor).andExpect(status().isCreated()));
 		var solicitudParcial = datosCorreccion("REPORTE_GLOBAL", parcial.path("id").asText());
 		var correccionParcial = altaComo(recurso, solicitudParcial.toString(), actor);
-		var resultado = deserializar(enviarReporteAvance(orden,
-				datosReporteAvance(turno, 1, 4, 4, 0, true).toString(), actor).andExpect(status().isCreated()));
+		var reporteFinal = datosReporteAvance(turno, 1, 100, 95, 5, true)
+				.put("ultimaCorreccionIdEsperada", correccionParcial.path("id").asText());
+		var resultado = deserializar(enviarReporteAvance(orden, reporteFinal.toString(), actor)
+				.andExpect(status().isCreated()));
 		assertThat(altaComo(recurso, solicitudParcial.toString(), actor)).isEqualTo(correccionParcial);
 		var nuevaParcial = datosCorreccion("REPORTE_GLOBAL", parcial.path("id").asText())
 				.put("ultimaCorreccionIdEsperada", correccionParcial.path("id").asText());
 		enviarAlta(recurso, nuevaParcial.toString(), actor).andExpect(status().isConflict());
 		var solicitud = datosCorreccion("REPORTE_GLOBAL", resultado.path("id").asText());
+		solicitud.putObject("cantidades").put("procesadas", 100).put("aceptadas", 96)
+				.put("rechazadas", 4).put("pendientes", 0);
 		var conPendientes = solicitud.deepCopy();
 		conPendientes.putObject("cantidades").put("procesadas", 4).put("aceptadas", 3)
 				.put("rechazadas", 0).put("pendientes", 1);
@@ -4923,7 +4929,109 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk());
 		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(actor))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CONFIRMADO"))
-				.andExpect(jsonPath("$.aceptadas").value(4));
+				.andExpect(jsonPath("$.revision").value(2))
+				.andExpect(jsonPath("$.ultimaCorreccionId").value(correccion.path("id").asText()))
+				.andExpect(jsonPath("$.aceptadas").value(96))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(4));
+
+		var siguiente = datosCorreccion("REPORTE_GLOBAL", resultado.path("id").asText())
+				.put("ultimaCorreccionIdEsperada", correccion.path("id").asText());
+		siguiente.putObject("cantidades").put("procesadas", 105).put("aceptadas", 101)
+				.put("rechazadas", 4).put("pendientes", 0);
+		var segundaCorreccion = altaComo(recurso, siguiente.toString(), actor);
+		assertThat(altaComo(recurso, solicitud.toString(), actor)).isEqualTo(correccion);
+		altaComo(recurso, datosCorreccion("AVANCE_OPERACION", avance).toString(), actor);
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(actor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CONFIRMADO"))
+				.andExpect(jsonPath("$.revision").value(2))
+				.andExpect(jsonPath("$.ultimaCorreccionId").value(segundaCorreccion.path("id").asText()))
+				.andExpect(jsonPath("$.procesadas").value(105))
+				.andExpect(jsonPath("$.aceptadas").value(101))
+				.andExpect(jsonPath("$.rechazadas").value(4))
+				.andExpect(jsonPath("$.pendientes").value(0))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(0));
+
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance/reportes", orden)
+				.param("sort", "revision,desc").with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].id").value(resultado.path("id").asText()))
+				.andExpect(jsonPath("$.content[0].procesadas").value(100))
+				.andExpect(jsonPath("$.content[0].aceptadas").value(95));
+		assertThat(deserializar(enviarReporteAvance(orden, reporteFinal.toString(), actor)
+				.andExpect(status().isCreated()))).isEqualTo(resultado);
+		var ajeno = usuarioDeArea("operario-acumulado-corregido-ajeno", altaArea("Área ajena al acumulado"),
+				"OPERACION");
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(ajeno))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void validaUnReporteNuevoContraLaCorreccionVigenteYConservaReintentos() throws Exception {
+		String orden = ordenParaCorreccion();
+		String turno = turnoParaCorreccion();
+		var actor = user("operador");
+		var reporte = datosReporteAvance(turno, 0, 100, 95, 5, false);
+		var original = deserializar(enviarReporteAvance(orden, reporte.toString(), actor)
+				.andExpect(status().isCreated()));
+		var solicitud = datosCorreccion("REPORTE_GLOBAL", original.path("id").asText());
+		solicitud.putObject("cantidades").put("procesadas", 110).put("aceptadas", 107)
+				.put("rechazadas", 2).put("pendientes", 1);
+		var correccion = altaComo("correcciones-produccion", solicitud.toString(), actor);
+		String correccionId = correccion.path("id").asText();
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(actor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PARCIAL"))
+				.andExpect(jsonPath("$.ultimaCorreccionId").value(correccionId))
+				.andExpect(jsonPath("$.pendientes").value(1));
+		assertThat(deserializar(enviarReporteAvance(orden, reporte.toString(), actor)
+				.andExpect(status().isCreated()))).isEqualTo(original);
+
+		var siguiente = datosReporteAvance(turno, 1, 112, 110, 2, false);
+		enviarReporteAvance(orden, siguiente.toString(), actor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("Cambió la corrección del reporte. Consulte el avance vigente."));
+		enviarReporteAvance(orden, siguiente.deepCopy().put("ultimaCorreccionIdEsperada", UUID.randomUUID().toString())
+				.toString(), actor).andExpect(status().isConflict());
+		var menosProcesadas = datosReporteAvance(turno, 1, 105, 103, 2, false)
+				.put("ultimaCorreccionIdEsperada", correccionId);
+		enviarReporteAvance(orden, menosProcesadas.toString(), actor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail")
+						.value("Las procesadas acumuladas no pueden ser menores que las del reporte vigente."));
+		var menosDescartes = datosReporteAvance(turno, 1, 112, 111, 1, false)
+				.put("ultimaCorreccionIdEsperada", correccionId);
+		enviarReporteAvance(orden, menosDescartes.toString(), actor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("Reducir los descartes registrados requiere una corrección."));
+		siguiente.put("ultimaCorreccionIdEsperada", correccionId);
+		var guardado = deserializar(enviarReporteAvance(orden, siguiente.toString(), actor)
+				.andExpect(status().isCreated()));
+		assertThat(deserializar(enviarReporteAvance(orden, siguiente.toString(), actor)
+				.andExpect(status().isCreated()))).isEqualTo(guardado);
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/avance", orden).with(actor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2))
+				.andExpect(jsonPath("$.ultimaCorreccionId").isEmpty())
+				.andExpect(jsonPath("$.aceptadas").value(110));
+	}
+
+	@Test
+	void serializaUnaCorreccionGlobalYUnReporteNuevoBasadosEnElMismoAcumulado() throws Exception {
+		String orden = ordenParaCorreccion();
+		String turno = turnoParaCorreccion();
+		var actor = user("operador");
+		var original = deserializar(enviarReporteAvance(orden,
+				datosReporteAvance(turno, 0, 4, 4, 0, false).toString(), actor).andExpect(status().isCreated()));
+		String solicitud = datosCorreccion("REPORTE_GLOBAL", original.path("id").asText()).toString();
+		String nuevo = datosReporteAvance(turno, 1, 5, 4, 1, false).toString();
+		var supervisor = usuarioDeArea("supervisor-reporte-y-correccion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var correccion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarAlta("correcciones-produccion", solicitud, supervisor).andReturn().getResponse().getStatus();
+			});
+			var reporte = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarReporteAvance(orden, nuevo, actor).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{correccion.get(15, TimeUnit.SECONDS), reporte.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(201, 409);
+		}
 	}
 
 	private String ordenParaCorreccion() throws Exception {

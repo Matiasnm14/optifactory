@@ -21,6 +21,7 @@ import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VersionProducto;
 import edu.upb.optifacotry.repository.repos.AreaRepository;
+import edu.upb.optifacotry.repository.repos.CorreccionProduccionRepository;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
@@ -56,6 +57,7 @@ public class OrdenProduccionService {
     private final AreaRepository areas;
     private final RegistroProduccionRepository registros;
     private final ReporteAvanceOrdenRepository reportes;
+    private final CorreccionProduccionRepository correcciones;
     private final OperacionOrdenRepository operaciones;
     private final LineaRepository lineas;
     private final OperacionProductoRepository operacionesProducto;
@@ -67,6 +69,7 @@ public class OrdenProduccionService {
                                   AreaRepository areas,
                                   RegistroProduccionRepository registros,
                                   ReporteAvanceOrdenRepository reportes,
+                                  CorreccionProduccionRepository correcciones,
                                   OperacionOrdenRepository operaciones,
                                   LineaRepository lineas,
                                   OperacionProductoRepository operacionesProducto,
@@ -77,6 +80,7 @@ public class OrdenProduccionService {
         this.areas = areas;
         this.registros = registros;
         this.reportes = reportes;
+        this.correcciones = correcciones;
         this.operaciones = operaciones;
         this.lineas = lineas;
         this.operacionesProducto = operacionesProducto;
@@ -131,18 +135,19 @@ public class OrdenProduccionService {
         BigDecimal objetivo = orden.getCantidadObjetivo();
         if (origen == null) {
             return new AvanceOrdenResponseDto(null, EstadoAcumulado.SIN_OPERACION, 0, objetivo,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null);
         }
         var ultimo = reportes.findFirstByOrdenIdOrderByRevisionDesc(id).orElse(null);
         if (ultimo == null) {
             return new AvanceOrdenResponseDto(origen, EstadoAcumulado.SIN_REPORTES, 0, objetivo,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null);
         }
-        BigDecimal aceptadas = ultimo.getAceptadas();
-        BigDecimal faltantes = objetivo == null ? null : objetivo.subtract(aceptadas).max(BigDecimal.ZERO);
+        var vigente = reporteVigente(ultimo);
+        BigDecimal faltantes = objetivo == null ? null : objetivo.subtract(vigente.aceptadas()).max(BigDecimal.ZERO);
         var estado = ultimo.isResultadoFinal() ? EstadoAcumulado.CONFIRMADO : EstadoAcumulado.PARCIAL;
         return new AvanceOrdenResponseDto(origen, estado, ultimo.getRevision(), objetivo,
-                ultimo.getProcesadas(), aceptadas, ultimo.getRechazadas(), ultimo.getPendientes(), faltantes);
+                vigente.procesadas(), vigente.aceptadas(), vigente.rechazadas(), vigente.pendientes(), faltantes,
+                vigente.ultimaCorreccionId());
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -180,7 +185,12 @@ public class OrdenProduccionService {
         if (request.revisionAnterior() != revision) {
             throw new ConflictException("La revisión del reporte cambió. Consulte el avance vigente.");
         }
-        validarEstadoReporte(orden, ultimo, request);
+        var vigente = ultimo == null ? null : reporteVigente(ultimo);
+        UUID ultimaCorreccionId = vigente == null ? null : vigente.ultimaCorreccionId();
+        if (!Objects.equals(request.ultimaCorreccionIdEsperada(), ultimaCorreccionId)) {
+            throw new ConflictException("Cambió la corrección del reporte. Consulte el avance vigente.");
+        }
+        validarEstadoReporte(orden, vigente, request);
         catalogo.verificarParaAlta(operacion, orden);
 
         var reporte = new ReporteAvanceOrden();
@@ -201,7 +211,20 @@ public class OrdenProduccionService {
         return respuestaReporte(reportes.saveAndFlush(reporte));
     }
 
-    private void validarEstadoReporte(OrdenProduccion orden, ReporteAvanceOrden ultimo,
+    private ReporteVigente reporteVigente(ReporteAvanceOrden reporte) {
+        var correccion = correcciones.findFirstByReporte_IdAndRevisionIsNotNullOrderByRevisionDesc(reporte.getId())
+                .orElse(null);
+        if (correccion == null) {
+            return new ReporteVigente(reporte, null, reporte.getProcesadas(), reporte.getAceptadas(),
+                    reporte.getRechazadas(), reporte.getPendientes());
+        }
+        var cantidades = correccion.getValoresNuevos();
+        return new ReporteVigente(reporte, correccion.getId(), cantidades.get("procesadas").decimalValue(),
+                cantidades.get("aceptadas").decimalValue(), cantidades.get("rechazadas").decimalValue(),
+                cantidades.get("pendientes").decimalValue());
+    }
+
+    private void validarEstadoReporte(OrdenProduccion orden, ReporteVigente vigente,
                                       ReporteAvanceOrdenRequestDto request) {
         String estado = orden.getEstado();
         if (request.resultadoFinal()) {
@@ -217,13 +240,13 @@ public class OrdenProduccionService {
         if (orden.getLinea() == null) {
             throw new ConflictException("La orden debe tener una línea asignada para reportar el avance.");
         }
-        if (ultimo != null && ultimo.isResultadoFinal()) {
+        if (vigente != null && vigente.original().isResultadoFinal()) {
             throw new ConflictException("La orden ya tiene un resultado global confirmado.");
         }
-        if (ultimo != null && request.procesadas().compareTo(ultimo.getProcesadas()) < 0) {
+        if (vigente != null && request.procesadas().compareTo(vigente.procesadas()) < 0) {
             throw new ConflictException("Las procesadas acumuladas no pueden ser menores que las del reporte vigente.");
         }
-        if (ultimo != null && request.rechazadas().compareTo(ultimo.getRechazadas()) < 0) {
+        if (vigente != null && request.rechazadas().compareTo(vigente.rechazadas()) < 0) {
             throw new ConflictException("Reducir los descartes registrados requiere una corrección.");
         }
     }
@@ -247,6 +270,10 @@ public class OrdenProduccionService {
                 reporte.getLineaId(), reporte.getTurnoId(), reporte.getProcesadas(), reporte.getAceptadas(),
                 reporte.getRechazadas(), reporte.getPendientes(), reporte.isResultadoFinal(), reporte.getDescripcion(),
                 reporte.getResponsableId(), reporte.getRegistradoEn());
+    }
+
+    private record ReporteVigente(ReporteAvanceOrden original, UUID ultimaCorreccionId, BigDecimal procesadas,
+                                  BigDecimal aceptadas, BigDecimal rechazadas, BigDecimal pendientes) {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
