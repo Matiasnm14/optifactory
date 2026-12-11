@@ -2,9 +2,13 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.AlertaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AlertaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.AccionAlertaResponseDto;
 import edu.upb.optifacotry.service.AlertaService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -34,13 +38,42 @@ public class AlertaController {
     }
 
     @GetMapping
-    public PagedModel<AlertaResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
+    public PagedModel<AlertaResponseDto> findAll(
+            @PageableDefault(sort = {"creadaEn", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
         return new PagedModel<>(service.findAll(pageable));
     }
 
     @GetMapping("/{id}")
     public AlertaResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @PostMapping("/{id}/reconocer")
+    public AlertaResponseDto reconocer(@PathVariable UUID id) {
+        return service.reconocer(id);
+    }
+
+    @GetMapping("/{id}/acciones")
+    public PagedModel<AccionAlertaResponseDto> historial(@PathVariable UUID id,
+            @PageableDefault(sort = {"realizadaEn", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(service.historial(id, pageable));
+    }
+
+    @PostMapping("/{id}/acciones")
+    @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public AccionAlertaResponseDto registrar(@PathVariable UUID id, @Valid @RequestBody RegistrarAccion datos) {
+        return service.registrarAccion(id, datos.descripcion());
+    }
+
+    @PostMapping("/{id}/cerrar")
+    public AlertaResponseDto cerrar(@PathVariable UUID id, @Valid @RequestBody CerrarAlerta datos) {
+        return service.cerrar(id, datos.resultado());
+    }
+
+    public record RegistrarAccion(@NotBlank @Size(max = 2000) String descripcion) {
+    }
+
+    public record CerrarAlerta(@NotBlank @Size(max = 2000) String resultado) {
     }
 
     @PostMapping
