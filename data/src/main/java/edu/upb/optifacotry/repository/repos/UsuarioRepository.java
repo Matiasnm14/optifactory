@@ -15,4 +15,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Usuario> findLockedById(UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<Usuario> findForAuthorizationById(UUID id);
 }

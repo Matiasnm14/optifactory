@@ -2,6 +2,9 @@ package edu.upb.optifacotry.repository.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
@@ -18,6 +21,10 @@ public class ReporteAvanceOrden extends BaseEntity {
 
     @Column(name = "orden_id", nullable = false)
     private UUID ordenId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "orden_id", insertable = false, updatable = false)
+    private OrdenProduccion orden;
 
     @Column(name = "operacion_orden_id", nullable = false)
     private UUID operacionOrdenId;

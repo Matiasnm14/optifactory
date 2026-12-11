@@ -17,6 +17,7 @@ public record ReporteAvanceOrdenRequestDto(
         BigDecimal rechazadas,
         BigDecimal pendientes,
         @NotNull Boolean resultadoFinal,
-        @NotBlank @Size(max = 2000) String descripcion
+        @NotBlank @Size(max = 2000) String descripcion,
+        UUID ultimaCorreccionIdEsperada
 ) {
 }
