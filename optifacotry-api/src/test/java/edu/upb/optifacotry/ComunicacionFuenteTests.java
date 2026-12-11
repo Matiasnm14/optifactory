@@ -178,6 +178,7 @@ class ComunicacionFuenteTests {
             jdbc.update("delete from usuario_roles where usuario_id = ?", usuario);
             jdbc.update("delete from usuarios where id = ?", usuario);
             jdbc.update("delete from lineas where id = ?", linea);
+            jdbc.update("delete from alertas where area_id = ?", area);
             jdbc.update("delete from areas where id = ?", area);
         }
     }
