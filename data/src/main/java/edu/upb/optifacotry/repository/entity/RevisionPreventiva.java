@@ -23,6 +23,10 @@ public class RevisionPreventiva extends BaseEntity {
     @JoinColumn(name = "plan_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_plan_id"))
     private PlanPreventivo plan;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "maquina_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_maquina_id"))
+    private Maquina maquina;
+
     @Column(name = "clave_vencimiento", columnDefinition = "text")
     private String claveVencimiento;
 

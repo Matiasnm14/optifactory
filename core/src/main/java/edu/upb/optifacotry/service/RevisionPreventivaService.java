@@ -7,6 +7,7 @@ import edu.upb.optifacotry.repository.dto.response.PlanPreventivoNoVerificableDt
 import edu.upb.optifacotry.repository.dto.response.RevisionPreventivaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.VentanaMantenimientoDto;
 import edu.upb.optifacotry.repository.entity.Intervencion;
+import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.PlanPreventivo;
 import edu.upb.optifacotry.repository.entity.RevisionPreventiva;
 import edu.upb.optifacotry.repository.entity.Usuario;
@@ -72,7 +73,7 @@ public class RevisionPreventivaService {
         }
         if (maquinaId != null) {
             filtro = filtro.and((raiz, consulta, criterios) ->
-                    criterios.equal(raiz.get("plan").get("maquina").get("id"), maquinaId));
+                    criterios.equal(raiz.get("maquina").get("id"), maquinaId));
         }
         return repository.findAll(filtro, pageable).map(this::toResponse);
     }
@@ -176,6 +177,7 @@ public class RevisionPreventivaService {
 
             RevisionPreventiva revision = new RevisionPreventiva();
             revision.setPlan(plan);
+            revision.setMaquina(plan.getMaquina());
             revision.setClaveVencimiento(clave);
             revision.setEstado("PENDIENTE");
             revision.setVencimientoEn(vencimientoEn);
@@ -226,9 +228,9 @@ public class RevisionPreventivaService {
         Intervencion intervencion = null;
         if (request.intervencionId() != null) {
             intervencion = entidades.bloquear(Intervencion.class, request.intervencionId());
-            var maquinaPlan = revision.getPlan() == null ? null : revision.getPlan().getMaquina();
-            if (intervencion.getMaquina() == null || maquinaPlan == null
-                    || !entidades.id(intervencion.getMaquina()).equals(entidades.id(maquinaPlan))) {
+            var maquinaRevision = maquinaDe(revision);
+            if (intervencion.getMaquina() == null || maquinaRevision == null
+                    || !entidades.id(intervencion.getMaquina()).equals(entidades.id(maquinaRevision))) {
                 throw new InvalidRequestException("La intervención debe pertenecer a la máquina del plan.");
             }
         }
@@ -269,7 +271,7 @@ public class RevisionPreventivaService {
 
     private VentanaMantenimientoDto toVentana(RevisionPreventiva revision) {
         var plan = revision.getPlan();
-        var maquina = plan == null ? null : plan.getMaquina();
+        var maquina = maquinaDe(revision);
         return new VentanaMantenimientoDto(
                 revision.getId(),
                 entidades.id(plan),
@@ -293,24 +295,31 @@ public class RevisionPreventivaService {
 
     private void verificarAreas(RevisionPreventiva entidad, Set<UUID> areas) {
         AmbitoAreas.verificar(areas, () -> {
-            var plan = entidad.getPlan();
-            var maquinaPlan = plan == null ? null : plan.getMaquina();
-            var lineaMaquinaPlan = maquinaPlan == null ? null : maquinaPlan.getLinea();
-            var areaLineaMaquinaPlan = lineaMaquinaPlan == null ? null : lineaMaquinaPlan.getArea();
+            var maquinaRevision = maquinaDe(entidad);
+            var lineaMaquinaRevision = maquinaRevision == null ? null : maquinaRevision.getLinea();
+            var areaLineaMaquinaRevision = lineaMaquinaRevision == null ? null : lineaMaquinaRevision.getArea();
             var intervencion = entidad.getIntervencion();
             var maquinaIntervencion = intervencion == null ? null : intervencion.getMaquina();
             var lineaMaquinaIntervencion = maquinaIntervencion == null ? null : maquinaIntervencion.getLinea();
             var areaLineaMaquinaIntervencion = lineaMaquinaIntervencion == null
                     ? null : lineaMaquinaIntervencion.getArea();
             return AmbitoAreas.presentes(
-                    entidades.id(areaLineaMaquinaPlan),
+                    entidades.id(areaLineaMaquinaRevision),
                     entidades.id(areaLineaMaquinaIntervencion));
         });
     }
 
+    private Maquina maquinaDe(RevisionPreventiva revision) {
+        if (revision.getMaquina() != null) {
+            return revision.getMaquina();
+        }
+        var plan = revision.getPlan();
+        return plan == null ? null : plan.getMaquina();
+    }
+
     private RevisionPreventivaResponseDto toResponse(RevisionPreventiva entity) {
         var plan = entity.getPlan();
-        var maquina = plan == null ? null : plan.getMaquina();
+        var maquina = maquinaDe(entity);
         return new RevisionPreventivaResponseDto(
                 entity.getId(),
                 entidades.id(plan),

@@ -154,7 +154,7 @@ public class MaquinaService {
         comprobarMaquinaVisible(id, actor.areas());
         return revisionesPreventivas.findAll(
                 RevisionPreventivaRepository.visibles(actor.areas())
-                        .and((r, q, c) -> c.equal(r.get("plan").get("maquina").get("id"), id)),
+                        .and((r, q, c) -> c.equal(r.get("maquina").get("id"), id)),
                 pageable).map(r -> new AntecedenteRevisionPreventivaDto(
                         r.getId(),
                         entidades.id(r.getPlan()),

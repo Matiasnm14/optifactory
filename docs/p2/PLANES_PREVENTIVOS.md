@@ -90,17 +90,25 @@ pertenecer a la misma máquina del plan. Una revisión completada no se puede co
 elimina: el histórico se conserva.
 
 Las revisiones de una máquina se consultan con
-`GET /api/v1/maquinas/{id}/antecedentes/revisiones-preventivas`. Un plan con revisiones registradas no
-se puede eliminar: la API responde `409` para conservar el historial del equipo.
+`GET /api/v1/maquinas/{id}/antecedentes/revisiones-preventivas`. Cada revisión conserva la máquina con
+la que se generó: si el plan se reasigna a otro equipo, las revisiones anteriores permanecen en el
+historial de la máquina original. Un plan con revisiones registradas no se puede eliminar: la API
+responde `409` para conservar el historial del equipo.
 
 ## Migración
 
 La migración **V27** agrega la restricción de datos de los planes y las columnas
-`vencimiento_en`, `lectura_objetivo`, `resultado`, `completada_en` y `responsable_id` de las
-revisiones. También crea el índice único por `(plan_id, clave_vencimiento)`, los índices de consulta de
-revisiones y ventanas, y las restricciones de estado, ventana y resultado. Las restricciones se crean
-`NOT VALID` para conservar los registros históricos sin alterarlos; un registro histórico que no cumpla
-el contrato debe corregirse antes de volver a guardarlo.
+`maquina_id`, `vencimiento_en`, `lectura_objetivo`, `resultado`, `completada_en` y `responsable_id` de
+las revisiones. Las revisiones históricas heredan la máquina de su plan para que el historial por
+máquina no dependa de cambios posteriores del plan. También crea el índice único por
+`(plan_id, clave_vencimiento)`, los índices de consulta de revisiones y ventanas, y las restricciones de
+estado, ventana y resultado. Las restricciones se crean `NOT VALID` para conservar los registros
+históricos sin alterarlos; un registro histórico que no cumpla el contrato debe corregirse antes de
+volver a guardarlo.
+
+El CRUD anterior permitía repetir la clave de vencimiento de un mismo plan. Antes de crear el índice
+único, V27 conserva esos registros y marca los duplicados como `<clave>:DUPLICADO:<id>`, de modo que la
+migración no falla ni elimina historial.
 
 ## Flujo de estados
 

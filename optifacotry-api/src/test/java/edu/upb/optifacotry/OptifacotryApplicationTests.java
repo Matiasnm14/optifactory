@@ -5239,10 +5239,13 @@ class OptifacotryApplicationTests {
 		String maquina = altaComo("maquinas", """
 				{"codigo":"%s","nombre":"Equipo ventanas preventivas","lineaId":"%s","activo":true}
 				""".formatted("PREV-VEN-" + UUID.randomUUID(), linea), responsable).path("id").asText();
-		altaComo("planes-preventivos", """
+		String otraMaquina = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo reasignado","lineaId":"%s","activo":true}
+				""".formatted("PREV-VEN-OTRA-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String planId = altaComo("planes-preventivos", """
 				{"maquinaId":"%s","tipoVencimiento":"FECHA","frecuenciaTiempo":"7 days","fechaBase":"%s",
 				 "actividades":"Revisión semanal","activo":true}
-				""".formatted(maquina, Instant.now().minus(2, ChronoUnit.DAYS)), responsable);
+				""".formatted(maquina, Instant.now().minus(8, ChronoUnit.DAYS)), responsable).path("id").asText();
 
 		String ruta = "/api/v1/revisiones-preventivas";
 		String evaluacion = mvc.perform(post(ruta + "/evaluar").with(tecnico).with(csrf()))
@@ -5316,6 +5319,28 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.content[0].id").value(revisionId))
 				.andExpect(jsonPath("$.content[0].estado").value("COMPLETADA"))
 				.andExpect(jsonPath("$.content[0].resultado").value("Revisión semanal completada"));
+
+		mvc.perform(put("/api/v1/planes-preventivos/{id}", planId).with(responsable).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"maquinaId":"%s","tipoVencimiento":"FECHA","frecuenciaTiempo":"7 days",
+						 "fechaBase":"%s","actividades":"Revisión semanal","activo":true}
+						""".formatted(otraMaquina, Instant.now().minus(8, ChronoUnit.DAYS))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.maquinaId").value(otraMaquina));
+		mvc.perform(get("/api/v1/maquinas/{id}/antecedentes/revisiones-preventivas", maquina).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(revisionId));
+		mvc.perform(get("/api/v1/maquinas/{id}/antecedentes/revisiones-preventivas", otraMaquina).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta).param("maquinaId", maquina).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1));
+		mvc.perform(get(ruta).param("maquinaId", otraMaquina).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
 	}
 
 	private String guardarOrdenProgramada(String linea) {

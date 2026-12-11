@@ -39,16 +39,15 @@ public interface RevisionPreventivaRepository extends JpaRepository<RevisionPrev
             if (areas.isEmpty()) {
                 return criterios.disjunction();
             }
-            var plan = raiz.join("plan", JoinType.LEFT);
-            var maquinaPlan = plan.join("maquina", JoinType.LEFT);
-            var lineaMaquinaPlan = maquinaPlan.join("linea", JoinType.LEFT);
-            var areaLineaMaquinaPlan = lineaMaquinaPlan.join("area", JoinType.LEFT);
+            var maquina = raiz.join("maquina", JoinType.LEFT);
+            var lineaMaquina = maquina.join("linea", JoinType.LEFT);
+            var areaLineaMaquina = lineaMaquina.join("area", JoinType.LEFT);
             var intervencion = raiz.join("intervencion", JoinType.LEFT);
             var maquinaIntervencion = intervencion.join("maquina", JoinType.LEFT);
             var lineaMaquinaIntervencion = maquinaIntervencion.join("linea", JoinType.LEFT);
             var areaLineaMaquinaIntervencion = lineaMaquinaIntervencion.join("area", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
-                    AmbitoConsulta.area(areaLineaMaquinaPlan.get("id"), areas),
+                    AmbitoConsulta.area(areaLineaMaquina.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaIntervencion.get("id"), areas));
         };
     }
