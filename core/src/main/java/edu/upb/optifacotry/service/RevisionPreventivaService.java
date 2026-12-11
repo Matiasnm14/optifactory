@@ -114,7 +114,9 @@ public class RevisionPreventivaService {
                 continue;
             }
             verificarAreasDePlan(plan, actor.areas());
-            if (repository.existsByPlan_IdAndEstadoIn(plan.getId(), ESTADOS_ABIERTOS)) {
+            var maquina = plan.getMaquina();
+            if (repository.existsByPlan_IdAndMaquina_IdAndEstadoIn(
+                    plan.getId(), entidades.id(maquina), ESTADOS_ABIERTOS)) {
                 existentes++;
                 continue;
             }
@@ -147,7 +149,7 @@ public class RevisionPreventivaService {
                             "El plan no tiene contador, frecuencia o lectura base válida; no se pudo verificar el vencimiento."));
                     continue;
                 }
-                var ultima = lecturas.ultimas(plan.getMaquina().getId(), plan.getContador(), PageRequest.of(0, 1))
+                var ultima = lecturas.ultimas(maquina.getId(), plan.getContador(), PageRequest.of(0, 1))
                         .stream().filter(lectura -> lectura.getValor() != null).findFirst().orElse(null);
                 if (ultima == null) {
                     noVerificables.add(noVerificable(plan,
@@ -170,14 +172,15 @@ public class RevisionPreventivaService {
                 continue;
             }
 
-            if (repository.findByPlan_IdAndClaveVencimiento(plan.getId(), clave).isPresent()) {
+            if (repository.findByPlan_IdAndMaquina_IdAndClaveVencimiento(
+                    plan.getId(), entidades.id(maquina), clave).isPresent()) {
                 existentes++;
                 continue;
             }
 
             RevisionPreventiva revision = new RevisionPreventiva();
             revision.setPlan(plan);
-            revision.setMaquina(plan.getMaquina());
+            revision.setMaquina(maquina);
             revision.setClaveVencimiento(clave);
             revision.setEstado("PENDIENTE");
             revision.setVencimientoEn(vencimientoEn);

@@ -5221,6 +5221,95 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void reasignaPlanPorContadorYGeneraRevisionIndependientePorMaquina() throws Exception {
+		String area = altaArea("Área contador reasignado");
+		String identidadResponsable = "preventivo-reasigna-resp-" + UUID.randomUUID();
+		String responsableId = altaUsuario(identidadResponsable, area, true);
+		asignarRol(responsableId, "RESPONSABLE_MANTENIMIENTO");
+		var responsable = user(identidadResponsable);
+		var tecnico = usuarioDeArea("preventivo-reasigna-tec-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea contador reasignado","areaId":"%s","activo":true}
+				""".formatted(area), responsable).path("id").asText();
+		String maquinaA = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo A","lineaId":"%s","activo":true}
+				""".formatted("PREV-REASIGNA-A-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+		String maquinaB = altaComo("maquinas", """
+				{"codigo":"%s","nombre":"Equipo B","lineaId":"%s","activo":true}
+				""".formatted("PREV-REASIGNA-B-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+
+		String plan = altaComo("planes-preventivos", """
+				{"maquinaId":"%s","tipoVencimiento":"CONTADOR","contador":"horas","frecuenciaUso":100,
+				 "lecturaBase":0,"actividades":"Cambio por horas","activo":true}
+				""".formatted(maquinaA), responsable).path("id").asText();
+		for (String maquina : new String[]{maquinaA, maquinaB}) {
+			altaComo("lecturas-contadores", """
+					{"maquinaId":"%s","contador":"horas","valor":100,"unidad":"h","fuente":"manual","leidoEn":"%s"}
+					""".formatted(maquina, Instant.now()), responsable);
+		}
+
+		String ruta = "/api/v1/revisiones-preventivas";
+		String primera = mvc.perform(post(ruta + "/evaluar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.generadas").value(1))
+				.andExpect(jsonPath("$.existentes").value(0))
+				.andExpect(jsonPath("$.revisiones[0].maquinaId").value(maquinaA))
+				.andExpect(jsonPath("$.revisiones[0].claveVencimiento").value("CONTADOR:100"))
+				.andReturn().getResponse().getContentAsString();
+		String revisionA = jsonMapper.readTree(primera).path("revisiones").get(0).path("id").asText();
+
+		mvc.perform(put("/api/v1/planes-preventivos/{id}", plan).with(responsable).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"maquinaId":"%s","tipoVencimiento":"CONTADOR","contador":"horas","frecuenciaUso":100,
+						 "lecturaBase":0,"actividades":"Cambio por horas","activo":true}
+						""".formatted(maquinaB)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.maquinaId").value(maquinaB));
+
+		String segunda = mvc.perform(post(ruta + "/evaluar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.generadas").value(1))
+				.andExpect(jsonPath("$.existentes").value(0))
+				.andExpect(jsonPath("$.revisiones[0].planId").value(plan))
+				.andExpect(jsonPath("$.revisiones[0].maquinaId").value(maquinaB))
+				.andExpect(jsonPath("$.revisiones[0].claveVencimiento").value("CONTADOR:100"))
+				.andReturn().getResponse().getContentAsString();
+		String revisionB = jsonMapper.readTree(segunda).path("revisiones").get(0).path("id").asText();
+		assertThat(revisionB).isNotEqualTo(revisionA);
+
+		mvc.perform(post(ruta + "/{id}/completar", revisionA).with(responsable).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"resultado":"Revisión completada en A"}
+						"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("COMPLETADA"));
+		mvc.perform(post(ruta + "/evaluar").with(tecnico).with(csrf()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.generadas").value(0))
+				.andExpect(jsonPath("$.existentes").value(1));
+
+		mvc.perform(get("/api/v1/maquinas/{id}/antecedentes/revisiones-preventivas", maquinaA).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(revisionA))
+				.andExpect(jsonPath("$.content[0].estado").value("COMPLETADA"));
+		mvc.perform(get("/api/v1/maquinas/{id}/antecedentes/revisiones-preventivas", maquinaB).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(revisionB))
+				.andExpect(jsonPath("$.content[0].estado").value("PENDIENTE"));
+		mvc.perform(get(ruta).param("maquinaId", maquinaA).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1));
+		mvc.perform(get(ruta).param("maquinaId", maquinaB).with(tecnico))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1));
+	}
+
+	@Test
 	void registraVentanasVisiblesParaProduccionYConservaRevisionesCompletadas() throws Exception {
 		String area = altaArea("Área ventanas preventivas");
 		String areaAjena = altaArea("Área ajena ventanas preventivas");

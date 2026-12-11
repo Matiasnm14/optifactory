@@ -40,9 +40,13 @@ evaluación a una máquina.
 - Un plan por `CONTADOR` vence cuando la última lectura de ese contador alcanza
   `lecturaBase + n * frecuenciaUso`. Se toma el mayor umbral alcanzado.
 - La clave de vencimiento es determinista (`FECHA:<instante>` o `CONTADOR:<umbral>`) y un índice único
-  por plan y clave impide duplicar la revisión de un mismo vencimiento, aunque la evaluación se repita.
-- Un plan mantiene como máximo una revisión abierta (`PENDIENTE` o `PROGRAMADA`). Mientras exista, las
-  evaluaciones siguientes no generan otra.
+  por plan, máquina y clave impide duplicar la revisión de un mismo vencimiento, aunque la evaluación se
+  repita.
+- Un plan mantiene como máximo una revisión abierta (`PENDIENTE` o `PROGRAMADA`) por máquina. Mientras
+  exista, las evaluaciones siguientes no generan otra para esa máquina.
+- Si el plan se reasigna a otro equipo, la evaluación considera la máquina actual: la nueva máquina
+  puede generar su propia revisión aunque conserve la misma clave de vencimiento que una revisión de la
+  máquina anterior. Cada máquina mantiene así su historial independiente.
 - Si un plan por contador no tiene lecturas, la evaluación no inventa un vencimiento: lo informa en
   `noVerificables` con el contador y el motivo, porque no se pudo verificar la condición.
 
@@ -101,8 +105,8 @@ La migración **V27** agrega la restricción de datos de los planes y las column
 `maquina_id`, `vencimiento_en`, `lectura_objetivo`, `resultado`, `completada_en` y `responsable_id` de
 las revisiones. Las revisiones históricas heredan la máquina de su plan para que el historial por
 máquina no dependa de cambios posteriores del plan. También crea el índice único por
-`(plan_id, clave_vencimiento)`, los índices de consulta de revisiones y ventanas, y las restricciones de
-estado, ventana y resultado. Las restricciones se crean `NOT VALID` para conservar los registros
+`(plan_id, maquina_id, clave_vencimiento)`, los índices de consulta de revisiones y ventanas, y las
+restricciones de estado, ventana y resultado. Las restricciones se crean `NOT VALID` para conservar los registros
 históricos sin alterarlos; un registro histórico que no cumpla el contrato debe corregirse antes de
 volver a guardarlo.
 

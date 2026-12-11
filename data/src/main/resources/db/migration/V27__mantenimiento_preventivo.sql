@@ -42,7 +42,7 @@ WHERE r.plan_id = p.id
 -- registros y se marca el duplicado para poder crear el índice único sin perder historial.
 WITH duplicadas AS (
     SELECT id,
-           row_number() OVER (PARTITION BY plan_id, clave_vencimiento ORDER BY id) AS orden
+           row_number() OVER (PARTITION BY plan_id, maquina_id, clave_vencimiento ORDER BY id) AS orden
     FROM revisiones_preventivas
     WHERE plan_id IS NOT NULL
       AND clave_vencimiento IS NOT NULL
@@ -74,8 +74,8 @@ ALTER TABLE revisiones_preventivas ADD CONSTRAINT chk_revisiones_preventivas_res
     OR (resultado IS NOT NULL AND btrim(resultado) <> '' AND completada_en IS NOT NULL)
 ) NOT VALID;
 
-CREATE UNIQUE INDEX ux_revisiones_preventivas_plan_clave
-    ON revisiones_preventivas (plan_id, clave_vencimiento)
+CREATE UNIQUE INDEX ux_revisiones_preventivas_plan_maquina_clave
+    ON revisiones_preventivas (plan_id, maquina_id, clave_vencimiento)
     WHERE clave_vencimiento IS NOT NULL;
 
 CREATE INDEX idx_revisiones_preventivas_plan_estado

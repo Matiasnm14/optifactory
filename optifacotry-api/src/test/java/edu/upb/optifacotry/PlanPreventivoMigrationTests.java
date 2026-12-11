@@ -68,10 +68,21 @@ class PlanPreventivoMigrationTests {
                 String.class, duplicada)).startsWith(clave + ":DUPLICADO:");
 
         assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO revisiones_preventivas (id, plan_id, clave_vencimiento, estado)
-                VALUES (?, ?, ?, 'PENDIENTE')
-                """, UUID.randomUUID(), plan, clave))
+                INSERT INTO revisiones_preventivas (id, plan_id, maquina_id, clave_vencimiento, estado)
+                VALUES (?, ?, ?, ?, 'PENDIENTE')
+                """, UUID.randomUUID(), plan, maquina, clave))
                 .isInstanceOf(DataIntegrityViolationException.class);
+
+        UUID otraMaquina = UUID.randomUUID();
+        jdbc.update("INSERT INTO maquinas (id, codigo, nombre, linea_id, activo) VALUES (?, ?, ?, ?, true)",
+                otraMaquina, "PREV-MIG-B", "Equipo preventivo B", linea);
+        jdbc.update("""
+                INSERT INTO revisiones_preventivas (id, plan_id, maquina_id, clave_vencimiento, estado)
+                VALUES (?, ?, ?, ?, 'PENDIENTE')
+                """, UUID.randomUUID(), plan, otraMaquina, clave);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM revisiones_preventivas WHERE plan_id = ? AND clave_vencimiento = ?
+                """, Integer.class, plan, clave)).isEqualTo(2);
     }
 
     private void migrar(String esquema, String version) {
