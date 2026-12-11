@@ -95,7 +95,7 @@ se puede eliminar: la API responde `409` para conservar el historial del equipo.
 
 ## Migración
 
-La migración **V25** agrega la restricción de datos de los planes y las columnas
+La migración **V27** agrega la restricción de datos de los planes y las columnas
 `vencimiento_en`, `lectura_objetivo`, `resultado`, `completada_en` y `responsable_id` de las
 revisiones. También crea el índice único por `(plan_id, clave_vencimiento)`, los índices de consulta de
 revisiones y ventanas, y las restricciones de estado, ventana y resultado. Las restricciones se crean
