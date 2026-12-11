@@ -1,41 +1,80 @@
 package edu.upb.optifacotry.service;
 
-import edu.upb.optifacotry.repository.dto.request.RevisionPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CompletarRevisionPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.VentanaPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionPreventivaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.PlanPreventivoNoVerificableDto;
 import edu.upb.optifacotry.repository.dto.response.RevisionPreventivaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.VentanaMantenimientoDto;
 import edu.upb.optifacotry.repository.entity.Intervencion;
 import edu.upb.optifacotry.repository.entity.PlanPreventivo;
 import edu.upb.optifacotry.repository.entity.RevisionPreventiva;
+import edu.upb.optifacotry.repository.entity.Usuario;
+import edu.upb.optifacotry.repository.repos.LecturaContadorRepository;
+import edu.upb.optifacotry.repository.repos.PlanPreventivoRepository;
 import edu.upb.optifacotry.repository.repos.RevisionPreventivaRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class RevisionPreventivaService {
 
+    private static final Set<String> ESTADOS_ABIERTOS = Set.of("PENDIENTE", "PROGRAMADA");
+    private static final Set<String> ESTADOS_CONOCIDOS = Set.of("PENDIENTE", "PROGRAMADA", "COMPLETADA");
+    private static final String COMPLETADA = "COMPLETADA";
+
     private final RevisionPreventivaRepository repository;
+    private final PlanPreventivoRepository planes;
+    private final LecturaContadorRepository lecturas;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public RevisionPreventivaService(RevisionPreventivaRepository repository,
+                                     PlanPreventivoRepository planes,
+                                     LecturaContadorRepository lecturas,
                                      PermisosService permisos,
                                      EntidadesJpa entidades) {
         this.repository = repository;
+        this.planes = planes;
+        this.lecturas = lecturas;
         this.permisos = permisos;
         this.entidades = entidades;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional(readOnly = true)
-    public Page<RevisionPreventivaResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                RevisionPreventivaRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<RevisionPreventivaResponseDto> findAll(String estado, UUID maquinaId, Pageable pageable) {
+        var filtro = RevisionPreventivaRepository.visibles(permisos.actorActual().areas());
+        if (estado != null && !estado.isBlank()) {
+            String normalizado = estado.strip().toUpperCase(Locale.ROOT);
+            if (!ESTADOS_CONOCIDOS.contains(normalizado)) {
+                throw new InvalidRequestException("El estado debe ser PENDIENTE, PROGRAMADA o COMPLETADA.");
+            }
+            filtro = filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("estado"), normalizado));
+        }
+        if (maquinaId != null) {
+            filtro = filtro.and((raiz, consulta, criterios) ->
+                    criterios.equal(raiz.get("plan").get("maquina").get("id"), maquinaId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -47,39 +86,209 @@ public class RevisionPreventivaService {
                 .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
+    /**
+     * Evalúa los planes activos visibles y genera como máximo una revisión abierta por plan.
+     * La clave de vencimiento es determinista para no duplicar revisiones de un mismo vencimiento.
+     */
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
-    public RevisionPreventivaResponseDto create(RevisionPreventivaRequestDto request) {
+    public EvaluacionPreventivaResponseDto evaluar(UUID maquinaId) {
         var actor = permisos.actorActual();
-        RevisionPreventiva entidad = new RevisionPreventiva();
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
-        var guardada = repository.saveAndFlush(entidad);
-        entidades.refrescar(guardada);
-        return toResponse(guardada);
+        Specification<PlanPreventivo> filtro = PlanPreventivoRepository.visibles(actor.areas())
+                .and((raiz, consulta, criterios) -> criterios.isTrue(raiz.get("activo")));
+        if (maquinaId != null) {
+            filtro = filtro.and((raiz, consulta, criterios) ->
+                    criterios.equal(raiz.get("maquina").get("id"), maquinaId));
+        }
+
+        List<PlanPreventivo> visibles = planes.findAll(filtro, Sort.by("id"));
+        List<RevisionPreventivaResponseDto> generadas = new ArrayList<>();
+        List<PlanPreventivoNoVerificableDto> noVerificables = new ArrayList<>();
+        Instant ahora = Instant.now();
+        int existentes = 0;
+
+        for (PlanPreventivo visible : visibles) {
+            PlanPreventivo plan = entidades.bloquear(PlanPreventivo.class, visible.getId());
+            if (!Boolean.TRUE.equals(plan.getActivo())) {
+                continue;
+            }
+            verificarAreasDePlan(plan, actor.areas());
+            if (repository.existsByPlan_IdAndEstadoIn(plan.getId(), ESTADOS_ABIERTOS)) {
+                existentes++;
+                continue;
+            }
+
+            String tipo = plan.getTipoVencimiento() == null
+                    ? "" : plan.getTipoVencimiento().strip().toUpperCase(Locale.ROOT);
+            String clave;
+            Instant vencimientoEn = null;
+            BigDecimal lecturaObjetivo = null;
+
+            if ("FECHA".equals(tipo)) {
+                if (plan.getFechaBase() == null || plan.getFrecuenciaTiempo() == null
+                        || plan.getFrecuenciaTiempo().isBlank()
+                        || !planes.frecuenciaTiempoValida(plan.getFrecuenciaTiempo())) {
+                    noVerificables.add(noVerificable(plan,
+                            "El plan no tiene fecha base o frecuencia válida; no se pudo verificar el vencimiento."));
+                    continue;
+                }
+                var vencimientos = planes.vencimientosPorFecha(plan.getId(), ahora);
+                if (vencimientos.isEmpty()) {
+                    continue;
+                }
+                vencimientoEn = Instant.parse(vencimientos.getLast());
+                clave = "FECHA:" + vencimientoEn;
+            } else if ("CONTADOR".equals(tipo)) {
+                if (plan.getContador() == null || plan.getContador().isBlank()
+                        || plan.getFrecuenciaUso() == null || plan.getFrecuenciaUso().signum() <= 0
+                        || plan.getLecturaBase() == null) {
+                    noVerificables.add(noVerificable(plan,
+                            "El plan no tiene contador, frecuencia o lectura base válida; no se pudo verificar el vencimiento."));
+                    continue;
+                }
+                var ultima = lecturas.ultimas(plan.getMaquina().getId(), plan.getContador(), PageRequest.of(0, 1))
+                        .stream().filter(lectura -> lectura.getValor() != null).findFirst().orElse(null);
+                if (ultima == null) {
+                    noVerificables.add(noVerificable(plan,
+                            "No hay lectura del contador '" + plan.getContador()
+                                    + "'; no se pudo verificar el vencimiento."));
+                    continue;
+                }
+                BigDecimal umbral = plan.getLecturaBase().add(plan.getFrecuenciaUso());
+                if (ultima.getValor().compareTo(umbral) < 0) {
+                    continue;
+                }
+                BigDecimal intervalos = ultima.getValor().subtract(plan.getLecturaBase())
+                        .divide(plan.getFrecuenciaUso(), 0, RoundingMode.FLOOR);
+                lecturaObjetivo = plan.getLecturaBase()
+                        .add(plan.getFrecuenciaUso().multiply(intervalos));
+                clave = "CONTADOR:" + lecturaObjetivo.stripTrailingZeros().toPlainString();
+            } else {
+                noVerificables.add(noVerificable(plan,
+                        "El tipo de vencimiento del plan no es válido; no se pudo verificar el vencimiento."));
+                continue;
+            }
+
+            if (repository.findByPlan_IdAndClaveVencimiento(plan.getId(), clave).isPresent()) {
+                existentes++;
+                continue;
+            }
+
+            RevisionPreventiva revision = new RevisionPreventiva();
+            revision.setPlan(plan);
+            revision.setClaveVencimiento(clave);
+            revision.setEstado("PENDIENTE");
+            revision.setVencimientoEn(vencimientoEn);
+            revision.setLecturaObjetivo(lecturaObjetivo);
+            revision.setVentanaConfirmada(Boolean.FALSE);
+            generadas.add(toResponse(repository.save(revision)));
+        }
+
+        return new EvaluacionPreventivaResponseDto(generadas.size(), existentes, generadas, noVerificables);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
-    public RevisionPreventivaResponseDto update(UUID id, RevisionPreventivaRequestDto request) {
+    public RevisionPreventivaResponseDto registrarVentana(UUID id, VentanaPreventivaRequestDto request) {
         var actor = permisos.actorActual();
-        RevisionPreventiva entidad = entidades.bloquear(RevisionPreventiva.class, id);
-        verificarAreas(entidad, actor.areas());
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
+        RevisionPreventiva revision = entidades.bloquear(RevisionPreventiva.class, id);
+        verificarAreas(revision, actor.areas());
+        if (COMPLETADA.equals(revision.getEstado())) {
+            throw new ConflictException("La revisión ya fue completada.");
+        }
+        Instant inicio = request == null ? null : request.inicioIndisponibilidad();
+        Instant fin = request == null ? null : request.finIndisponibilidad();
+        if (inicio == null || fin == null || !fin.isAfter(inicio)) {
+            throw new InvalidRequestException("La ventana requiere inicio y fin, con el fin posterior al inicio.");
+        }
+        revision.setInicioIndisponibilidad(inicio);
+        revision.setFinIndisponibilidad(fin);
+        revision.setVentanaConfirmada(Boolean.TRUE);
+        revision.setEstado("PROGRAMADA");
         repository.flush();
-        entidades.refrescar(entidad);
-        return toResponse(entidad);
+        entidades.refrescar(revision);
+        return toResponse(revision);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
     @Transactional
-    public void delete(UUID id) {
+    public RevisionPreventivaResponseDto completar(UUID id, CompletarRevisionPreventivaRequestDto request) {
         var actor = permisos.actorActual();
-        RevisionPreventiva entidad = entidades.bloquear(RevisionPreventiva.class, id);
-        verificarAreas(entidad, actor.areas());
-        repository.delete(entidad);
+        RevisionPreventiva revision = entidades.bloquear(RevisionPreventiva.class, id);
+        verificarAreas(revision, actor.areas());
+        if (COMPLETADA.equals(revision.getEstado())) {
+            throw new ConflictException("La revisión ya fue completada.");
+        }
+        if (request == null || request.resultado() == null || request.resultado().isBlank()) {
+            throw new InvalidRequestException("La revisión requiere un resultado.");
+        }
+
+        Intervencion intervencion = null;
+        if (request.intervencionId() != null) {
+            intervencion = entidades.bloquear(Intervencion.class, request.intervencionId());
+            var maquinaPlan = revision.getPlan() == null ? null : revision.getPlan().getMaquina();
+            if (intervencion.getMaquina() == null || maquinaPlan == null
+                    || !entidades.id(intervencion.getMaquina()).equals(entidades.id(maquinaPlan))) {
+                throw new InvalidRequestException("La intervención debe pertenecer a la máquina del plan.");
+            }
+        }
+
+        revision.setIntervencion(intervencion);
+        revision.setResultado(request.resultado().strip());
+        revision.setCompletadaEn(Instant.now());
+        revision.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
+        revision.setEstado(COMPLETADA);
         repository.flush();
+        entidades.refrescar(revision);
+        return toResponse(revision);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true)
+    public List<VentanaMantenimientoDto> ventanas(Instant desde, Instant hasta) {
+        if (desde == null || hasta == null || !hasta.isAfter(desde)) {
+            throw new InvalidRequestException("La consulta de ventanas requiere desde y hasta, con hasta posterior a desde.");
+        }
+        var filtro = RevisionPreventivaRepository.visibles(permisos.actorActual().areas())
+                .and(RevisionPreventivaRepository.ventanasConfirmadas(desde, hasta));
+        return repository.findAll(filtro, Sort.by("inicioIndisponibilidad")).stream()
+                .map(this::toVentana)
+                .toList();
+    }
+
+    private PlanPreventivoNoVerificableDto noVerificable(PlanPreventivo plan, String motivo) {
+        var maquina = plan.getMaquina();
+        return new PlanPreventivoNoVerificableDto(
+                plan.getId(),
+                entidades.id(maquina),
+                maquina == null ? null : maquina.getCodigo(),
+                maquina == null ? null : maquina.getNombre(),
+                plan.getContador(),
+                motivo);
+    }
+
+    private VentanaMantenimientoDto toVentana(RevisionPreventiva revision) {
+        var plan = revision.getPlan();
+        var maquina = plan == null ? null : plan.getMaquina();
+        return new VentanaMantenimientoDto(
+                revision.getId(),
+                entidades.id(plan),
+                entidades.id(maquina),
+                maquina == null ? null : maquina.getCodigo(),
+                maquina == null ? null : maquina.getNombre(),
+                plan == null ? null : plan.getActividades(),
+                revision.getEstado(),
+                revision.getInicioIndisponibilidad(),
+                revision.getFinIndisponibilidad());
+    }
+
+    private void verificarAreasDePlan(PlanPreventivo plan, Set<UUID> areas) {
+        AmbitoAreas.verificar(areas, () -> {
+            var maquina = plan.getMaquina();
+            var linea = maquina == null ? null : maquina.getLinea();
+            var area = linea == null ? null : linea.getArea();
+            return AmbitoAreas.presentes(entidades.id(area));
+        });
     }
 
     private void verificarAreas(RevisionPreventiva entidad, Set<UUID> areas) {
@@ -99,26 +308,26 @@ public class RevisionPreventivaService {
         });
     }
 
-    private void applyRequest(RevisionPreventivaRequestDto request, RevisionPreventiva entity) {
-        entity.setPlan(entidades.referencia(PlanPreventivo.class, request.planId()));
-        entity.setClaveVencimiento(request.claveVencimiento());
-        entity.setEstado(request.estado());
-        entity.setIntervencion(entidades.referencia(Intervencion.class, request.intervencionId()));
-        entity.setInicioIndisponibilidad(request.inicioIndisponibilidad());
-        entity.setFinIndisponibilidad(request.finIndisponibilidad());
-        entity.setVentanaConfirmada(request.ventanaConfirmada());
-    }
-
     private RevisionPreventivaResponseDto toResponse(RevisionPreventiva entity) {
+        var plan = entity.getPlan();
+        var maquina = plan == null ? null : plan.getMaquina();
         return new RevisionPreventivaResponseDto(
-            entity.getId(),
-            entidades.id(entity.getPlan()),
-            entity.getClaveVencimiento(),
-            entity.getEstado(),
-            entidades.id(entity.getIntervencion()),
-            entity.getInicioIndisponibilidad(),
-            entity.getFinIndisponibilidad(),
-            entity.getVentanaConfirmada()
-        );
+                entity.getId(),
+                entidades.id(plan),
+                entidades.id(maquina),
+                maquina == null ? null : maquina.getCodigo(),
+                maquina == null ? null : maquina.getNombre(),
+                entity.getClaveVencimiento(),
+                entity.getEstado(),
+                plan == null ? null : plan.getActividades(),
+                entity.getVencimientoEn(),
+                entity.getLecturaObjetivo(),
+                entidades.id(entity.getIntervencion()),
+                entity.getInicioIndisponibilidad(),
+                entity.getFinIndisponibilidad(),
+                entity.getVentanaConfirmada(),
+                entity.getResultado(),
+                entity.getCompletadaEn(),
+                entidades.id(entity.getResponsable()));
     }
 }

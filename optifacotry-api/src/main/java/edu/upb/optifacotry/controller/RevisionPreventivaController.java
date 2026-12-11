@@ -1,27 +1,27 @@
 package edu.upb.optifacotry.controller;
 
-import edu.upb.optifacotry.repository.dto.request.RevisionPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CompletarRevisionPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.request.VentanaPreventivaRequestDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionPreventivaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RevisionPreventivaResponseDto;
+import edu.upb.optifacotry.repository.dto.response.VentanaMantenimientoDto;
 import edu.upb.optifacotry.service.RevisionPreventivaService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
-
-import static org.springframework.http.HttpStatus.NO_CONTENT;
 
 @RestController
 @RequestMapping("/api/v1/revisiones-preventivas")
@@ -34,8 +34,16 @@ public class RevisionPreventivaController {
     }
 
     @GetMapping
-    public PagedModel<RevisionPreventivaResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        return new PagedModel<>(service.findAll(pageable));
+    public PagedModel<RevisionPreventivaResponseDto> findAll(
+            @RequestParam(required = false) String estado,
+            @RequestParam(required = false) UUID maquinaId,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.findAll(estado, maquinaId, pageable));
+    }
+
+    @GetMapping("/ventanas")
+    public List<VentanaMantenimientoDto> ventanas(@RequestParam Instant desde, @RequestParam Instant hasta) {
+        return service.ventanas(desde, hasta);
     }
 
     @GetMapping("/{id}")
@@ -43,21 +51,20 @@ public class RevisionPreventivaController {
         return service.findById(id);
     }
 
-    @PostMapping
-    public ResponseEntity<RevisionPreventivaResponseDto> create(@Valid @RequestBody RevisionPreventivaRequestDto request) {
-        RevisionPreventivaResponseDto response = service.create(request);
-        return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
-                .pathSegment(response.id().toString()).build().toUri()).body(response);
+    @PostMapping("/evaluar")
+    public EvaluacionPreventivaResponseDto evaluar(@RequestParam(required = false) UUID maquinaId) {
+        return service.evaluar(maquinaId);
     }
 
-    @PutMapping("/{id}")
-    public RevisionPreventivaResponseDto update(@PathVariable UUID id, @Valid @RequestBody RevisionPreventivaRequestDto request) {
-        return service.update(id, request);
+    @PutMapping("/{id}/ventana")
+    public RevisionPreventivaResponseDto registrarVentana(@PathVariable UUID id,
+            @Valid @RequestBody VentanaPreventivaRequestDto request) {
+        return service.registrarVentana(id, request);
     }
 
-    @DeleteMapping("/{id}")
-    @ResponseStatus(NO_CONTENT)
-    public void delete(@PathVariable UUID id) {
-        service.delete(id);
+    @PostMapping("/{id}/completar")
+    public RevisionPreventivaResponseDto completar(@PathVariable UUID id,
+            @Valid @RequestBody CompletarRevisionPreventivaRequestDto request) {
+        return service.completar(id, request);
     }
 }

@@ -9,6 +9,7 @@ import edu.upb.optifacotry.repository.dto.response.RecursoCompatibleResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EstadoOperativoResponseDto;
 import edu.upb.optifacotry.repository.dto.response.AntecedenteParadaDto;
 import edu.upb.optifacotry.repository.dto.response.AntecedenteIntervencionDto;
+import edu.upb.optifacotry.repository.dto.response.AntecedenteRevisionPreventivaDto;
 import edu.upb.optifacotry.repository.entity.FuenteIntegracion;
 import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Usuario;
@@ -19,6 +20,7 @@ import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
 import edu.upb.optifacotry.repository.repos.ParadaRepository;
 import edu.upb.optifacotry.repository.repos.IntervencionRepository;
+import edu.upb.optifacotry.repository.repos.RevisionPreventivaRepository;
 import jakarta.persistence.criteria.JoinType;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.ConflictException;
@@ -48,12 +50,14 @@ public class MaquinaService {
     private final EstadoOperativoRepository estados;
     private final ParadaRepository paradas;
     private final IntervencionRepository intervenciones;
+    private final RevisionPreventivaRepository revisionesPreventivas;
 
     public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades,
                          AuditoriaCambioService auditoria, JsonMapper json,
                          DocumentoMaquinaRepository documentos, RecursoCompatibleRepository recursos,
                          EstadoOperativoRepository estados, ParadaRepository paradas,
-                         IntervencionRepository intervenciones) {
+                         IntervencionRepository intervenciones,
+                         RevisionPreventivaRepository revisionesPreventivas) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -64,6 +68,7 @@ public class MaquinaService {
         this.estados = estados;
         this.paradas = paradas;
         this.intervenciones = intervenciones;
+        this.revisionesPreventivas = revisionesPreventivas;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -140,6 +145,31 @@ public class MaquinaService {
         }), pageable).map(i -> new AntecedenteIntervencionDto(i.getId(), entidades.id(i.getSolicitud()),
                 i.getEstado(), i.getDiagnostico(), i.getActividades(), i.getResultado(), i.getVerificacion(),
                 i.getInicioIndisponibilidad(), i.getFinIndisponibilidad()));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @Transactional(readOnly = true)
+    public Page<AntecedenteRevisionPreventivaDto> antecedentesRevisionesPreventivas(UUID id, Pageable pageable) {
+        var actor = permisos.actorActual();
+        comprobarMaquinaVisible(id, actor.areas());
+        return revisionesPreventivas.findAll(
+                RevisionPreventivaRepository.visibles(actor.areas())
+                        .and((r, q, c) -> c.equal(r.get("plan").get("maquina").get("id"), id)),
+                pageable).map(r -> new AntecedenteRevisionPreventivaDto(
+                        r.getId(),
+                        entidades.id(r.getPlan()),
+                        r.getClaveVencimiento(),
+                        r.getEstado(),
+                        r.getPlan() == null ? null : r.getPlan().getActividades(),
+                        r.getVencimientoEn(),
+                        r.getLecturaObjetivo(),
+                        entidades.id(r.getIntervencion()),
+                        r.getInicioIndisponibilidad(),
+                        r.getFinIndisponibilidad(),
+                        r.getVentanaConfirmada(),
+                        r.getResultado(),
+                        r.getCompletadaEn(),
+                        entidades.id(r.getResponsable())));
     }
 
     private void comprobarMaquinaVisible(UUID id, Set<UUID> areas) {
