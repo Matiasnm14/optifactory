@@ -4718,6 +4718,59 @@ class OptifacotryApplicationTests {
 				UUID.randomUUID()), inventario);
 	}
 
+	@Test
+	void consultaExistenciasYSeparaSaldosVerificadosDeReservasSinLote() throws Exception {
+		String area = altaArea("Área consulta inventario");
+		var inventario = usuarioDeArea("inventario-consulta-saldos", area, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID(), articuloSinLote = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, unidad, requiere_lote, activo) VALUES (?, 'ud', true, true), (?, 'kg', false, true)",
+				articulo, articuloSinLote);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID()), inventario);
+		altaComo("movimientos-inventario", """
+				{"tipo":"ENTRADA","articuloId":"%s","almacenId":"%s","cantidad":15,"claveOperacion":"%s"}
+				""".formatted(articuloSinLote, almacen, UUID.randomUUID()), inventario);
+		UUID bloqueo = UUID.randomUUID();
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 20)", bloqueo, lote);
+		jdbc.update("INSERT INTO disposiciones_lote (id, bloqueo_id, cantidad, decision) VALUES (?, ?, 5, 'LIBERACION')",
+				UUID.randomUUID(), bloqueo);
+
+		String ruta = "/api/v1/existencias-inventario";
+		var primera = consultarExistencias(ruta, inventario);
+		var saldo = saldoDe(primera, articulo, "LOTE");
+		assertThat(saldo.path("existentes").asInt()).isEqualTo(100);
+		assertThat(saldo.path("bloqueadas").asInt()).isEqualTo(15);
+		assertThat(saldo.path("disponibles").asInt()).isEqualTo(85);
+		assertThat(saldo.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(saldoDe(primera, articuloSinLote, "SIN_LOTE").path("disponibles").asInt()).isEqualTo(15);
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, ?, 30, 'ACTIVA'), (?, ?, ?, NULL, 10, 'ACTIVA')",
+				UUID.randomUUID(), articulo, almacen, lote, UUID.randomUUID(), articulo, almacen);
+		var segunda = consultarExistencias(ruta, inventario);
+		var ambiguo = saldoDe(segunda, articulo, "LOTE");
+		assertThat(ambiguo.path("reservadas").asInt()).isEqualTo(30);
+		assertThat(ambiguo.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+		assertThat(ambiguo.path("disponibles").isNull()).isTrue();
+		assertThat(saldoDe(segunda, articulo, "RESERVA_SIN_LOTE_ASIGNADO").path("reservadas").asInt()).isEqualTo(10);
+		mvc.perform(get(ruta).with(usuarioDeArea("operario-sin-inventario", area, "OPERACION")))
+				.andExpect(status().isForbidden());
+		mvc.perform(get(ruta).param("size", "1").with(inventario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content.length()").value(1));
+	}
+
+	private JsonNode consultarExistencias(String ruta, RequestPostProcessor actor) throws Exception {
+		return deserializar(mvc.perform(get(ruta).param("size", "200").with(actor)).andExpect(status().isOk()));
+	}
+
+	private static JsonNode saldoDe(JsonNode pagina, UUID articulo, String alcance) {
+		return StreamSupport.stream(pagina.path("content").spliterator(), false)
+				.filter(fila -> articulo.toString().equals(fila.path("articuloId").asText())
+						&& alcance.equals(fila.path("alcance").asText()))
+				.findFirst().orElseThrow();
+	}
+
 	private static String datosMovimiento(String tipo, UUID articulo, UUID almacen, UUID lote,
 	                                     int cantidad, UUID clave) {
 		return """
