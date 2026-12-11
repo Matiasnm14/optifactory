@@ -11,6 +11,16 @@ import java.util.UUID;
 
 public interface MaquinaRepository extends JpaRepository<Maquina, UUID>, JpaSpecificationExecutor<Maquina> {
 
+    static Specification<Maquina> simuladasActivas(Set<UUID> areas) {
+        return visibles(areas).and((raiz, consulta, criterios) -> {
+            var fuente = raiz.join("fuente");
+            return criterios.and(criterios.isTrue(raiz.get("activo")),
+                    criterios.equal(criterios.upper(fuente.get("tipo")), "SIMULADA"),
+                    criterios.isNotNull(raiz.get("identificadorExterno")),
+                    criterios.notEqual(criterios.trim(raiz.get("identificadorExterno")), ""));
+        });
+    }
+
     static Specification<Maquina> buscar(String texto) {
         return (raiz, consulta, criterios) -> {
             String patron = "%" + texto.toLowerCase(java.util.Locale.ROOT)

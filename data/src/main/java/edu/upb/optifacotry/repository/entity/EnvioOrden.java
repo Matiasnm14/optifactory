@@ -29,6 +29,10 @@ public class EnvioOrden extends BaseEntity {
     @JoinColumn(name = "fuente_id", foreignKey = @ForeignKey(name = "fk_envios_ordenes_fuente_id"))
     private FuenteIntegracion fuente;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "maquina_id", foreignKey = @ForeignKey(name = "fk_envios_ordenes_maquina_id"))
+    private Maquina maquina;
+
     @Column(name = "correlacion", columnDefinition = "text", unique = true)
     private String correlacion;
 

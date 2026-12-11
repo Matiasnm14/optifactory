@@ -61,7 +61,7 @@ public class EnvioOrdenService {
     @Transactional
     public EnvioOrdenResponseDto update(UUID id, EnvioOrdenRequestDto request) {
         var actor = permisos.actorActual();
-        EnvioOrden entidad = entidades.bloquear(EnvioOrden.class, id);
+        EnvioOrden entidad = bloquearEnvioGenerico(id);
         verificarAreas(entidad, actor.areas());
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
@@ -74,10 +74,18 @@ public class EnvioOrdenService {
     @Transactional
     public void delete(UUID id) {
         var actor = permisos.actorActual();
-        EnvioOrden entidad = entidades.bloquear(EnvioOrden.class, id);
+        EnvioOrden entidad = bloquearEnvioGenerico(id);
         verificarAreas(entidad, actor.areas());
         repository.delete(entidad);
         repository.flush();
+    }
+
+    private EnvioOrden bloquearEnvioGenerico(UUID id) {
+        var envio = entidades.bloquear(EnvioOrden.class, id);
+        if (envio.getMaquina() != null) {
+            throw new ResourceNotFoundException(id);
+        }
+        return envio;
     }
 
     private void verificarAreas(EnvioOrden entidad, Set<UUID> areas) {
