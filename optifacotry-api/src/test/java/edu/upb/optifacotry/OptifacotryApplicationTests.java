@@ -4965,6 +4965,28 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void leeLasCantidadesHistoricasConLaPrecisionDePostgreSqlAlCorregir() throws Exception {
+		String orden = ordenParaCorreccion();
+		String turno = turnoParaCorreccion();
+		var actor = user("operador");
+		var original = deserializar(enviarReporteAvance(orden,
+				datosReporteAvance(turno, 0, 4, 4, 0, false).toString(), actor).andExpect(status().isCreated()));
+		UUID reporteId = UUID.fromString(original.path("id").asText());
+		var medicionHistorica = java.math.BigDecimal.ONE.movePointLeft(1024);
+		jdbc.update("UPDATE reportes_avance_orden SET procesadas = ?, aceptadas = ? WHERE id = ?",
+				medicionHistorica, medicionHistorica, reporteId);
+
+		String recurso = "correcciones-produccion";
+		var solicitud = datosCorreccion("REPORTE_GLOBAL", reporteId.toString());
+		var guardada = altaComo(recurso, solicitud.toString(), actor);
+		var respuesta = deserializar(mvc.perform(get("/api/v1/" + recurso + "/{id}", guardada.path("id").asText())
+				.with(actor)).andExpect(status().isOk()));
+		assertThat(respuesta.path("valoresAnteriores").path("aceptadas").decimalValue())
+				.isEqualByComparingTo(medicionHistorica);
+		assertThat(respuesta.path("valoresNuevos").path("aceptadas").asInt()).isEqualTo(3);
+	}
+
+	@Test
 	void validaUnReporteNuevoContraLaCorreccionVigenteYConservaReintentos() throws Exception {
 		String orden = ordenParaCorreccion();
 		String turno = turnoParaCorreccion();

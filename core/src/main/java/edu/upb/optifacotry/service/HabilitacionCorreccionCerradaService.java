@@ -2,11 +2,10 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.HabilitacionCorreccionCerradaRequestDto;
 import edu.upb.optifacotry.repository.dto.response.HabilitacionCorreccionCerradaResponseDto;
-import edu.upb.optifacotry.repository.entity.Area;
 import edu.upb.optifacotry.repository.entity.HabilitacionCorreccionCerrada;
-import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.AreaRepository;
 import edu.upb.optifacotry.repository.repos.HabilitacionCorreccionCerradaRepository;
+import edu.upb.optifacotry.repository.repos.UsuarioRepository;
 import edu.upb.optifacotry.repository.repos.UsuarioRolRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -27,17 +26,19 @@ public class HabilitacionCorreccionCerradaService {
     private static final String ENTIDAD = "habilitaciones_correccion_cerrada";
     private final HabilitacionCorreccionCerradaRepository habilitaciones;
     private final AreaRepository areas;
+    private final UsuarioRepository usuarios;
     private final UsuarioRolRepository roles;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
     public HabilitacionCorreccionCerradaService(HabilitacionCorreccionCerradaRepository habilitaciones,
-                                                AreaRepository areas, UsuarioRolRepository roles,
+                                                AreaRepository areas, UsuarioRepository usuarios, UsuarioRolRepository roles,
                                                 PermisosService permisos, EntidadesJpa entidades,
                                                 AuditoriaCambioService auditoria) {
         this.habilitaciones = habilitaciones;
         this.areas = areas;
+        this.usuarios = usuarios;
         this.roles = roles;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -53,8 +54,10 @@ public class HabilitacionCorreccionCerradaService {
     @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN')")
     @Transactional
     public HabilitacionCorreccionCerradaResponseDto otorgar(HabilitacionCorreccionCerradaRequestDto solicitud) {
-        UUID administrador = permisos.actorActual().usuarioId();
-        Usuario usuario = entidades.bloquear(Usuario.class, solicitud.usuarioId());
+        UUID administrador = requerirAdministradorVigente();
+        // Los bloqueos compartidos de ambas cuentas son compatibles incluso en asignaciones cruzadas.
+        var usuario = usuarios.findForAuthorizationById(solicitud.usuarioId())
+                .orElseThrow(() -> new ResourceNotFoundException(solicitud.usuarioId()));
         entidades.refrescar(usuario);
         UUID areaId = solicitud.areaId();
         if (!areas.existsById(areaId)) {
@@ -81,12 +84,13 @@ public class HabilitacionCorreccionCerradaService {
     @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN')")
     @Transactional
     public void retirar(UUID id) {
+        UUID administrador = requerirAdministradorVigente();
         var habilitacion = entidades.bloquear(HabilitacionCorreccionCerrada.class, id);
         if (habilitacion.getRetiradaEn() != null) {
             return;
         }
         var anterior = respuesta(habilitacion);
-        habilitacion.setRetiradaPor(permisos.actorActual().usuarioId());
+        habilitacion.setRetiradaPor(administrador);
         habilitacion.setRetiradaEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
         auditoria.auditarCambioDeCatalogo(ENTIDAD, id, "RETIRAR_HABILITACION", anterior, respuesta(habilitacion));
     }
@@ -96,6 +100,14 @@ public class HabilitacionCorreccionCerradaService {
                 .map(HabilitacionCorreccionCerrada::getId)
                 .orElseThrow(() -> new ForbiddenOperationException(
                         "Se requiere una habilitación vigente para corregir órdenes cerradas en el área."));
+    }
+
+    private UUID requerirAdministradorVigente() {
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("ADMIN")) {
+            throw new ForbiddenOperationException("Se requiere el rol de Administración vigente.");
+        }
+        return actor.usuarioId();
     }
 
     private HabilitacionCorreccionCerradaResponseDto respuesta(HabilitacionCorreccionCerrada h) {
