@@ -22,6 +22,9 @@ public class EstimacionReparacion extends BaseEntity {
     @JoinColumn(name = "intervencion_id", foreignKey = @ForeignKey(name = "fk_estimaciones_reparacion_intervencion_id"))
     private Intervencion intervencion;
 
+    @Column(name = "revision", insertable = false, updatable = false)
+    private Long revision;
+
     @Column(name = "finalizacion_estimada")
     private Instant finalizacionEstimada;
 

@@ -2,3 +2,5 @@
 .measurement{border:1px solid #dbe5e9;border-radius:7px;padding:12px;margin-top:12px}
 .remove-measurement{background:#e9f1f1;color:#31515b;margin-top:5px}
 .remove-measurement:hover:not(:disabled){background:#d6e6e5}
+
+.result.stale{background:#fff5e8;border-color:#e4bb73;color:#7d4c05}

@@ -9,6 +9,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.Formula;
 
 import java.time.Instant;
 
@@ -34,4 +35,8 @@ public class HistorialEstadoIntervencion extends BaseEntity {
 
     @Column(name = "cambiado_en")
     private Instant cambiadoEn;
+
+    @Formula("case when estado_anterior is null and estado_nuevo = 'PENDIENTE' then 0 "
+            + "when estado_anterior = 'PENDIENTE' and estado_nuevo = 'ASIGNADA' then 1 else 2 end")
+    private int ordenEmpate;
 }

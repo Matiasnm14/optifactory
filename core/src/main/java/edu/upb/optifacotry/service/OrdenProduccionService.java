@@ -61,6 +61,7 @@ public class OrdenProduccionService {
     private final OperacionProductoRepository operacionesProducto;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final CatalogoAvanceProduccion catalogo;
 
     public OrdenProduccionService(OrdenProduccionRepository repository,
                                   AreaRepository areas,
@@ -70,7 +71,8 @@ public class OrdenProduccionService {
                                   LineaRepository lineas,
                                   OperacionProductoRepository operacionesProducto,
                                   PermisosService permisos,
-                                  EntidadesJpa entidades) {
+                                  EntidadesJpa entidades,
+                                  CatalogoAvanceProduccion catalogo) {
         this.repository = repository;
         this.areas = areas;
         this.registros = registros;
@@ -80,6 +82,7 @@ public class OrdenProduccionService {
         this.operacionesProducto = operacionesProducto;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.catalogo = catalogo;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -159,7 +162,7 @@ public class OrdenProduccionService {
         if (origen == null) {
             throw new ConflictException("La orden requiere una operación de consolidación.");
         }
-        entidades.bloquear(OperacionOrden.class, origen);
+        var operacion = entidades.bloquear(OperacionOrden.class, origen);
         var orden = entidades.bloquear(OrdenProduccion.class, id);
         entidades.refrescar(orden);
         verificarArea(actor.areas(), entidades.id(orden.getArea()));
@@ -178,6 +181,7 @@ public class OrdenProduccionService {
             throw new ConflictException("La revisión del reporte cambió. Consulte el avance vigente.");
         }
         validarEstadoReporte(orden, ultimo, request);
+        catalogo.verificarParaAlta(operacion, orden);
 
         var reporte = new ReporteAvanceOrden();
         reporte.setOrdenId(id);
@@ -252,14 +256,13 @@ public class OrdenProduccionService {
             throw new ResourceNotFoundException(id);
         }
         // Mismo orden de bloqueo que en el alta de avances: primero la operación, después la orden.
-        var operacion = entidades.bloquear(OperacionOrden.class, operacionId);
+        var operacion = operacionId == null ? null : entidades.bloquear(OperacionOrden.class, operacionId);
         var orden = entidades.bloquear(OrdenProduccion.class, id);
         verificarArea(permisos.actorActual().areas(), entidades.id(orden.getArea()));
-        if (!id.equals(entidades.id(operacion.getOrden()))) {
+        if (operacion != null && !id.equals(entidades.id(operacion.getOrden()))) {
             throw new InvalidRequestException("La operación de consolidación debe pertenecer a la orden.");
         }
-        UUID actual = orden.getOperacionConsolidacionId();
-        if (operacionId.equals(actual)) {
+        if (Objects.equals(operacionId, orden.getOperacionConsolidacionId())) {
             return;
         }
         if (reportes.existsByOrdenId(id)) {

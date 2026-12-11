@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.entity.RegistroProduccion;
 import edu.upb.optifacotry.repository.entity.Turno;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
+import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -29,15 +30,21 @@ public class RegistroProduccionService {
     private static final Set<String> ESTADOS_SIN_ALTAS = Set.of("FINALIZADA", "CERRADA", "CANCELADA");
 
     private final RegistroProduccionRepository repository;
+    private final ReporteAvanceOrdenRepository reportes;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final CatalogoAvanceProduccion catalogo;
 
     public RegistroProduccionService(RegistroProduccionRepository repository,
+                                     ReporteAvanceOrdenRepository reportes,
                                      PermisosService permisos,
-                                     EntidadesJpa entidades) {
+                                     EntidadesJpa entidades,
+                                     CatalogoAvanceProduccion catalogo) {
         this.repository = repository;
+        this.reportes = reportes;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.catalogo = catalogo;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -76,6 +83,10 @@ public class RegistroProduccionService {
         if (orden.getEstado() != null && ESTADOS_SIN_ALTAS.contains(orden.getEstado())) {
             throw new ConflictException("El estado de la orden no admite nuevos avances de producción.");
         }
+        // La confirmación del reporte final toma el mismo bloqueo de la orden.
+        if (reportes.existsByOrdenIdAndResultadoFinalTrue(ordenId)) {
+            throw new ConflictException("La orden ya tiene un resultado global confirmado.");
+        }
         UUID lineaId = entidades.id(orden.getLinea());
         if (lineaId == null) {
             throw new ConflictException("La orden debe tener una línea asignada para registrar el avance.");
@@ -83,6 +94,7 @@ public class RegistroProduccionService {
         if (request.lineaId() != null && !lineaId.equals(request.lineaId())) {
             throw new InvalidRequestException("La línea indicada no coincide con la línea de la orden.");
         }
+        catalogo.verificarParaAlta(operacion, orden);
         RegistroProduccion entidad = new RegistroProduccion();
         entidad.setOperacionOrden(operacion);
         entidad.setLinea(orden.getLinea());

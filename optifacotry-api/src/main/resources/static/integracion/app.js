@@ -28,11 +28,24 @@ async function loadMachines() {
     await refresh();
   } catch (error) { notice(error.message, true); }
 }
+let refreshGeneration = 0;
 async function refresh() {
+  const generation = ++refreshGeneration;
   const id = $('machine').value; if (!id) return;
   const variable = $('query-variable').value.trim();
   try {
+    const connection = await request(`${base}/maquinas/${encodeURIComponent(id)}/conexion`);
+    if (generation !== refreshGeneration) return;
+    $('connection').classList.toggle('stale', connection.comunicacion === 'NO_ACTUALIZADA');
+    $('connection').textContent = connection.comunicacion === 'SIN_DATOS'
+      ? 'Sin comunicación válida registrada.'
+      : `${connection.comunicacion === 'NO_ACTUALIZADA' ? 'Comunicación no actualizada. Se conserva el último dato conocido.' : 'Comunicación actualizada.'} Última recepción válida: ${date(connection.ultimaComunicacionValida)}. Límite: ${connection.tiempoMaximoSilencioSegundos} s.`;
+    $('connection-events').replaceChildren();
+    if (!connection.eventos.length) $('connection-events').textContent = 'Sin eventos de conexión.';
+    for (const event of connection.eventos) line($('connection-events'),
+      event.tipo === 'PERDIDA' ? 'Pérdida de comunicación' : 'Comunicación recuperada', date(event.ocurridoEn));
     const history = await request(`${base}/maquinas/${encodeURIComponent(id)}/mensajes`);
+    if (generation !== refreshGeneration) return;
     $('history').replaceChildren();
     if (!history.length) $('history').textContent = 'Sin mensajes.';
     for (const item of history) line($('history'), item.valido ?
@@ -40,11 +53,12 @@ async function refresh() {
       `${item.error || 'Válido'} · recibido ${date(item.recibidoEn)} · origen ${date(item.origenEn)}`, !item.valido);
     if (!variable) { $('latest').textContent = 'Ingresa una variable.'; return; }
     const response = await fetch(`${base}/maquinas/${encodeURIComponent(id)}/ultimo-valor?variable=${encodeURIComponent(variable)}`, {credentials:'same-origin'});
+    if (generation !== refreshGeneration) return;
     if (response.status === 404) { $('latest').textContent = `Sin valor válido para ${variable}.`; return; }
     if (!response.ok) throw new Error('No se pudo consultar el último valor válido.');
     const latest = await response.json();
     $('latest').textContent = `${variable}: ${JSON.stringify(latest.valor)} ${latest.unidad || ''} · recibido ${date(latest.recibidoEn)} · origen ${date(latest.origenEn)}`;
-  } catch (error) { notice(error.message, true); }
+  } catch (error) { if (generation === refreshGeneration) notice(error.message, true); }
 }
 $('machine').addEventListener('change', refresh);
 $('query-variable').addEventListener('change', refresh);
@@ -76,3 +90,4 @@ $('send-form').addEventListener('submit', async event => {
   finally { $('send').disabled = false; }
 });
 loadMachines();
+setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 10000);

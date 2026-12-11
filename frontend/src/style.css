@@ -4,3 +4,5 @@
 /* Mantiene el texto accesible de la cabecera dentro del contenedor desplazable. */
 .table-wrap{position:relative}
 .badge,.warning,.muted,.detail-link{font-size:.875rem}
+
+.predictions{margin-top:28px}.predictions td:nth-child(2){overflow-wrap:anywhere;max-width:260px}

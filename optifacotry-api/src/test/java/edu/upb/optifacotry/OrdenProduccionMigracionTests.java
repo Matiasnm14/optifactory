@@ -3,30 +3,65 @@ package edu.upb.optifacotry;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.core.io.ClassPathResource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.SQLException;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Testcontainers
 class OrdenProduccionMigracionTests {
 
-    @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    private static DriverManagerDataSource conexion;
+    private final List<String> esquemas = new ArrayList<>();
+
+    @BeforeAll
+    static void conectar() {
+        String localUrl = System.getenv("OPTIFACTORY_TEST_DB_URL");
+        if (localUrl != null && !localUrl.isBlank()) {
+            conexion = new DriverManagerDataSource(localUrl,
+                    System.getenv("OPTIFACTORY_TEST_DB_USERNAME"),
+                    System.getenv("OPTIFACTORY_TEST_DB_PASSWORD"));
+        } else {
+            postgres.start();
+            conexion = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        }
+    }
+
+    @AfterAll
+    static void desconectar() {
+        if (postgres.isRunning()) postgres.stop();
+    }
+
+    private String esquema(String nombre) {
+        String esquema = nombre + "_" + UUID.randomUUID().toString().replace("-", "");
+        esquemas.add(esquema);
+        return esquema;
+    }
+
+    @AfterEach
+    void limpiarEsquemasTemporales() {
+        var jdbc = new JdbcTemplate(conexion);
+        for (String esquema : esquemas) {
+            jdbc.execute("DROP SCHEMA IF EXISTS \"" + esquema + "\" CASCADE");
+        }
+    }
 
     @Test
     void cargaDatosDeDemoConElInicializadorDeSpringYSePuedeRepetir() {
-        String esquema = "demo_monitoreo";
+        String esquema = esquema("demo_monitoreo");
         migrar(esquema, "14");
         var jdbc = jdbc(esquema);
         var inicializador = new ResourceDatabasePopulator(new ClassPathResource("demo/monitoreo.sql"));
@@ -40,7 +75,7 @@ class OrdenProduccionMigracionTests {
 
     @Test
     void conservaOrdenesV7YSigueLaSecuenciaDeCodigosCanonicos() {
-        String esquema = "ordenes_v7_con_datos";
+        String esquema = esquema("ordenes_v7_con_datos");
         migrar(esquema, "7");
         var jdbc = jdbc(esquema);
         UUID area = UUID.randomUUID();
@@ -72,7 +107,7 @@ class OrdenProduccionMigracionTests {
 
     @Test
     void arrancaEnUnoYAdmiteBorradoresSinLineaEnUnaBaseNueva() {
-        String esquema = "ordenes_base_nueva";
+        String esquema = esquema("ordenes_base_nueva");
         migrar(esquema, "10");
         var jdbc = jdbc(esquema);
         UUID area = UUID.randomUUID();
@@ -90,7 +125,7 @@ class OrdenProduccionMigracionTests {
 
     @Test
     void cancelaLaMigracionSiUnaOrdenV7NoTieneAreaInferible() {
-        String esquema = "ordenes_v7_sin_area";
+        String esquema = esquema("ordenes_v7_sin_area");
         migrar(esquema, "7");
         var jdbc = jdbc(esquema);
         UUID linea = UUID.randomUUID();
@@ -111,14 +146,14 @@ class OrdenProduccionMigracionTests {
 
     private void migrar(String esquema, String version) {
         Flyway.configure()
-                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .dataSource(conexion)
                 .schemas(esquema).defaultSchema(esquema)
                 .locations("classpath:db/migration")
                 .target(version).load().migrate();
     }
 
     private JdbcTemplate jdbc(String esquema) {
-        var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        var dataSource = new DriverManagerDataSource(conexion.getUrl(), conexion.getUsername(), conexion.getPassword());
         dataSource.setSchema(esquema);
         return new JdbcTemplate(dataSource);
     }

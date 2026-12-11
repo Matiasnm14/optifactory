@@ -35,6 +35,8 @@ for database in optifactory_test_api optifactory_test_hu01; do
 done
 export OPTIFACTORY_API_TEST_DB_URL='jdbc:postgresql://localhost:5432/optifactory_test_api'
 export OPTIFACTORY_HU01_TEST_DB_URL='jdbc:postgresql://localhost:5432/optifactory_test_hu01'
+export OPTIFACTORY_HU22_TEST_DB_URL="$OPTIFACTORY_HU01_TEST_DB_URL"
+export OPTIFACTORY_HU23_TEST_DB_URL="$OPTIFACTORY_HU01_TEST_DB_URL"
 export OPTIFACTORY_TEST_DB_URL="$OPTIFACTORY_API_TEST_DB_URL"
 export OPTIFACTORY_TEST_DB_USERNAME='optifactory_demo'
 export OPTIFACTORY_TEST_DB_PASSWORD="$PGPASSWORD"

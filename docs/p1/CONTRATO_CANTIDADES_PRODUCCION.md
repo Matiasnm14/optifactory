@@ -32,14 +32,17 @@ Cada unidad procesada pertenece a una sola categoría. Si una revisión posterio
 
 - La #19 usa el contrato para capturar las cantidades y mostrar procesadas y aceptadas por separado. [Diseño del registro](https://github.com/Matiasnm14/optifactory/issues/19)
 - Cada alta nueva requiere una `claveOperacion` UUID. El cliente genera una clave por avance y conserva esa misma clave si debe reintentar el envío. Un reintento del mismo usuario con la misma operación, turno y cantidades devuelve el registro original con el mismo identificador. Si se envía la línea, debe coincidir con la del avance original. Reutilizar la clave para otro envío devuelve `409`. Los avances históricos pueden carecer de clave.
-- Una vez guardado un avance, la API bloquea cambios en la versión del producto de esa orden para preservar la interpretación de las cantidades.
-- Una operación de producto asignada a una orden debe pertenecer a su versión. Cuando existen avances en la operación de la orden, la API conserva tanto su orden como la operación de producto vinculada.
+- Cada avance nuevo requiere un producto con unidad definida y una operación de producto vinculada que pertenezca a la versión de la orden. Si falta esa relación o la unidad, la API devuelve `409` sin guardar. Los reintentos válidos de avances históricos devuelven el registro original.
+- Una vez guardado un avance, la API protege la versión de la orden, el producto asociado a esa versión y su unidad. Los cambios a otros campos del catálogo siguen disponibles.
+- Cuando existen avances en una operación de orden, la API conserva tanto su orden como la operación de producto vinculada.
 - La #20 valida las cuatro cantidades al guardar un avance nuevo. Si falta una, es negativa o las categorías no suman el total declarado, la API devuelve `400` y el registro queda sin guardar. La igualdad se compara por valor decimal. [Validación](https://github.com/Matiasnm14/optifactory/issues/20) · [Servicio de avance](../../core/src/main/java/edu/upb/optifacotry/service/RegistroProduccionService.java)
 - La #21 calcula el avance vigente a partir del último reporte acumulado. [Acumulados](https://github.com/Matiasnm14/optifactory/issues/21)
 
 ## Acumulado por orden
 
-Un supervisor del área designa la operación que reporta el resultado global con `PUT /api/v1/ordenes-produccion/{id}/operacion-consolidacion` y el cuerpo `{"operacionOrdenId":"<uuid>"}`. La operación debe pertenecer a esa orden y queda fija al guardar el primer reporte.
+Cada reporte acumulado requiere una operación de consolidación vinculada a la versión de la orden y un producto con unidad definida. Desde el primer reporte quedan protegidos la unidad, el producto de la versión y la referencia de catálogo de la operación.
+
+Un supervisor del área designa la operación que reporta el resultado global con `PUT /api/v1/ordenes-produccion/{id}/operacion-consolidacion` y el cuerpo `{"operacionOrdenId":"<uuid>"}`. La operación debe pertenecer a esa orden. Antes del primer reporte, el supervisor puede retirar la designación con `{"operacionOrdenId":null}` en el mismo `PUT`. Después del primer reporte, la operación queda fija.
 
 Un operario del área guarda reportes con `POST /api/v1/ordenes-produccion/{id}/avance/reportes`. Cada reporte declara los totales acumulados de toda la orden, incluidos los descartes definitivos de etapas anteriores. Un parcial de 40 procesadas seguido por un final de 100 deja un acumulado de 100. El operario puede guardar directamente un final si completa la producción en una sola ocasión. Los avances por etapa y los históricos conservan sus propios registros.
 
@@ -47,7 +50,7 @@ El cliente envía `revisionAnterior` (0 para el primer reporte), `claveOperacion
 
 Los reportes parciales pueden incluir unidades pendientes. Las cantidades acumuladas de procesadas y rechazadas no pueden disminuir entre reportes. Reclasificar un descarte definitivo requiere una corrección con historial. [Corrección de avances #114](https://github.com/Matiasnm14/optifactory/issues/114)
 
-El resultado final solo se confirma en `EN_PRODUCCION` o `FINALIZADA` y con cero unidades pendientes. La confirmación conserva el histórico y bloquea nuevos reportes. Una orden `FINALIZADA` admite únicamente el reporte final. Las órdenes `CERRADA` y `CANCELADA` rechazan altas nuevas. Los reintentos válidos devuelven el reporte original aunque cambie el estado. La restricción de los reportes parciales antes del inicio y durante la pausa corresponde a la #142. Confirmar el resultado final y cerrar la orden son acciones independientes. [Inicio, pausa y reanudación #142](https://github.com/Matiasnm14/optifactory/issues/142)
+El resultado final solo se confirma en `EN_PRODUCCION` o `FINALIZADA` y con cero unidades pendientes. La confirmación conserva el histórico y bloquea nuevos reportes globales y nuevos avances por operación de toda la orden. Los reintentos válidos de registros existentes conservan su respuesta original. Una orden `FINALIZADA` admite únicamente el reporte final. Las órdenes `CERRADA` y `CANCELADA` rechazan altas nuevas. Los reintentos válidos devuelven el reporte original aunque cambie el estado. La restricción de los reportes parciales antes del inicio y durante la pausa corresponde a la #142. Confirmar el resultado final y cerrar la orden son acciones independientes. [Inicio, pausa y reanudación #142](https://github.com/Matiasnm14/optifactory/issues/142)
 
 `GET /api/v1/ordenes-produccion/{id}/avance` devuelve el objetivo, la revisión vigente y sus cantidades a Operación y Supervisión de Producción del área. Las aceptadas faltantes se calculan como el objetivo menos las aceptadas, con mínimo cero. Si la orden histórica no tiene objetivo, ese valor se devuelve vacío. `GET /api/v1/ordenes-produccion/{id}/avance/reportes` devuelve el historial paginado.
 
