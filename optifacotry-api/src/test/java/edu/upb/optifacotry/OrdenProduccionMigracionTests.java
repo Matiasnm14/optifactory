@@ -145,8 +145,8 @@ class OrdenProduccionMigracionTests {
     }
 
     @Test
-    void v25ConservaCorreccionesHistoricasYExigeTrazabilidadEnAltasNuevas() {
-        String esquema = esquema("correcciones_v25");
+    void v26ConservaCorreccionesHistoricasYExigeTrazabilidadEnAltasNuevas() {
+        String esquema = esquema("correcciones_v26");
         migrar(esquema, "24");
         var jdbc = jdbc(esquema);
         UUID antigua = UUID.randomUUID();
@@ -155,7 +155,7 @@ class OrdenProduccionMigracionTests {
                 VALUES (?, '{"aceptadas":null}'::jsonb, 'Carga histórica sin origen')
                 """, antigua);
 
-        migrar(esquema, "25");
+        migrar(esquema, "26");
 
         assertThat(jdbc.queryForObject("""
                 SELECT valores_anteriores = '{"aceptadas":null}'::jsonb

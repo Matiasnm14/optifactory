@@ -85,7 +85,7 @@ El cliente debe enviar `ultimaCorreccionIdEsperada` explícitamente. La primera 
 
 Administración consulta y otorga las habilitaciones con `GET` y `POST /api/v1/correcciones-produccion/habilitaciones-orden-cerrada`. El alta recibe `usuarioId` y `areaId`. `DELETE /api/v1/correcciones-produccion/habilitaciones-orden-cerrada/{id}` registra su retiro y conserva la fila para el historial de las correcciones que la usaron.
 
-La V25 conserva las correcciones previas en el historial con su revisión vacía. La primera revisión numerada de cada origen toma el desglose anterior del avance o reporte original. El motivo de una corrección admite hasta 2000 caracteres.
+La V26 conserva las correcciones previas en el historial con su revisión vacía. La primera revisión numerada de cada origen toma el desglose anterior del avance o reporte original. El motivo de una corrección admite hasta 2000 caracteres.
 
 ### Validación y concurrencia
 
