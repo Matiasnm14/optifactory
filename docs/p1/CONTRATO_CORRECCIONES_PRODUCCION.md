@@ -37,7 +37,7 @@ La administración de permisos registra el alta y el retiro de la habilitación 
 - **Avance por operación.** La corrección actualiza el valor vigente del avance y conserva su historial. El reporte global sigue siendo la fuente del acumulado de la orden.
 - **Reporte global.** Corregir sus cantidades requiere identificar ese reporte de forma explícita. Si es el resultado final, el nuevo desglose conserva cero pendientes. La corrección de ese reporte es la que puede modificar el acumulado vigente de la orden.
 
-La tabla existente de correcciones está vinculada a avances por operación. La #117 debe definir cómo se identifica el origen de cada corrección y qué alcance tendrá el registro de reportes globales. La #120 conserva el historial y la #119 actualiza el acumulado afectado una sola vez. [#117](https://github.com/Matiasnm14/optifactory/issues/117) · [#120](https://github.com/Matiasnm14/optifactory/issues/120) · [#119](https://github.com/Matiasnm14/optifactory/issues/119)
+La #117 define el registro de ambos orígenes en este contrato. La #120 implementa la persistencia del historial y la #119 actualiza el acumulado afectado una sola vez. [#117](https://github.com/Matiasnm14/optifactory/issues/117) · [#120](https://github.com/Matiasnm14/optifactory/issues/120) · [#119](https://github.com/Matiasnm14/optifactory/issues/119)
 
 ## Casos de aceptación
 
@@ -49,3 +49,64 @@ La tabla existente de correcciones está vinculada a avances por operación. La 
 | Un supervisor del área tiene la habilitación vigente para una orden cerrada y presenta un desglose válido con motivo. | Puede aplicar la corrección directamente. La orden queda cerrada y el historial identifica al supervisor y la habilitación utilizada. |
 | El supervisor tiene acceso a la orden cerrada, pero su habilitación especial fue retirada o corresponde a otra área. | La corrección se rechaza y el resultado vigente se conserva. |
 | Se corrige un avance de una orden con reporte global confirmado. | El historial del avance refleja la corrección y el reporte global conserva su revisión. |
+
+## Diseño del registro de corrección
+
+### Consulta y solicitud
+
+`GET /api/v1/correcciones-produccion/contexto?tipoOrigen=...&origenId=...` devuelve el identificador y el estado de la orden, la unidad, las cantidades vigentes y `ultimaCorreccionId`. Si aún no hay una corrección, ese identificador vale `null`. Los dos tipos de origen son `AVANCE_OPERACION` y `REPORTE_GLOBAL`. La consulta requiere Supervisión de Producción en el área de la orden.
+
+`POST /api/v1/correcciones-produccion` recibe la selección y la corrección en un solo envío. Ejemplo de un reporte global con el que se cuentan 96 aceptadas y 4 rechazadas:
+
+```json
+{
+  "tipoOrigen": "REPORTE_GLOBAL",
+  "origenId": "b36aef06-5145-4b18-a293-1f6401f741a9",
+  "ultimaCorreccionIdEsperada": null,
+  "claveOperacion": "fc6fb331-9aa5-49e2-affc-d34ebbc58e40",
+  "cantidades": {
+    "procesadas": 100,
+    "aceptadas": 96,
+    "rechazadas": 4,
+    "pendientes": 0
+  },
+  "motivo": "La inspección confirmó que una pieza quedó clasificada por error"
+}
+```
+
+El cliente debe enviar `ultimaCorreccionIdEsperada` explícitamente. La primera corrección envía `null` y las siguientes envían el identificador leído en el contexto. El servidor toma los valores anteriores del desglose vigente, con sus datos desconocidos si los hay. El responsable, la fecha y la habilitación utilizada también se obtienen en el servidor. El tipo de origen se valida antes de resolver su identificador.
+
+### Persistencia y habilitación especial
+
+- Reutilizar `correcciones_produccion`, conservar su referencia `registro_id` y agregar una referencia a `reportes_avance_orden`. Una corrección nueva tiene exactamente una de las dos referencias. La identidad y las cantidades originales del avance o reporte se conservan.
+- Guardar una revisión por origen y una clave de operación única para cada corrección nueva. El historial guarda el desglose anterior y el nuevo, el motivo, el responsable y la fecha. Para una orden cerrada, también guarda la referencia a la habilitación con la que se confirmó.
+- Antes de aplicar restricciones a filas existentes, verificar si hay correcciones antiguas sin origen o con el desglose incompleto. Conservarlas en el historial con sus valores originales y aplicar la regla de origen único a las altas nuevas. Mantener los campos existentes de lectura al agregar la referencia al nuevo tipo.
+- Registrar la habilitación por usuario y área con su identificador, quién la otorgó, cuándo y, al retirarla, quién la retiró y cuándo. Debe haber como máximo una habilitación vigente por usuario y área. La gestión de la habilitación sigue la autorización y auditoría de Administración. El permiso de escritura sigue requiriendo el rol de Supervisión y acceso vigente al área de la orden.
+
+### Validación y concurrencia
+
+1. Resolver el avance o reporte y comprobar su orden y área. Para un origen fuera del alcance se aplica la misma respuesta que para un origen inexistente. Si falta el rol de Supervisión o la habilitación especial para una orden cerrada visible, rechazar la escritura.
+2. Resolver un reintento antes de comprobar la revisión esperada. La misma clave, el mismo actor y la misma solicitud devuelven la corrección original si el actor conserva acceso a consultarla. Si la habilitación especial se revocó, puede consultar la corrección ya guardada. Una corrección nueva requiere una habilitación vigente. La misma clave con otra solicitud devuelve `409`.
+3. Al aplicar un cambio nuevo, comprobar en la misma transacción el estado vigente, la habilitación especial cuando corresponda y la última corrección esperada. Usar el bloqueo de la orden compartido con el registro de avances y reportes, respetando el orden de bloqueo de esos flujos. La comprobación de la habilitación y su retiro deben quedar serializados. Si se intenta corregir un reporte global, comprobar también que siga siendo el reporte vigente de la orden.
+4. Validar las cantidades y el motivo. La corrección de un reporte final requiere cero pendientes. Guardar la corrección como una entrada de historial. El resultado vigente se obtendrá del registro original y su última corrección aplicada. Para un reporte global, la #119 actualizará el acumulado con ese desglose y conservará la confirmación del reporte original.
+
+| Resultado de la API | Significado |
+| --- | --- |
+| `201` | Se registró la corrección o se devolvió el mismo resultado de un reintento equivalente. |
+| `400` | Tipo de origen inválido, cantidades inconsistentes o incompletas, motivo vacío o falta una referencia obligatoria de la solicitud. |
+| `403` | La cuenta carece del rol requerido o de habilitación especial para la orden cerrada visible. |
+| `404` | El origen no existe o está fuera del alcance del usuario. |
+| `409` | Cambió la revisión, otro reporte global pasó a estar vigente, la clave ya corresponde a otro envío o el estado o el vínculo del origen impiden aplicar la corrección. |
+
+### Casos de aceptación del registro
+
+| Caso | Resultado esperado |
+| --- | --- |
+| Dos supervisores corrigen el mismo valor vigente con claves distintas. | Solo uno aplica su corrección. El segundo recibe `409` y puede volver a consultar el contexto. |
+| Se pierde la respuesta de una corrección ya guardada y el supervisor reintenta el mismo envío. | La API devuelve el registro original y queda una sola corrección en el historial. |
+| La habilitación especial se retira antes de aplicar la corrección de una orden cerrada. | La corrección nueva se rechaza. Las correcciones previas son consultables según el alcance vigente. |
+| Se corrige un reporte final vigente con autorización. | Se conserva el reporte final original. El nuevo desglose queda vinculado al original y no contiene pendientes. |
+| Se solicita corregir un reporte global después de que se guardó otro más reciente. | La solicitud queda desactualizada y no modifica el acumulado. |
+| Un supervisor intenta consultar o corregir un origen de otra área. | La API no muestra el contexto ni aplica una corrección. |
+
+El diseño se entrega en la #117. El cambio de esquema y el guardado del historial corresponden a la #120, y la actualización del acumulado vigente corresponde a la #119.
