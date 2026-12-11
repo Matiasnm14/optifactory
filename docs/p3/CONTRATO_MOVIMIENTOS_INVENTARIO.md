@@ -24,8 +24,18 @@ La unidad y el requisito de lote quedan fijos desde el primer movimiento. Las en
 
 ## Contabilización e historial (#57)
 
-Un bloqueo histórico sin almacén se considera al validar salidas del lote en cualquier almacén. Para calcular el límite global de un almacén también se incluye una sola vez.
+Un bloqueo histórico sin almacén se considera al validar salidas del lote en cada almacén donde el lote tiene saldo físico positivo. En cada uno de esos almacenes también limita el saldo global del artículo.
 
 El historial de movimientos es la fuente del saldo físico. Una entrada o devolución suma y una salida resta. El alta inserta una sola fila y la validación de saldo ocurre dentro de la misma transacción. Los movimientos permanecen disponibles mediante el listado y el detalle de la API. La edición y el borrado están deshabilitados.
 
 Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recibe el identificador y la fecha originales aunque el saldo haya cambiado. Si cambia el artículo, cantidad, almacén, lote, tipo o referencias, la API devuelve conflicto. PostgreSQL asegura que una clave solo se guarde una vez.
+
+## Consulta de existencias (#51 y #52)
+
+`GET /api/v1/existencias-inventario` acepta los filtros opcionales `articuloId`, `almacenId`, `loteId` y `ocultarEnCero`. La página tiene un orden fijo por código de artículo, nombre de almacén y código de lote, con los IDs como desempate. La respuesta indica si el artículo y el almacén siguen activos.
+
+El disponible de una fila es la menor de dos cotas, la del lote y la del artículo en el almacén. Si no se sabe si una reserva coincide con un bloqueo, se descuentan ambos para informar una cantidad utilizable conservadora. Las reservas de otras áreas se tienen en cuenta porque también comprometen el stock.
+
+`bloqueadas` cuenta bloqueos asignados al almacén. `bloqueoGlobalAplicable` indica cuánto del bloqueo sin almacén se considera allí y puede reflejar la misma restricción en varios almacenes. Para totales físicos se debe contar cada bloqueo global una sola vez en el registro de Calidad.
+
+`RESERVA_SIN_LOTE_ASIGNADO` informa el disponible global del artículo en el almacén. `STOCK_HISTORICO_SIN_LOTE` identifica saldos de movimientos sin lote en artículos que ahora lo exigen. Cuando los datos impiden verificar el saldo, la fila indica `NO_VERIFICADO` y devuelve `disponibles` y `deficit` nulos.

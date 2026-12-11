@@ -24,7 +24,8 @@ public class ExistenciaInventarioController {
     @GetMapping
     public PagedModel<ExistenciaInventarioResponseDto> listar(@RequestParam(required = false) UUID articuloId,
             @RequestParam(required = false) UUID almacenId, @RequestParam(required = false) UUID loteId,
+            @RequestParam(defaultValue = "false") boolean ocultarEnCero,
             @PageableDefault(size = 20) Pageable pageable) {
-        return new PagedModel<>(servicio.listar(articuloId, almacenId, loteId, pageable));
+        return new PagedModel<>(servicio.listar(articuloId, almacenId, loteId, ocultarEnCero, pageable));
     }
 }
