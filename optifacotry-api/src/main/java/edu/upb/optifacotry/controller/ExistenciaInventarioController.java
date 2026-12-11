@@ -7,7 +7,10 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/existencias-inventario")
@@ -19,7 +22,9 @@ public class ExistenciaInventarioController {
     }
 
     @GetMapping
-    public PagedModel<ExistenciaInventarioResponseDto> listar(@PageableDefault(size = 20) Pageable pageable) {
-        return new PagedModel<>(servicio.listar(pageable));
+    public PagedModel<ExistenciaInventarioResponseDto> listar(@RequestParam(required = false) UUID articuloId,
+            @RequestParam(required = false) UUID almacenId, @RequestParam(required = false) UUID loteId,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(servicio.listar(articuloId, almacenId, loteId, pageable));
     }
 }

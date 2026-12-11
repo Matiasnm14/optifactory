@@ -7,6 +7,7 @@ import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -16,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -63,6 +63,9 @@ public class ConsultaExistenciasService {
                 LEFT JOIN ordenes_produccion o ON o.id = op.orden_id
                 WHERE (s.lote_id IS NULL OR l.articulo_id = a.id)
                   AND (l.operacion_origen_id IS NULL OR o.area_id IN (:areas))
+                  AND (cast(:articuloId AS uuid) IS NULL OR s.articulo_id = cast(:articuloId AS uuid))
+                  AND (cast(:almacenId AS uuid) IS NULL OR s.almacen_id = cast(:almacenId AS uuid))
+                  AND (cast(:loteId AS uuid) IS NULL OR s.lote_id = cast(:loteId AS uuid))
             )
             """;
 
@@ -76,14 +79,16 @@ public class ConsultaExistenciasService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page<ExistenciaInventarioResponseDto> listar(Pageable pageable) {
+    public Page<ExistenciaInventarioResponseDto> listar(UUID articuloId, UUID almacenId, UUID loteId, Pageable pageable) {
         if (pageable.getSort().isSorted()) {
             throw new InvalidRequestException("La consulta se ordena por artículo, almacén y lote.");
         }
         var areas = permisos.actorActual().areas();
         if (areas.isEmpty()) return Page.empty(pageable);
 
-        var parametros = Map.of("areas", areas, "limite", pageable.getPageSize(), "offset", pageable.getOffset());
+        var parametros = new MapSqlParameterSource("areas", areas)
+                .addValue("articuloId", articuloId).addValue("almacenId", almacenId).addValue("loteId", loteId)
+                .addValue("limite", pageable.getPageSize()).addValue("offset", pageable.getOffset());
         long total = jdbc.queryForObject(DATOS + "SELECT count(*) FROM visibles", parametros, Long.class);
         if (total == 0) return Page.empty(pageable);
 

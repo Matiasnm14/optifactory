@@ -4745,6 +4745,14 @@ class OptifacotryApplicationTests {
 		assertThat(saldo.path("disponibles").asInt()).isEqualTo(85);
 		assertThat(saldo.path("estado").asText()).isEqualTo("VERIFICADO");
 		assertThat(saldoDe(primera, articuloSinLote, "SIN_LOTE").path("disponibles").asInt()).isEqualTo(15);
+		UUID lineaReserva = UUID.randomUUID(), ordenReserva = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", lineaReserva, UUID.fromString(area));
+		jdbc.update("INSERT INTO ordenes_produccion (id, area_id, linea_id) VALUES (?, ?, ?)",
+				ordenReserva, UUID.fromString(area), lineaReserva);
+		enviarAlta("reservas-materiales", """
+				{"ordenId":"%s","articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":86,"estado":"ACTIVA"}
+				""".formatted(ordenReserva, articulo, almacen, lote), inventario).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La reserva supera la cantidad utilizable verificable."));
 		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
 				+ "VALUES (?, ?, ?, ?, 30, 'ACTIVA'), (?, ?, ?, NULL, 10, 'ACTIVA')",
 				UUID.randomUUID(), articulo, almacen, lote, UUID.randomUUID(), articulo, almacen);
@@ -4758,6 +4766,23 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isForbidden());
 		mvc.perform(get(ruta).param("size", "1").with(inventario)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.content.length()").value(1));
+		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("size", "1").with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2));
+		mvc.perform(get(ruta).param("almacenId", almacen.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(3));
+		mvc.perform(get(ruta).param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].loteId").value(lote.toString()))
+				.andExpect(jsonPath("$.content[0].estado").value("NO_VERIFICADO"));
+		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("almacenId", almacen.toString())
+				.param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1));
+		mvc.perform(get(ruta).param("articuloId", articuloSinLote.toString())
+				.param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0))
+				.andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).param("loteId", "invalido").with(inventario)).andExpect(status().isBadRequest());
 	}
 
 	private JsonNode consultarExistencias(String ruta, RequestPostProcessor actor) throws Exception {
