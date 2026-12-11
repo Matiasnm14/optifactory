@@ -37,6 +37,8 @@ La administración de permisos registra el alta y el retiro de la habilitación 
 - **Avance por operación.** La corrección actualiza el valor vigente del avance y conserva su historial. El reporte global sigue siendo la fuente del acumulado de la orden.
 - **Reporte global.** Corregir sus cantidades requiere identificar ese reporte de forma explícita. Si es el resultado final, el nuevo desglose conserva cero pendientes. La corrección de ese reporte es la que puede modificar el acumulado vigente de la orden.
 
+Al crear la porción raíz de un lote desde un avance por operación se usa el total procesado vigente del avance. Si el avance ya tiene una porción raíz, el total corregido debe coincidir con la cantidad registrada de esa raíz. Se pueden reclasificar las cantidades conservando ese total. La raíz, sus divisiones y sus pasos conservan su historial.
+
 La #117 define el registro de ambos orígenes en este contrato. La #120 implementa la persistencia del historial y la #119 actualiza el acumulado afectado una sola vez. [#117](https://github.com/Matiasnm14/optifactory/issues/117) · [#120](https://github.com/Matiasnm14/optifactory/issues/120) · [#119](https://github.com/Matiasnm14/optifactory/issues/119)
 
 ## Casos de aceptación

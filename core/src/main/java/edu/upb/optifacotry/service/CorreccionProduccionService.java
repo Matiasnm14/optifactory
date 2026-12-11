@@ -138,6 +138,11 @@ public class CorreccionProduccionService {
         if (!Objects.equals(request.ultimaCorreccionIdEsperada(), entidades.id(ultima))) {
             throw new ConflictException("Cambió la revisión de la corrección. Consulte el contexto vigente.");
         }
+        if (origen.registro() != null && registros.buscarCantidadPorcionRaiz(origenId)
+                .filter(cantidadRaiz -> cantidadRaiz.compareTo(cantidades.procesadas()) != 0)
+                .isPresent()) {
+            throw new ConflictException("El total corregido debe coincidir con la cantidad de la porción raíz existente.");
+        }
 
         var correccion = new CorreccionProduccion();
         correccion.setRegistro(origen.registro());
