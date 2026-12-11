@@ -144,6 +144,30 @@ class OrdenProduccionMigracionTests {
                 """, Long.class, esquema)).isZero();
     }
 
+    @Test
+    void v25ConservaCorreccionesHistoricasYExigeTrazabilidadEnAltasNuevas() {
+        String esquema = esquema("correcciones_v25");
+        migrar(esquema, "24");
+        var jdbc = jdbc(esquema);
+        UUID antigua = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO correcciones_produccion (id, valores_anteriores, motivo)
+                VALUES (?, '{"aceptadas":null}'::jsonb, 'Carga histórica sin origen')
+                """, antigua);
+
+        migrar(esquema, "25");
+
+        assertThat(jdbc.queryForObject("""
+                SELECT valores_anteriores = '{"aceptadas":null}'::jsonb
+                       AND motivo = 'Carga histórica sin origen'
+                       AND registro_id IS NULL AND reporte_id IS NULL AND revision IS NULL
+                FROM correcciones_produccion WHERE id = ?
+                """, Boolean.class, antigua)).isTrue();
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO correcciones_produccion (id) VALUES (?)", UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("chk_correccion_produccion_nueva");
+    }
+
     private void migrar(String esquema, String version) {
         Flyway.configure()
                 .dataSource(conexion)

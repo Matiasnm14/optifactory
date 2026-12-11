@@ -83,6 +83,10 @@ El cliente debe enviar `ultimaCorreccionIdEsperada` explícitamente. La primera 
 - Antes de aplicar restricciones a filas existentes, verificar si hay correcciones antiguas sin origen o con el desglose incompleto. Conservarlas en el historial con sus valores originales y aplicar la regla de origen único a las altas nuevas. Mantener los campos existentes de lectura al agregar la referencia al nuevo tipo.
 - Registrar la habilitación por usuario y área con su identificador, quién la otorgó, cuándo y, al retirarla, quién la retiró y cuándo. Debe haber como máximo una habilitación vigente por usuario y área. La gestión de la habilitación sigue la autorización y auditoría de Administración. El permiso de escritura sigue requiriendo el rol de Supervisión y acceso vigente al área de la orden.
 
+Administración consulta y otorga las habilitaciones con `GET` y `POST /api/v1/correcciones-produccion/habilitaciones-orden-cerrada`. El alta recibe `usuarioId` y `areaId`. `DELETE /api/v1/correcciones-produccion/habilitaciones-orden-cerrada/{id}` registra su retiro y conserva la fila para el historial de las correcciones que la usaron.
+
+La V25 conserva las correcciones previas en el historial con su revisión vacía. La primera revisión numerada de cada origen toma el desglose anterior del avance o reporte original. El motivo de una corrección admite hasta 2000 caracteres.
+
 ### Validación y concurrencia
 
 1. Resolver el avance o reporte y comprobar su orden y área. Para un origen fuera del alcance se aplica la misma respuesta que para un origen inexistente. Si falta el rol de Supervisión o la habilitación especial para una orden cerrada visible, rechazar la escritura.
