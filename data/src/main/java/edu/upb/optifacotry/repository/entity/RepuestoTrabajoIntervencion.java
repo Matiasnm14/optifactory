@@ -23,6 +23,10 @@ public class RepuestoTrabajoIntervencion extends BaseEntity {
     @JoinColumn(name = "articulo_id", nullable = false)
     private Articulo articulo;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "movimiento_id")
+    private MovimientoInventario movimiento;
+
     @Column(nullable = false)
     private BigDecimal cantidad;
 
