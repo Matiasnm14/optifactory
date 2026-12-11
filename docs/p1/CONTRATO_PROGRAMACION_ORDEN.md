@@ -8,6 +8,14 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 2. Consultar `GET /api/v1/ordenes-produccion/{id}/lineas-compatibles` y ofrecer las líneas que tienen cobertura para toda la versión de la orden. Si la consulta indica que falta la versión, las operaciones o la cobertura, mostrar esa causa y dejar la selección pendiente. Una falla de la consulta se muestra como error de carga. [Contrato de compatibilidad](CONTRATO_COMPATIBILIDAD_LINEAS.md)
 3. Consultar `GET /api/v1/turnos` y mostrar el horario de cada turno del catálogo. El supervisor elige el turno en el que empieza la orden y escribe la fecha y hora de inicio y fin. El fin puede quedar en un turno posterior.
 
+### Prueba provisional de selección
+
+Abrí [seleccion-programacion.http](seleccion-programacion.http) en IntelliJ con la API de desarrollo iniciada. Definí `OPTIFACTORY_HTTP_USUARIO` y `OPTIFACTORY_HTTP_CLAVE` como variables de entorno del proceso de IntelliJ. Usá una cuenta de Supervisión de Producción del área de la orden. La colección usa únicamente consultas `GET`.
+
+Ejecutá las solicitudes en orden y copiá los identificadores elegidos en las variables del archivo. Después de elegir la línea, repetí la consulta de su página para verificarla contra la orden. La última solicitud comprueba que el fin sea posterior al inicio y que el inicio corresponda al turno, incluidos los turnos nocturnos. Si pasa, muestra el JSON con la selección. Los ejemplos usan segundos completos y el desfase de La Paz, `-04:00`.
+
+En el selector definitivo, una orden sin líneas compatibles debe mostrar la causa informada por la API. Cambiar la orden invalida la línea elegida y cambiar el inicio obliga a volver a comprobar el turno. El guardado y su historial siguen el contrato de la #16.
+
 ## Período y turnos
 
 - El período incluye el instante inicial y excluye el final. El fin debe ser estrictamente posterior al inicio. Dos períodos que se tocan en un extremo se consideran consecutivos.
