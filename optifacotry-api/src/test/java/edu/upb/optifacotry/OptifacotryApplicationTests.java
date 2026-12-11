@@ -4586,8 +4586,12 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isBadRequest());
 		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
 				+ "VALUES (?, ?, ?, ?, 20, 'ACTIVA')", UUID.randomUUID(), articulo, almacen, lote);
-		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, almacen_id, cantidad) VALUES (?, ?, ?, 10)",
-				UUID.randomUUID(), lote, almacen);
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 10)", UUID.randomUUID(), lote);
+		UUID otroAlmacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Secundario', true)", otroAlmacen);
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, otroAlmacen, lote, 10, UUID.randomUUID()), inventario);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, otroAlmacen, lote, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
 		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 71, UUID.randomUUID()), inventario)
 				.andExpect(status().isConflict());
 		String salida = datosMovimiento("SALIDA", articulo, almacen, lote, 70, UUID.randomUUID());
@@ -4606,8 +4610,8 @@ class OptifacotryApplicationTests {
 				"movimientoOrigenId", origen), inventario).andExpect(status().isConflict());
 		mvc.perform(get("/api/v1/" + recurso + "/{id}", devuelta.path("id").asText()).with(inventario))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.movimientoOrigenId").value(origen));
-		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ?",
-				Long.class, articulo)).isEqualTo(3L);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ? AND almacen_id = ?",
+				Long.class, articulo, almacen)).isEqualTo(3L);
 
 		var barrera = new CyclicBarrier(2);
 		String salidaConcurrente = datosMovimiento("SALIDA", articulo, almacen, lote, 40, UUID.randomUUID());
@@ -4620,8 +4624,8 @@ class OptifacotryApplicationTests {
 			var segundo = ejecutor.submit(enviar);
 			assertThat(primero.get(15, TimeUnit.SECONDS)).isEqualTo(segundo.get(15, TimeUnit.SECONDS));
 		}
-		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ?",
-				Long.class, articulo)).isEqualTo(4L);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ? AND almacen_id = ?",
+				Long.class, articulo, almacen)).isEqualTo(4L);
 		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 31, UUID.randomUUID()), inventario)
 				.andExpect(status().isConflict());
 	}

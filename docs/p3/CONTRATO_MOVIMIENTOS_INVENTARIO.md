@@ -24,6 +24,8 @@ La unidad y el requisito de lote quedan fijos desde el primer movimiento. Las en
 
 ## Contabilización e historial (#57)
 
+Un bloqueo histórico sin almacén se considera al validar salidas del lote en cualquier almacén. Para calcular el límite global de un almacén también se incluye una sola vez.
+
 El historial de movimientos es la fuente del saldo físico. Una entrada o devolución suma y una salida resta. El alta inserta una sola fila y la validación de saldo ocurre dentro de la misma transacción. Los movimientos permanecen disponibles mediante el listado y el detalle de la API. La edición y el borrado están deshabilitados.
 
 Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recibe el identificador y la fecha originales aunque el saldo haya cambiado. Si cambia el artículo, cantidad, almacén, lote, tipo o referencias, la API devuelve conflicto. PostgreSQL asegura que una clave solo se guarde una vez.

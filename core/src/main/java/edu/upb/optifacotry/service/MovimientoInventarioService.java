@@ -233,7 +233,7 @@ public class MovimientoInventarioService {
                     SELECT sum(d.cantidad) AS cantidad FROM disposiciones_lote d
                     WHERE d.bloqueo_id = b.id AND upper(btrim(d.decision)) = 'LIBERACION' AND d.cantidad > 0
                 ) l ON true
-                WHERE lote_bloqueado.articulo_id = ? AND b.almacen_id = ?
+                WHERE lote_bloqueado.articulo_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
                     AND (? OR b.lote_id IS NOT DISTINCT FROM cast(? AS uuid))
                 """, BigDecimal.class, articulo, almacen, global, lote);
         if (existentes == null || existentes.signum() < 0 || reservas == null || bloqueos == null) {
