@@ -82,6 +82,9 @@ public class TrabajoIntervencionService {
             }
             return anterior;
         }
+        if (solicitados.stream().anyMatch(repuesto -> repuesto.almacenId() == null)) {
+            throw new InvalidRequestException("Cada repuesto de un trabajo nuevo requiere almacén.");
+        }
         String estado = intervencion.getEstado();
         if (!EstadoIntervencion.ASIGNADA.name().equals(estado) && !EstadoIntervencion.EN_CURSO.name().equals(estado)) {
             throw new ConflictException("Solo se puede registrar trabajo en una intervención asignada o en curso.");
