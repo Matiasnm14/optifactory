@@ -317,13 +317,20 @@ class OptifacotryApplicationTests {
 		mvc.perform(post(rutaEstado + "completar").with(tecnico).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isConflict());
 		String articulo = alta("articulos", """
-				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true}
+				{"codigo":"%s","nombre":"Rodamiento","categoria":"Repuesto","unidad":"unidad","activo":true,"requiereLote":true}
 				""".formatted("REP-" + UUID.randomUUID())).path("id").asText();
+		UUID almacen = UUID.randomUUID(), otroAlmacen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID(), otroLote = UUID.randomUUID();
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true), (?, true)", almacen, otroAlmacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?), (?, ?)",
+				lote, UUID.fromString(articulo), otroLote, UUID.fromString(articulo));
+		alta("movimientos-inventario", datosMovimiento("ENTRADA", UUID.fromString(articulo), almacen, lote, 3, UUID.randomUUID()));
+		alta("movimientos-inventario", datosMovimiento("ENTRADA", UUID.fromString(articulo), otroAlmacen, otroLote, 9, UUID.randomUUID()));
 		String clave = UUID.randomUUID().toString();
 		String datos = """
 				{"claveOperacion":"%s","diagnostico":"  Desgaste  ","actividades":" Cambio de pieza ",
-				"repuestos":[{"articuloId":"%s","cantidad":2}]}
-				""".formatted(clave, articulo);
+				"repuestos":[{"articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":2}]}
+				""".formatted(clave, articulo, almacen, lote);
 		String ruta = "/api/v1/intervenciones/" + intervencion + "/trabajos";
 		mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
 				.andExpect(status().isForbidden());
@@ -332,7 +339,11 @@ class OptifacotryApplicationTests {
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(datos.replace("\"cantidad\":2", "\"cantidad\":0"))).andExpect(status().isBadRequest());
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isConflict());
+				.content(datos.replace(articulo, UUID.randomUUID().toString()))).andExpect(status().isNotFound());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace("\"cantidad\":2", "\"cantidad\":4"))).andExpect(status().isConflict());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(lote.toString(), otroLote.toString()))).andExpect(status().isConflict());
 		jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion ADD CONSTRAINT prueba_rechazar_repuesto CHECK (cantidad <> 2) NOT VALID");
 		try {
 			mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
@@ -341,6 +352,8 @@ class OptifacotryApplicationTests {
 					UUID.fromString(intervencion))).isZero();
 			assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
 					UUID.fromString(intervencion))).isEqualTo("ASIGNADA");
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?",
+					Long.class, UUID.fromString(intervencion))).isZero();
 		} finally {
 			jdbc.execute("ALTER TABLE repuestos_trabajo_intervencion DROP CONSTRAINT prueba_rechazar_repuesto");
 		}
@@ -348,12 +361,17 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.diagnostico").value("Desgaste"))
 				.andExpect(jsonPath("$.responsableId").value(cuenta))
 				.andExpect(jsonPath("$.repuestos[0].unidad").value("unidad"))
+				.andExpect(jsonPath("$.repuestos[0].almacenId").value(almacen.toString()))
+				.andExpect(jsonPath("$.repuestos[0].loteId").value(lote.toString()))
+				.andExpect(jsonPath("$.repuestos[0].movimientoId").isNotEmpty())
 				.andReturn().getResponse().getContentAsString();
 		String trabajo = jsonMapper.readTree(respuesta).path("id").asText();
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(datos))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(trabajo));
 		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(datos.replace("Desgaste", "Otra causa"))).andExpect(status().isConflict());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(datos.replace(almacen.toString(), otroAlmacen.toString()))).andExpect(status().isConflict());
 		assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class,
 				UUID.fromString(intervencion))).isEqualTo("EN_CURSO");
 		assertThat(jdbc.queryForObject("""
@@ -361,9 +379,16 @@ class OptifacotryApplicationTests {
 				AND estado_anterior = 'ASIGNADA' AND estado_nuevo = 'EN_CURSO' AND responsable_id = ?
 				""", Long.class, UUID.fromString(intervencion), UUID.fromString(cuenta))).isEqualTo(1);
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?", Long.class,
-				UUID.fromString(intervencion))).isZero();
-        String segundoDatos = datos.replace(clave, UUID.randomUUID().toString())
-                .replace("\"repuestos\":[{\"articuloId\":\"" + articulo + "\",\"cantidad\":2}]", "\"repuestos\":[]");
+				UUID.fromString(intervencion))).isEqualTo(1L);
+		assertThat(jdbc.queryForObject("""
+				SELECT cantidad FROM movimientos_inventario
+				WHERE id = ? AND tipo = 'SALIDA' AND articulo_id = ? AND almacen_id = ? AND lote_id = ?
+				""", java.math.BigDecimal.class,
+				UUID.fromString(jsonMapper.readTree(respuesta).path("repuestos").get(0).path("movimientoId").asText()),
+				UUID.fromString(articulo), almacen, lote)).isEqualByComparingTo("2");
+        String segundoDatos = """
+                {"claveOperacion":"%s","diagnostico":"Desgaste","actividades":"Cambio de pieza","repuestos":[]}
+                """.formatted(UUID.randomUUID());
         String segundoRespuesta = mvc.perform(post(ruta).with(tecnico).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(segundoDatos)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -375,6 +400,30 @@ class OptifacotryApplicationTests {
                 .filter(t -> t.path("id").asText().equals(trabajo)).findFirst().orElseThrow().path("repuestos").size()).isEqualTo(1);
         assertThat(StreamSupport.stream(listaTrabajos.spliterator(), false)
                 .filter(t -> t.path("id").asText().equals(segundoTrabajo)).findFirst().orElseThrow().path("repuestos").size()).isZero();
+		String legado = """
+				{"claveOperacion":"%s","diagnostico":"Legado","actividades":"Cambio anterior",
+				"repuestos":[{"articuloId":"%s","cantidad":2}]}
+				""".formatted(UUID.randomUUID(), articulo);
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(legado))
+				.andExpect(status().isBadRequest());
+		UUID trabajoLegado = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO trabajos_intervencion
+				    (id, intervencion_id, clave_operacion, diagnostico, actividades, responsable_id, registrado_en)
+				VALUES (?, ?, ?, 'Legado', 'Cambio anterior', ?, now())
+				""", trabajoLegado, UUID.fromString(intervencion),
+				UUID.fromString(jsonMapper.readTree(legado).path("claveOperacion").asText()), UUID.fromString(cuenta));
+		jdbc.update("""
+				INSERT INTO repuestos_trabajo_intervencion (id, trabajo_id, articulo_id, cantidad, unidad)
+				VALUES (?, ?, ?, 2, 'unidad')
+				""", UUID.randomUUID(), trabajoLegado, UUID.fromString(articulo));
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(legado))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.id").value(trabajoLegado.toString()))
+				.andExpect(jsonPath("$.repuestos[0].movimientoId").isEmpty());
+		mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(legado.replace("\"cantidad\":2", "\"cantidad\":3"))).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE intervencion_id = ?",
+				Long.class, UUID.fromString(intervencion))).isEqualTo(1L);
 		mvc.perform(get(ruta).with(otro)).andExpect(status().isNotFound());
 		mvc.perform(post(rutaEstado + "completar").with(sinRol).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(completar)).andExpect(status().isForbidden());
@@ -4503,6 +4552,177 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isNoContent());
 		mvc.perform(delete("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf()))
 				.andExpect(status().isNoContent());
+	}
+
+	@Test
+	void contabilizaMovimientosUnaVezYLimitaLasSalidasYDevoluciones() throws Exception {
+		var inventario = usuarioDeArea("inventario-movimientos", altaArea("Área de movimientos"), "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, codigo, unidad, activo, requiere_lote) VALUES (?, ?, 'g', true, true)",
+				articulo, "MOV-" + articulo);
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Principal', true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, codigo) VALUES (?, ?, 'A')", lote, articulo);
+		String recurso = "movimientos-inventario";
+		String entrada = datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID());
+		var recibida = altaComo(recurso, entrada, inventario);
+		enviarAlta(recurso, datosMovimiento("ENTRADA", articulo, UUID.randomUUID(), lote, 10, UUID.randomUUID()),
+				inventario).andExpect(status().isNotFound());
+		String articuloEditado = """
+				{"codigo":"%s","nombre":"Material de prueba","categoria":"Materia prima","unidad":"kg"}
+				""".formatted("MOV-" + articulo);
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado))
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado.replace("\"kg\"", "\"g\"")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.unidad").value("g"));
+		mvc.perform(put("/api/v1/articulos/{id}", articulo).with(inventario).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articuloEditado.replace("\"kg\"}", "\"g\",\"requiereLote\":false}")))
+				.andExpect(status().isConflict());
+		assertThat(altaComo(recurso, entrada, inventario)).isEqualTo(recibida);
+		enviarAlta(recurso, entrada.replace("\"cantidad\":100", "\"cantidad\":101"), inventario)
+				.andExpect(status().isConflict());
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 0, UUID.randomUUID()), inventario)
+				.andExpect(status().isBadRequest());
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, ?, 20, 'ACTIVA')", UUID.randomUUID(), articulo, almacen, lote);
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 10)", UUID.randomUUID(), lote);
+		UUID otroAlmacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Secundario', true)", otroAlmacen);
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, otroAlmacen, lote, 10, UUID.randomUUID()), inventario);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, otroAlmacen, lote, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 71, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		String salida = datosMovimiento("SALIDA", articulo, almacen, lote, 70, UUID.randomUUID());
+		var entregada = altaComo(recurso, salida, inventario);
+		assertThat(altaComo(recurso, salida, inventario)).isEqualTo(entregada);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		String origen = entregada.path("id").asText();
+		String devolucion = agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 70, UUID.randomUUID()),
+				"movimientoOrigenId", origen);
+		jdbc.update("UPDATE articulos SET activo = false WHERE id = ?", articulo);
+		var devuelta = altaComo(recurso, devolucion, inventario);
+		assertThat(altaComo(recurso, devolucion, inventario)).isEqualTo(devuelta);
+		jdbc.update("UPDATE articulos SET activo = true WHERE id = ?", articulo);
+		enviarAlta(recurso, agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 1, UUID.randomUUID()),
+				"movimientoOrigenId", origen), inventario).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/" + recurso + "/{id}", devuelta.path("id").asText()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.movimientoOrigenId").value(origen));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ? AND almacen_id = ?",
+				Long.class, articulo, almacen)).isEqualTo(3L);
+
+		var barrera = new CyclicBarrier(2);
+		String salidaConcurrente = datosMovimiento("SALIDA", articulo, almacen, lote, 40, UUID.randomUUID());
+		java.util.concurrent.Callable<String> enviar = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return altaComo(recurso, salidaConcurrente, inventario).path("id").asText();
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var primero = ejecutor.submit(enviar);
+			var segundo = ejecutor.submit(enviar);
+			assertThat(primero.get(15, TimeUnit.SECONDS)).isEqualTo(segundo.get(15, TimeUnit.SECONDS));
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE articulo_id = ? AND almacen_id = ?",
+				Long.class, articulo, almacen)).isEqualTo(4L);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, lote, 31, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void descuentaLaReservaSinLoteSoloDelSaldoGlobal() throws Exception {
+		var inventario = usuarioDeArea("inventario-reserva-global", altaArea("Área de reserva global"), "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), loteA = UUID.randomUUID(), loteB = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?), (?, ?)", loteA, articulo, loteB, articulo);
+		String recurso = "movimientos-inventario";
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, almacen, loteA, 100, UUID.randomUUID()), inventario);
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, almacen, loteB, 100, UUID.randomUUID()), inventario);
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, 150, 'ACTIVA')", UUID.randomUUID(), articulo, almacen);
+		altaComo(recurso, datosMovimiento("SALIDA", articulo, almacen, loteA, 50, UUID.randomUUID()), inventario);
+		enviarAlta(recurso, datosMovimiento("SALIDA", articulo, almacen, loteB, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void exigeElAmbitoCompletoDeLaIntervencionEnAltasEHistorial() throws Exception {
+		String areaMaquina = altaArea("Área de máquina para movimientos");
+		String areaTecnico = altaArea("Área de técnico para movimientos");
+		String usuario = altaUsuario("inventario-ambito-intervencion", areaMaquina, true);
+		asignarRol(usuario, "INVENTARIO");
+		var inventario = user("inventario-ambito-intervencion");
+		UUID linea = UUID.randomUUID(), maquina = UUID.randomUUID(), tecnico = UUID.randomUUID();
+		UUID intervencion = UUID.randomUUID(), articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", linea, UUID.fromString(areaMaquina));
+		jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
+		jdbc.update("INSERT INTO personas (id, area_id) VALUES (?, ?)", tecnico, UUID.fromString(areaTecnico));
+		jdbc.update("INSERT INTO intervenciones (id, maquina_id, tecnico_id) VALUES (?, ?, ?)", intervencion, maquina, tecnico);
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+		String recurso = "movimientos-inventario";
+		altaComo(recurso, datosMovimiento("ENTRADA", articulo, almacen, lote, 10, UUID.randomUUID()), inventario);
+		String salida = agregarCampo(datosMovimiento("SALIDA", articulo, almacen, lote, 5, UUID.randomUUID()),
+				"intervencionId", intervencion.toString());
+		enviarAlta(recurso, salida, inventario).andExpect(status().isNotFound());
+
+		jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[?, ?] WHERE id = ?",
+				UUID.fromString(areaMaquina), UUID.fromString(areaTecnico), UUID.fromString(usuario));
+		String salidaId = altaComo(recurso, salida, inventario).path("id").asText();
+		jdbc.update("UPDATE intervenciones SET estado = 'COMPLETADA' WHERE id = ?", intervencion);
+		enviarAlta(recurso, agregarCampo(datosMovimiento("SALIDA", articulo, almacen, lote, 1, UUID.randomUUID()),
+				"intervencionId", intervencion.toString()), inventario).andExpect(status().isConflict());
+		String devolucion = agregarCampo(datosMovimiento("DEVOLUCION", articulo, almacen, lote, 1, UUID.randomUUID()),
+				"movimientoOrigenId", salidaId);
+		String devolucionId = altaComo(recurso, devolucion, inventario).path("id").asText();
+		jdbc.update("UPDATE movimientos_inventario SET intervencion_id = NULL WHERE id = ?", UUID.fromString(devolucionId));
+		String ruta = "/api/v1/" + recurso;
+		mvc.perform(get(ruta + "/{id}", salidaId).with(inventario)).andExpect(status().isOk());
+		mvc.perform(get(ruta + "/{id}", devolucionId).with(inventario)).andExpect(status().isOk());
+
+		jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[?] WHERE id = ?",
+				UUID.fromString(areaMaquina), UUID.fromString(usuario));
+		enviarAlta(recurso, devolucion, inventario).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "/{id}", salidaId).with(inventario)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta + "/{id}", devolucionId).with(inventario)).andExpect(status().isNotFound());
+		String listado = mvc.perform(get(ruta).with(inventario)).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsString();
+		assertThat(listado).doesNotContain(salidaId, devolucionId);
+	}
+
+	@Test
+	void conservaElArticuloDeUnLoteDesdeSuPrimerMovimiento() throws Exception {
+		var inventario = usuarioDeArea("inventario-articulo-lote", areaPruebas, "INVENTARIO");
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de origen del lote de inventario"));
+		UUID origen = UUID.randomUUID(), articulo = UUID.randomUUID(), otroArticulo = UUID.randomUUID();
+		UUID lote = UUID.randomUUID(), almacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", origen, UUID.fromString(orden));
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true), (?, true, true)",
+				articulo, otroArticulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, operacion_origen_id) VALUES (?, ?, ?)", lote, articulo, origen);
+		String editar = """
+				{"articuloId":"%s","operacionOrigenId":"%s","codigo":"Lote corregido"}
+				""";
+		mvc.perform(put("/api/v1/lotes/{id}", lote).with(inventario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(editar.formatted(otroArticulo, origen))).andExpect(status().isOk());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", otroArticulo, almacen, lote, 100,
+				UUID.randomUUID()), inventario);
+		mvc.perform(put("/api/v1/lotes/{id}", lote).with(inventario).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(editar.formatted(articulo, origen))).andExpect(status().isConflict());
+		altaComo("movimientos-inventario", datosMovimiento("SALIDA", otroArticulo, almacen, lote, 50,
+				UUID.randomUUID()), inventario);
+	}
+
+	private static String datosMovimiento(String tipo, UUID articulo, UUID almacen, UUID lote,
+	                                     int cantidad, UUID clave) {
+		return """
+				{"tipo":"%s","articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":%s,"claveOperacion":"%s"}
+				""".formatted(tipo, articulo, almacen, lote, cantidad, clave);
 	}
 
 	@Test

@@ -8,6 +8,8 @@ import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.ReservaMaterial;
 import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -15,22 +17,27 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class ReservaMaterialService {
+    private static final Set<String> CERRADAS = Set.of("LIBERADA", "CANCELADA", "CONSUMIDA");
 
     private final ReservaMaterialRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final MovimientoInventarioService inventario;
 
     public ReservaMaterialService(ReservaMaterialRepository repository,
                                   PermisosService permisos,
-                                  EntidadesJpa entidades) {
+                                  EntidadesJpa entidades, MovimientoInventarioService inventario) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.inventario = inventario;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -56,6 +63,7 @@ public class ReservaMaterialService {
         ReservaMaterial entidad = new ReservaMaterial();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        verificarSaldo(entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
@@ -67,8 +75,12 @@ public class ReservaMaterialService {
         var actor = permisos.actorActual();
         ReservaMaterial entidad = entidades.bloquear(ReservaMaterial.class, id);
         verificarAreas(entidad, actor.areas());
+        if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId())) {
+            throw new InvalidRequestException("La reserva conserva su artículo de origen.");
+        }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        verificarSaldo(entidad);
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
@@ -80,6 +92,7 @@ public class ReservaMaterialService {
         var actor = permisos.actorActual();
         ReservaMaterial entidad = entidades.bloquear(ReservaMaterial.class, id);
         verificarAreas(entidad, actor.areas());
+        if (entidad.getArticulo() != null) entidades.bloquear(Articulo.class, entidades.id(entidad.getArticulo()));
         repository.delete(entidad);
         repository.flush();
     }
@@ -106,7 +119,30 @@ public class ReservaMaterialService {
         entity.setAlmacen(entidades.referencia(Almacen.class, request.almacenId()));
         entity.setLote(entidades.referencia(Lote.class, request.loteId()));
         entity.setCantidad(request.cantidad());
-        entity.setEstado(request.estado());
+        String estado = request.estado() == null ? "" : request.estado().strip().toUpperCase(Locale.ROOT);
+        if (!"ACTIVA".equals(estado) && !CERRADAS.contains(estado)) {
+            throw new InvalidRequestException("Estado de reserva inválido.");
+        }
+        entity.setEstado(estado);
+    }
+
+    private void verificarSaldo(ReservaMaterial reserva) {
+        UUID articuloId = entidades.id(reserva.getArticulo());
+        UUID almacenId = entidades.id(reserva.getAlmacen());
+        if (articuloId == null || almacenId == null || reserva.getCantidad() == null
+                || reserva.getCantidad().signum() <= 0) {
+            throw new InvalidRequestException("La reserva requiere artículo, almacén y cantidad positiva.");
+        }
+        var articulo = entidades.bloquear(Articulo.class, articuloId);
+        var lote = reserva.getLote();
+        if (lote != null && (!Boolean.TRUE.equals(articulo.getRequiereLote())
+                || !articuloId.equals(entidades.id(lote.getArticulo())))) {
+            throw new InvalidRequestException("El lote no corresponde al artículo de la reserva.");
+        }
+        if (!CERRADAS.contains(reserva.getEstado()) && reserva.getCantidad().compareTo(inventario.saldoUtilizable(
+                articuloId, almacenId, entidades.id(lote), lote == null, reserva.getId())) > 0) {
+            throw new ConflictException("La reserva supera la cantidad utilizable verificable.");
+        }
     }
 
     private ReservaMaterialResponseDto toResponse(ReservaMaterial entity) {
