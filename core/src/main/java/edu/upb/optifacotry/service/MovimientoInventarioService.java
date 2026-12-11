@@ -207,7 +207,7 @@ public class MovimientoInventarioService {
     private BigDecimal saldo(UUID articulo, UUID almacen, UUID lote, boolean global, UUID excluirReserva) {
         BigDecimal existentes = jdbc.queryForObject("""
                 SELECT CASE WHEN count(*) FILTER (
-                                WHERE cantidad IS NULL OR cantidad <= 0 OR tipo IS NULL
+                                WHERE cantidad IS NULL OR cantidad <= 0 OR cantidad = 'NaN'::numeric OR tipo IS NULL
                                    OR tipo NOT IN ('ENTRADA', 'SALIDA', 'DEVOLUCION')) > 0 THEN NULL
                             ELSE coalesce(sum(CASE WHEN tipo = 'SALIDA' THEN -cantidad ELSE cantidad END), 0)
                        END
@@ -216,7 +216,7 @@ public class MovimientoInventarioService {
                     AND (? OR lote_id IS NOT DISTINCT FROM cast(? AS uuid))
                 """, BigDecimal.class, articulo, almacen, global, lote);
         BigDecimal reservas = jdbc.queryForObject("""
-                SELECT CASE WHEN count(*) FILTER (WHERE cantidad IS NULL OR cantidad < 0) > 0 THEN NULL
+                SELECT CASE WHEN count(*) FILTER (WHERE cantidad IS NULL OR cantidad < 0 OR cantidad = 'NaN'::numeric) > 0 THEN NULL
                             ELSE coalesce(sum(cantidad), 0) END
                 FROM reservas_materiales
                 WHERE articulo_id = ? AND almacen_id = ?
@@ -225,7 +225,7 @@ public class MovimientoInventarioService {
                     AND upper(btrim(coalesce(estado, ''))) NOT IN ('LIBERADA', 'CANCELADA', 'CONSUMIDA')
                 """, BigDecimal.class, articulo, almacen, global, lote, excluirReserva);
         BigDecimal bloqueos = jdbc.queryForObject("""
-                SELECT CASE WHEN count(*) FILTER (WHERE b.cantidad IS NULL OR b.cantidad < 0) > 0 THEN NULL
+                SELECT CASE WHEN count(*) FILTER (WHERE b.cantidad IS NULL OR b.cantidad < 0 OR b.cantidad = 'NaN'::numeric) > 0 THEN NULL
                             ELSE coalesce(sum(greatest(b.cantidad - coalesce(l.cantidad, 0), 0)), 0) END
                 FROM bloqueos_lote b
                 JOIN lotes lote_bloqueado ON lote_bloqueado.id = b.lote_id
@@ -233,9 +233,15 @@ public class MovimientoInventarioService {
                     SELECT sum(d.cantidad) AS cantidad FROM disposiciones_lote d
                     WHERE d.bloqueo_id = b.id AND upper(btrim(d.decision)) = 'LIBERACION' AND d.cantidad > 0
                 ) l ON true
-                WHERE lote_bloqueado.articulo_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
+                WHERE lote_bloqueado.articulo_id = ? AND (b.almacen_id = ? OR (b.almacen_id IS NULL AND EXISTS (
+                        SELECT 1 FROM movimientos_inventario m
+                        WHERE m.articulo_id = lote_bloqueado.articulo_id AND m.almacen_id = ?
+                            AND m.lote_id = b.lote_id
+                        GROUP BY m.lote_id
+                        HAVING sum(CASE WHEN m.tipo = 'SALIDA' THEN -m.cantidad ELSE m.cantidad END) > 0
+                    )))
                     AND (? OR b.lote_id IS NOT DISTINCT FROM cast(? AS uuid))
-                """, BigDecimal.class, articulo, almacen, global, lote);
+                """, BigDecimal.class, articulo, almacen, almacen, global, lote);
         if (existentes == null || existentes.signum() < 0 || reservas == null || bloqueos == null) {
             throw new ConflictException("El saldo utilizable no se puede verificar.");
         }

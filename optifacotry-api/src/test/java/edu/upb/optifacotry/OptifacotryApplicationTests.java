@@ -4718,6 +4718,178 @@ class OptifacotryApplicationTests {
 				UUID.randomUUID()), inventario);
 	}
 
+	@Test
+	void consultaExistenciasYSeparaSaldosVerificadosDeReservasSinLote() throws Exception {
+		String area = altaArea("Área consulta inventario");
+		var inventario = usuarioDeArea("inventario-consulta-saldos", area, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		UUID lote = UUID.randomUUID(), articuloSinLote = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, unidad, requiere_lote, activo) VALUES (?, 'ud', true, true), (?, 'kg', false, true)",
+				articulo, articuloSinLote);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID()), inventario);
+		altaComo("movimientos-inventario", """
+				{"tipo":"ENTRADA","articuloId":"%s","almacenId":"%s","cantidad":15,"claveOperacion":"%s"}
+				""".formatted(articuloSinLote, almacen, UUID.randomUUID()), inventario);
+		UUID bloqueo = UUID.randomUUID();
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 20)", bloqueo, lote);
+		jdbc.update("INSERT INTO disposiciones_lote (id, bloqueo_id, cantidad, decision) VALUES (?, ?, 5, 'LIBERACION')",
+				UUID.randomUUID(), bloqueo);
+
+		String ruta = "/api/v1/existencias-inventario";
+		var primera = consultarExistencias(ruta, inventario);
+		var saldo = saldoDe(primera, articulo, "LOTE");
+		assertThat(saldo.path("existentes").asInt()).isEqualTo(100);
+		assertThat(saldo.path("bloqueoGlobalAplicable").asInt()).isEqualTo(15);
+		assertThat(saldo.path("disponibles").asInt()).isEqualTo(85);
+		assertThat(saldo.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(saldoDe(primera, articuloSinLote, "SIN_LOTE").path("disponibles").asInt()).isEqualTo(15);
+		UUID lineaReserva = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", lineaReserva, UUID.fromString(area));
+		String ordenReserva = guardarOrdenProgramada(lineaReserva.toString());
+		enviarAlta("reservas-materiales", """
+				{"ordenId":"%s","articuloId":"%s","almacenId":"%s","loteId":"%s","cantidad":86,"estado":"ACTIVA"}
+				""".formatted(ordenReserva, articulo, almacen, lote), inventario).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La reserva supera la cantidad utilizable verificable."));
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, cantidad, estado) "
+				+ "VALUES (?, ?, ?, ?, 30, 'ACTIVA'), (?, ?, ?, NULL, 10, 'ACTIVA')",
+				UUID.randomUUID(), articulo, almacen, lote, UUID.randomUUID(), articulo, almacen);
+		var segunda = consultarExistencias(ruta, inventario);
+		var disponibleConReservas = saldoDe(segunda, articulo, "LOTE");
+		assertThat(disponibleConReservas.path("reservadas").asInt()).isEqualTo(30);
+		assertThat(disponibleConReservas.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(disponibleConReservas.path("disponibles").asInt()).isEqualTo(45);
+		var resumen = saldoDe(segunda, articulo, "RESERVA_SIN_LOTE_ASIGNADO");
+		assertThat(resumen.path("reservadas").asInt()).isEqualTo(10);
+		assertThat(resumen.path("disponibles").asInt()).isEqualTo(45);
+		mvc.perform(get(ruta).with(usuarioDeArea("operario-sin-inventario", area, "OPERACION")))
+				.andExpect(status().isForbidden());
+		mvc.perform(get(ruta).param("size", "1").with(inventario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content.length()").value(1));
+		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("size", "1").with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2));
+		mvc.perform(get(ruta).param("almacenId", almacen.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(3));
+		mvc.perform(get(ruta).param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].loteId").value(lote.toString()))
+				.andExpect(jsonPath("$.content[0].estado").value("VERIFICADO"));
+		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("almacenId", almacen.toString())
+				.param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1));
+		mvc.perform(get(ruta).param("articuloId", articuloSinLote.toString())
+				.param("loteId", lote.toString()).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0))
+				.andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).param("loteId", "invalido").with(inventario)).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void consultaExistenciasRespetaBloqueoGlobalYLimiteDelAlmacen() throws Exception {
+		var inventario = usuarioDeArea("inventario-limite-almacen", areaPruebas, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacenX = UUID.randomUUID(), almacenY = UUID.randomUUID();
+		UUID loteA = UUID.randomUUID(), loteB = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true), (?, true)", almacenX, almacenY);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?), (?, ?)", loteA, articulo, loteB, articulo);
+		String movimientos = "movimientos-inventario";
+		String ruta = "/api/v1/existencias-inventario";
+		altaComo(movimientos, datosMovimiento("ENTRADA", articulo, almacenX, loteA, 110, UUID.randomUUID()), inventario);
+		altaComo(movimientos, datosMovimiento("ENTRADA", articulo, almacenY, loteB, 30, UUID.randomUUID()), inventario);
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 20)", UUID.randomUUID(), loteB);
+
+		mvc.perform(get(ruta).param("loteId", loteA.toString()).with(inventario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].disponibles").value(110));
+		altaComo(movimientos, datosMovimiento("SALIDA", articulo, almacenX, loteA, 10, UUID.randomUUID()), inventario);
+		altaComo(movimientos, datosMovimiento("ENTRADA", articulo, almacenX, loteB, 5, UUID.randomUUID()), inventario);
+
+		mvc.perform(get(ruta).param("loteId", loteB.toString()).with(inventario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content.length()").value(2))
+				.andExpect(jsonPath("$.content[*].bloqueadas", org.hamcrest.Matchers.containsInAnyOrder(0, 0)))
+				.andExpect(jsonPath("$.content[*].bloqueoGlobalAplicable", org.hamcrest.Matchers.containsInAnyOrder(20, 20)))
+				.andExpect(jsonPath("$.content[*].deficit", org.hamcrest.Matchers.containsInAnyOrder(0, 15)));
+		mvc.perform(get(ruta).param("loteId", loteA.toString()).with(inventario)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].disponibles").value(85));
+		enviarAlta(movimientos, datosMovimiento("SALIDA", articulo, almacenX, loteA, 86, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		altaComo(movimientos, datosMovimiento("SALIDA", articulo, almacenX, loteA, 85, UUID.randomUUID()), inventario);
+
+		mvc.perform(get(ruta).param("loteId", loteA.toString()).param("page", "10").with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+				.andExpect(jsonPath("$.page.totalElements").value(1));
+	}
+
+	@Test
+	void consultaExistenciasRespetaAreaYIdentificaStockHistorico() throws Exception {
+		String area = altaArea("Área del lote de existencias");
+		var conAcceso = usuarioDeArea("inventario-area-lote", area, "INVENTARIO");
+		var sinAcceso = usuarioDeArea("inventario-otra-area-lote", areaPruebas, "INVENTARIO");
+		UUID linea = UUID.randomUUID(), operacion = UUID.randomUUID();
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), lote = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", linea, UUID.fromString(area));
+		String orden = guardarOrdenProgramada(linea.toString());
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacion, UUID.fromString(orden));
+		jdbc.update("INSERT INTO articulos (id, requiere_lote, activo) VALUES (?, false, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		altaComo("movimientos-inventario", """
+				{"tipo":"ENTRADA","articuloId":"%s","almacenId":"%s","cantidad":5,"claveOperacion":"%s"}
+				""".formatted(articulo, almacen, UUID.randomUUID()), conAcceso);
+		jdbc.update("UPDATE articulos SET requiere_lote = true WHERE id = ?", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, operacion_origen_id) VALUES (?, ?, ?)", lote, articulo, operacion);
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 10,
+				UUID.randomUUID()), conAcceso);
+
+		String ruta = "/api/v1/existencias-inventario";
+		mvc.perform(get(ruta).param("loteId", lote.toString()).with(sinAcceso))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("sort", "articuloId").with(conAcceso))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(2))
+				.andExpect(jsonPath("$.content[?(@.alcance == 'STOCK_HISTORICO_SIN_LOTE')].existentes",
+						org.hamcrest.Matchers.contains(5)));
+	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void consultaExistenciasMarcaDatosHistoricosInvalidos() throws Exception {
+		var inventario = usuarioDeArea("inventario-historico-invalido", areaPruebas, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, false)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		// La transacción de la prueba revierte tanto el dato histórico como el cambio de restricción.
+		jdbc.execute("ALTER TABLE movimientos_inventario DROP CONSTRAINT ck_movimiento_cantidad_positiva");
+		jdbc.update("INSERT INTO movimientos_inventario (id, articulo_id, almacen_id, tipo, cantidad)"
+				+ " VALUES (?, ?, ?, 'ENTRADA', -1)", UUID.randomUUID(), articulo, almacen);
+
+		String ruta = "/api/v1/existencias-inventario";
+		var listado = consultarExistencias(ruta + "?articuloId=" + articulo + "&ocultarEnCero=true", inventario);
+		var existencia = saldoDe(listado, articulo, "SIN_LOTE");
+		assertThat(existencia.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+		assertThat(existencia.path("existentes").isNull()).isTrue();
+		assertThat(existencia.path("disponibles").isNull()).isTrue();
+	}
+
+	@Test
+	void consultaExistenciasVaciaParaUsuarioSinAreas() throws Exception {
+		String usuarioSinAreas = altaUsuario("inventario-sin-areas", areaPruebas, true);
+		asignarRol(usuarioSinAreas, "INVENTARIO");
+		jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[]::uuid[] WHERE id = ?", UUID.fromString(usuarioSinAreas));
+		mvc.perform(get("/api/v1/existencias-inventario").with(user("inventario-sin-areas"))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+	}
+
+	private JsonNode consultarExistencias(String ruta, RequestPostProcessor actor) throws Exception {
+		return deserializar(mvc.perform(get(ruta).param("size", "200").with(actor)).andExpect(status().isOk()));
+	}
+
+	private static JsonNode saldoDe(JsonNode pagina, UUID articulo, String alcance) {
+		return StreamSupport.stream(pagina.path("content").spliterator(), false)
+				.filter(fila -> articulo.toString().equals(fila.path("articuloId").asText())
+						&& alcance.equals(fila.path("alcance").asText()))
+				.findFirst().orElseThrow();
+	}
+
 	private static String datosMovimiento(String tipo, UUID articulo, UUID almacen, UUID lote,
 	                                     int cantidad, UUID clave) {
 		return """
