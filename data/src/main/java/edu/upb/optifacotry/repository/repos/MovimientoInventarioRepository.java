@@ -1,16 +1,23 @@
 package edu.upb.optifacotry.repository.repos;
 
+import edu.upb.optifacotry.repository.entity.Intervencion;
 import edu.upb.optifacotry.repository.entity.MovimientoInventario;
+import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 public interface MovimientoInventarioRepository extends JpaRepository<MovimientoInventario, UUID>,
         JpaSpecificationExecutor<MovimientoInventario> {
+
+    Optional<MovimientoInventario> findByClaveOperacion(UUID claveOperacion);
+    boolean existsByArticulo_Id(UUID articuloId);
+    boolean existsByLote_Id(UUID loteId);
 
     static Specification<MovimientoInventario> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
@@ -20,26 +27,23 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
             var lote = raiz.join("lote", JoinType.LEFT);
             var operacionOrigenLote = lote.join("operacionOrigen", JoinType.LEFT);
             var ordenOperacionOrigenLote = operacionOrigenLote.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrigenLote = ordenOperacionOrigenLote.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrigenLote = lineaOrdenOperacionOrigenLote.join("area", JoinType.LEFT);
             var operacionOrden = raiz.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrden = operacionOrden.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrden = ordenOperacionOrden.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrden = lineaOrdenOperacionOrden.join("area", JoinType.LEFT);
-            var intervencion = raiz.join("intervencion", JoinType.LEFT);
-            var maquinaIntervencion = intervencion.join("maquina", JoinType.LEFT);
-            var lineaMaquinaIntervencion = maquinaIntervencion.join("linea", JoinType.LEFT);
-            var areaLineaMaquinaIntervencion = lineaMaquinaIntervencion.join("area", JoinType.LEFT);
+            Join<?, Intervencion> intervencion = raiz.join("intervencion", JoinType.LEFT);
             var movimientoOrigen = raiz.join("movimientoOrigen", JoinType.LEFT);
             var operacionOrdenMovimientoOrigen = movimientoOrigen.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrdenMovimientoOrigen = operacionOrdenMovimientoOrigen.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrdenMovimientoOrigen = ordenOperacionOrdenMovimientoOrigen.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrdenMovimientoOrigen = lineaOrdenOperacionOrdenMovimientoOrigen.join("area", JoinType.LEFT);
-            return AmbitoConsulta.visibles(criterios,
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrigenLote.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrden.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaMaquinaIntervencion.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrdenMovimientoOrigen.get("id"), areas));
+            Join<?, Intervencion> intervencionOrigen = movimientoOrigen.join("intervencion", JoinType.LEFT);
+            var generales = criterios.and(operacionOrigenLote.get("id").isNull(), operacionOrden.get("id").isNull(),
+                    operacionOrdenMovimientoOrigen.get("id").isNull());
+            var ambitoProduccion = criterios.or(generales, AmbitoConsulta.visibles(criterios,
+                    AmbitoConsulta.area(ordenOperacionOrigenLote.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(ordenOperacionOrden.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(ordenOperacionOrdenMovimientoOrigen.join("area", JoinType.LEFT).get("id"), areas)));
+            return criterios.and(ambitoProduccion,
+                    criterios.or(intervencion.get("id").isNull(), IntervencionRepository.visiblesDesde(intervencion, areas, criterios)),
+                    criterios.or(intervencionOrigen.get("id").isNull(),
+                            IntervencionRepository.visiblesDesde(intervencionOrigen, areas, criterios)));
         };
     }
 }
