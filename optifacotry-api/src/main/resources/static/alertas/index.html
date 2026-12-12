@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alertas · Optifactory</title>
+  <link rel="stylesheet" href="/integracion/app.css">
+  <link rel="stylesheet" href="/alertas/app.css">
+</head>
+<body>
+  <header><a href="/monitoreo/">optifactory.</a><span>Operaciones</span></header>
+  <main>
+    <h1>Bandeja de alertas</h1>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="grid">
+      <section class="card" aria-labelledby="inbox">
+        <div class="section-title">
+          <h2 id="inbox">Alertas de tus áreas</h2>
+          <button id="reload" type="button">Actualizar</button>
+        </div>
+        <ul id="alerts" class="history" aria-live="polite"></ul>
+        <div id="pages" class="pages" hidden>
+          <button id="previous" type="button">Anterior</button>
+          <span id="page"></span>
+          <button id="next" type="button">Siguiente</button>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="title">
+        <h2 id="title" tabindex="-1">Detalle de la alerta</h2>
+        <p id="prompt">Selecciona una alerta para ver su atención.</p>
+        <div id="detail" hidden>
+          <dl id="metadata"></dl>
+          <button id="recognize" type="button" hidden>Reconocer alerta</button>
+          <form id="action" hidden>
+            <label>Acción realizada<textarea name="descripcion" required maxlength="2000" rows="2"></textarea></label>
+            <button type="submit">Registrar acción</button>
+          </form>
+          <form id="close" hidden>
+            <label>Resultado del cierre<textarea name="resultado" required maxlength="2000" rows="2"></textarea></label>
+            <button type="submit">Cerrar alerta</button>
+          </form>
+          <h3>Historial de atención</h3>
+          <ol id="history"></ol>
+          <button id="more" type="button" hidden>Ver más acciones</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/alertas/app.js" defer></script>
+</body>
+</html>

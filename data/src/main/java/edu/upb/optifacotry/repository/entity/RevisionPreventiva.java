@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 @Getter
@@ -22,6 +23,10 @@ public class RevisionPreventiva extends BaseEntity {
     @JoinColumn(name = "plan_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_plan_id"))
     private PlanPreventivo plan;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "maquina_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_maquina_id"))
+    private Maquina maquina;
+
     @Column(name = "clave_vencimiento", columnDefinition = "text")
     private String claveVencimiento;
 
@@ -32,6 +37,12 @@ public class RevisionPreventiva extends BaseEntity {
     @JoinColumn(name = "intervencion_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_intervencion_id"))
     private Intervencion intervencion;
 
+    @Column(name = "vencimiento_en")
+    private Instant vencimientoEn;
+
+    @Column(name = "lectura_objetivo", columnDefinition = "numeric")
+    private BigDecimal lecturaObjetivo;
+
     @Column(name = "inicio_indisponibilidad")
     private Instant inicioIndisponibilidad;
 
@@ -40,4 +51,14 @@ public class RevisionPreventiva extends BaseEntity {
 
     @Column(name = "ventana_confirmada")
     private Boolean ventanaConfirmada;
+
+    @Column(name = "resultado", columnDefinition = "text")
+    private String resultado;
+
+    @Column(name = "completada_en")
+    private Instant completadaEn;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "responsable_id", foreignKey = @ForeignKey(name = "fk_revisiones_preventivas_responsable_id"))
+    private Usuario responsable;
 }
