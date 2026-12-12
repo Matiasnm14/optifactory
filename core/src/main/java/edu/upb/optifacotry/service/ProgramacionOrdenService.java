@@ -9,9 +9,9 @@ import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -19,8 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -46,13 +46,13 @@ public class ProgramacionOrdenService {
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final JsonMapper json;
-    private final ZoneId zonaPlanta;
+    private final HorarioPlanta horarioPlanta;
 
     public ProgramacionOrdenService(OrdenProduccionRepository ordenes, EventoOrdenRepository eventos,
                                     OrdenProduccionService consultas, SeleccionProgramacion seleccion,
                                     VerificacionMantenimientoProgramado mantenimiento, PermisosService permisos,
                                     EntidadesJpa entidades, JsonMapper json,
-                                    @Value("${optifactory.planta.zona-horaria:America/La_Paz}") String zonaPlanta) {
+                                    HorarioPlanta horarioPlanta) {
         this.ordenes = ordenes;
         this.eventos = eventos;
         this.consultas = consultas;
@@ -61,17 +61,31 @@ public class ProgramacionOrdenService {
         this.permisos = permisos;
         this.entidades = entidades;
         this.json = json;
-        this.zonaPlanta = ZoneId.of(zonaPlanta);
+        this.horarioPlanta = horarioPlanta;
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    public String zonaHoraria() {
+        return horarioPlanta.zonaHoraria();
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
+    public PeriodoProgramacion resolverPeriodo(LocalDateTime inicio, LocalDateTime fin) {
+        var periodo = new IntervaloConsulta(horarioPlanta.resolver(inicio), horarioPlanta.resolver(fin));
+        return new PeriodoProgramacion(periodo.desde(), periodo.hasta());
+    }
+
+    public record PeriodoProgramacion(Instant inicioProgramado, Instant finProgramado) {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrdenProduccionResponseDto guardar(UUID ordenId, ProgramarOrdenRequestDto request) {
-        var actor = permisos.actorActual();
-        if (actor.areas().isEmpty()) {
+        var alcanceInicial = permisos.actorActual().areas();
+        if (alcanceInicial.isEmpty()) {
             throw new ResourceNotFoundException(ordenId);
         }
-        var orden = ordenes.bloquearVisible(ordenId, actor.areas())
+        var orden = ordenes.bloquearVisible(ordenId, alcanceInicial)
                 .orElseThrow(() -> new ResourceNotFoundException(ordenId));
         UUID areaId = entidades.id(orden.getArea());
         String estadoAnterior = orden.getEstado();
@@ -96,6 +110,13 @@ public class ProgramacionOrdenService {
         var linea = entidades.bloquear(Linea.class, request.lineaId());
         seleccion.lineaCompatible(areaId, versionId, linea.getId());
         var turno = entidades.bloquear(Turno.class, request.turnoId());
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("SUPERVISION_PRODUCCION")) {
+            throw new ForbiddenOperationException("Se requiere Supervisión de Producción para guardar la programación.");
+        }
+        if (!actor.areas().contains(areaId)) {
+            throw new ResourceNotFoundException(ordenId);
+        }
         verificarTurno(turno, intervalo.desde());
 
         verificarConflictos(ordenId, areaId, linea.getId(), intervalo);
@@ -138,11 +159,7 @@ public class ProgramacionOrdenService {
         if (empieza == null || termina == null || empieza.equals(termina)) {
             throw new ConflictException("El turno no tiene un horario válido.");
         }
-        LocalTime inicio = inicioProgramado.atZone(zonaPlanta).toLocalTime();
-        boolean dentro = empieza.isBefore(termina)
-                ? !inicio.isBefore(empieza) && inicio.isBefore(termina)
-                : !inicio.isBefore(empieza) || inicio.isBefore(termina);
-        if (!dentro) {
+        if (!horarioPlanta.contieneInicio(empieza, termina, inicioProgramado)) {
             throw new InvalidRequestException("El inicio programado debe estar dentro del turno seleccionado.");
         }
     }

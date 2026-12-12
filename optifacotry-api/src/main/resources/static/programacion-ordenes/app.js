@@ -2,6 +2,7 @@ const formulario = document.querySelector('#seleccion');
 const datosOrden = document.querySelector('#datos-orden');
 const conflictos = document.querySelector('#conflictos');
 const disponibilidad = document.querySelector('#disponibilidad');
+const zonaPlanta = document.querySelector('#zona-planta');
 const confirmar = document.querySelector('#confirmar');
 const motivo = document.querySelector('#motivo');
 const campoMotivo = document.querySelector('#campo-motivo');
@@ -29,6 +30,7 @@ let propuestaVerificada;
 let requiereRecarga = false;
 let guardando = false;
 let paginaHistorial = 0;
+let formatoPlanta;
 
 async function consultar(ruta, signal, escritura) {
   const respuesta = await fetch('/api/v1/' + ruta, {
@@ -111,6 +113,7 @@ async function cargarOrden(conservarPropuesta = false) {
     fin.value = '';
   }
   linea.disabled = true;
+  turno.disabled = true;
   validar.disabled = true;
   inicio.disabled = true;
   fin.disabled = true;
@@ -123,10 +126,20 @@ async function cargarOrden(conservarPropuesta = false) {
   estado.textContent = 'Buscando líneas compatibles…';
   try {
     const ruta = 'ordenes-produccion/' + encodeURIComponent(orden.value);
-    const [detalle, resultado] = await Promise.all([
-      consultar(ruta, consulta.signal),
-      leerPaginas(ruta + '/lineas-compatibles', 'lineas', datos => datos.pagina.totalPaginas, consulta.signal)
-    ]);
+    const detalle = await consultar(ruta, consulta.signal);
+    if (consulta.signal.aborted) return;
+    mostrarOrden(detalle);
+    cargarHistorial();
+    requiereRecarga = false;
+    recargarOrden.hidden = true;
+    if (!['BORRADOR', 'PROGRAMADA'].includes(detalle.estado)) {
+      estado.textContent = 'La orden ya no admite cambios de programación.';
+      resumen.textContent = 'Podés consultar su programación en el historial.';
+      estadoGuardado.textContent = '';
+      return;
+    }
+    const resultado = await leerPaginas(ruta + '/lineas-compatibles', 'lineas',
+      datos => datos.pagina.totalPaginas, consulta.signal);
     if (consulta.signal.aborted) return;
     opciones(linea, resultado.items, fila => fila.ubicacion ? fila.nombre + ' · ' + fila.ubicacion : fila.nombre,
       'Elegí una línea');
@@ -137,20 +150,16 @@ async function cargarOrden(conservarPropuesta = false) {
     inicio.value = conservarPropuesta ? seleccion.inicio : horaLocal(detalle.inicioProgramado);
     fin.value = conservarPropuesta ? seleccion.fin : horaLocal(detalle.finProgramado);
     mostrarOrden(detalle);
-    requiereRecarga = false;
-    recargarOrden.hidden = true;
     if (conservarPropuesta) {
       estadoGuardado.textContent = linea.value || !lineaElegida
         ? 'Orden actualizada. Revisá el período vigente y validá tu propuesta.'
         : 'La línea anterior dejó de ser compatible. Elegí otra y validá la propuesta.';
     }
     estado.textContent = resultado.mensaje || (resultado.items.length ? '' : 'No hay líneas compatibles.');
-    const programable = ['BORRADOR', 'PROGRAMADA'].includes(detalle.estado);
-    validar.disabled = linea.disabled || turno.disabled || !programable;
-    if (!programable) estado.textContent = 'La orden ya no admite cambios de programación.';
+    turno.disabled = !turnos.length;
+    validar.disabled = linea.disabled || turno.disabled;
     inicio.disabled = validar.disabled;
     fin.disabled = validar.disabled;
-    cargarHistorial();
   } catch (error) {
     if (!consulta.signal.aborted) estado.textContent = error.message;
   } finally {
@@ -183,15 +192,21 @@ async function cargarOpciones() {
   resumen.textContent = 'Elegí una orden para comenzar.';
   const totalPaginas = datos => datos.page.totalPages;
   try {
-    const [ordenes, catalogo] = await Promise.all([
+    const [ordenes, catalogo, configuracion] = await Promise.all([
       leerPaginas('ordenes-produccion', 'content', totalPaginas),
-      leerPaginas('turnos', 'content', totalPaginas)
+      leerPaginas('turnos', 'content', totalPaginas),
+      consultar('ordenes-produccion/programacion/zona-horaria')
     ]);
-    const programables = ordenes.items.filter(fila => ['BORRADOR', 'PROGRAMADA'].includes(fila.estado));
+    formatoPlanta = new Intl.DateTimeFormat('en-CA', {
+      timeZone: configuracion.zonaHoraria, calendar: 'iso8601', numberingSystem: 'latn',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
+      minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    });
+    zonaPlanta.textContent = 'Horario de planta: ' + configuracion.zonaHoraria + '.';
     turnos = catalogo.items;
-    opciones(orden, programables, fila => (fila.codigo || fila.id) + ' · ' + fila.estado, 'Elegí una orden');
+    opciones(orden, ordenes.items, fila => (fila.codigo || fila.id) + ' · ' + fila.estado, 'Elegí una orden');
     opciones(turno, turnos, fila => fila.nombre + ' · ' + fila.inicio + ' – ' + fila.fin, 'Elegí un turno');
-    estado.textContent = !programables.length ? 'No hay órdenes disponibles para programar.'
+    estado.textContent = !ordenes.items.length ? 'No hay órdenes disponibles.'
       : !turnos.length ? 'No hay turnos registrados.' : '';
   } catch (error) {
     estado.textContent = error.message;
@@ -202,7 +217,9 @@ async function cargarOpciones() {
 
 function horaLocal(instante) {
   if (!instante) return '';
-  return new Date(Date.parse(instante) - 4 * 3600 * 1000).toISOString().slice(0, 19);
+  const partes = Object.fromEntries(formatoPlanta.formatToParts(new Date(instante))
+    .map(parte => [parte.type, parte.value]));
+  return partes.year + '-' + partes.month + '-' + partes.day + 'T' + partes.hour + ':' + partes.minute + ':' + partes.second;
 }
 
 function segundos(hora) {
@@ -434,11 +451,7 @@ formulario.addEventListener('submit', async evento => {
   evento.preventDefault();
   if (guardando || requiereRecarga || !ordenActual || !formulario.reportValidity()) return;
   limpiarResultados();
-  const desde = inicio.value + '-04:00';
-  const hasta = fin.value + '-04:00';
-  if (!(Date.parse(desde) < Date.parse(hasta))) {
-    resumen.textContent = 'El fin debe ser posterior al inicio.';
-  } else if (!contieneInicio(turnos.find(fila => fila.id === turno.value), inicio.value.split('T')[1])) {
+  if (!contieneInicio(turnos.find(fila => fila.id === turno.value), inicio.value.split('T')[1])) {
     resumen.textContent = 'El inicio debe caer dentro del turno elegido.';
   } else {
     resumen.textContent = orden.selectedOptions[0].text + ' · ' + linea.selectedOptions[0].text
@@ -448,10 +461,22 @@ formulario.addEventListener('submit', async evento => {
     consultaProgramacion = consulta;
     conflictos.textContent = 'Consultando cruces…';
     disponibilidad.textContent = 'Consultando materiales y personal…';
+    let periodo;
+    try {
+      const horas = new URLSearchParams({ inicio: inicio.value, fin: fin.value });
+      periodo = await consultar('ordenes-produccion/programacion/periodo?' + horas, consulta.signal);
+    } catch (error) {
+      if (!consulta.signal.aborted) {
+        conflictos.replaceChildren();
+        disponibilidad.replaceChildren();
+        resumen.textContent = error.message;
+      }
+      return;
+    }
+    if (consulta.signal.aborted) return;
     const parametros = new URLSearchParams({
       lineaId: linea.value,
-      inicioProgramado: new Date(desde).toISOString(),
-      finProgramado: new Date(hasta).toISOString()
+      ...periodo
     });
     const ruta = 'ordenes-produccion/' + encodeURIComponent(orden.value);
     const [cruces, recursos] = await Promise.all([

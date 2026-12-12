@@ -22,6 +22,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.CREATED;
@@ -94,6 +97,18 @@ public class OrdenProduccionController {
     public OrdenProduccionResponseDto guardarProgramacion(@PathVariable UUID id,
             @Valid @RequestBody ProgramarOrdenRequestDto request) {
         return programacion.guardar(id, request);
+    }
+
+    @GetMapping("/programacion/zona-horaria")
+    public Map<String, String> zonaHorariaProgramacion() {
+        return Map.of("zonaHoraria", programacion.zonaHoraria());
+    }
+
+    @GetMapping("/programacion/periodo")
+    public ProgramacionOrdenService.PeriodoProgramacion resolverPeriodoProgramacion(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime inicio,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fin) {
+        return programacion.resolverPeriodo(inicio, fin);
     }
 
     @GetMapping("/{id}/programacion/historial")

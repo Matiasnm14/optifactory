@@ -5655,6 +5655,99 @@ class OptifacotryApplicationTests {
 		}
 	}
 
+	@Test
+	void protegeLaOrdenVigenteAnteCambiosDeTurnoYVentanasPreventivas() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("qa-hu03-mantenimiento", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		var encargadoPersonal = usuarioDeArea("qa-hu03-personal", areaPruebas, "PERSONAL");
+		String linea = altaLineaPersonal("Línea de programación protegida");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación programación protegida", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno protegido","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-18T10:00:00Z";
+		String fin = "2026-12-18T14:00:00Z";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var guardada = deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk()));
+
+		mvc.perform(put("/api/v1/turnos/{id}", turno).with(encargadoPersonal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"nombre":"Turno editado","inicio":"08:00","fin":"16:00"}
+						""")).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/turnos/{id}", turno).with(encargadoPersonal)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicio").value("06:00:00"));
+		mvc.perform(put("/api/v1/turnos/{id}", turno).with(encargadoPersonal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"nombre":"Turno extendido","inicio":"06:00","fin":"16:00"}
+						""")).andExpect(status().isOk());
+		assertThat(deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())))
+				.isEqualTo(guardada);
+
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo preventivo de la línea protegida");
+		UUID revision = guardarVentanaProgramacion(maquina, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revision, inicio, fin, mantenimiento).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT ventana_confirmada FROM revisiones_preventivas WHERE id = ?",
+				Boolean.class, revision)).isFalse();
+		enviarVentanaProgramacion(revision, fin, "2026-12-18T15:00:00Z", mantenimiento).andExpect(status().isOk());
+	}
+
+	@Test
+	void serializaConfirmacionDeOrdenYVentanaPreventivaDeLaMismaLinea() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("qa-hu03-mantenimiento-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de programación y mantenimiento concurrentes");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación para programación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno mantenimiento concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo para programación concurrente");
+		UUID revision = guardarVentanaProgramacion(maquina, null, null, false, "PENDIENTE");
+		String inicio = "2026-12-19T10:00:00Z";
+		String fin = "2026-12-19T14:00:00Z";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var ventana = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarVentanaProgramacion(revision, inicio, fin, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), ventana.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	@Test
+	void resuelveLasHorasLocalesConLaZonaConfiguradaParaProgramacion() throws Exception {
+		var supervisor = user("operador");
+		String ruta = "/api/v1/ordenes-produccion/programacion";
+		mvc.perform(get(ruta + "/zona-horaria").with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.zonaHoraria").value("America/La_Paz"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:00").param("fin", "2026-12-20T06:00"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:00:00Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:00").param("fin", "2026-12-19T21:00"))
+				.andExpect(status().isBadRequest());
+	}
+
+	private ResultActions enviarVentanaProgramacion(UUID revision, String inicio, String fin,
+			RequestPostProcessor mantenimiento) throws Exception {
+		return mvc.perform(put("/api/v1/revisiones-preventivas/{id}/ventana", revision).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(jsonMapper.createObjectNode()
+						.put("inicioIndisponibilidad", inicio).put("finIndisponibilidad", fin).toString()));
+	}
+
 	private ObjectNode datosProgramacion(String linea, String turno, String inicio, String fin) {
 		return jsonMapper.createObjectNode().put("lineaId", linea).put("turnoId", turno)
 				.put("inicioProgramado", inicio).put("finProgramado", fin);

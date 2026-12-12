@@ -17,6 +17,8 @@ import java.util.UUID;
 public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion, UUID>,
         JpaSpecificationExecutor<OrdenProduccion> {
 
+    List<String> ESTADOS_OCUPACION = List.of("PROGRAMADA", "EN_PRODUCCION", "PAUSADA");
+
     @Query(value = "select nextval('ordenes_produccion_codigo_seq')", nativeQuery = true)
     long siguienteNumeroCodigo();
 
@@ -29,12 +31,22 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
     Optional<OrdenProduccion> bloquearVisible(UUID id, Set<UUID> areas);
 
     static Specification<OrdenProduccion> ocupanLinea(UUID ordenExcluida, UUID areaId, UUID lineaId) {
+        return ocupanLinea(areaId, lineaId).and((raiz, consulta, criterios) ->
+                criterios.notEqual(raiz.get("id"), ordenExcluida));
+    }
+
+    static Specification<OrdenProduccion> ocupanLinea(UUID areaId, UUID lineaId) {
         return (raiz, consulta, criterios) -> criterios.and(
-                criterios.notEqual(raiz.get("id"), ordenExcluida),
                 criterios.equal(raiz.get("area").get("id"), areaId),
                 criterios.equal(raiz.get("linea").get("id"), lineaId),
-                raiz.get("estado").in(List.of("PROGRAMADA", "EN_PRODUCCION", "PAUSADA")));
+                raiz.get("estado").in(ESTADOS_OCUPACION));
     }
+
+    @Query("""
+            select o.inicioProgramado from OrdenProduccion o
+            where o.turno.id = :turnoId and o.estado in :estados
+            """)
+    List<Instant> iniciosPorTurnoYEstado(UUID turnoId, List<String> estados);
 
     static Specification<OrdenProduccion> solapanProgramacion(Instant inicio, Instant fin) {
         return (raiz, consulta, criterios) -> {

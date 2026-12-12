@@ -10,7 +10,7 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 
 ### Prueba provisional de selección
 
-Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz, muestra los conflictos de órdenes y mantenimiento y permite confirmar o reprogramar una orden. El historial se puede consultar desde esa pantalla.
+Con la aplicación iniciada, abrí `/programacion-ordenes/index.html`. Supervisión puede validar línea, turno y período, revisar los conflictos y confirmar o reprogramar una orden. Las órdenes que ya no admiten programación siguen disponibles en modo de consulta con su historial, según el acceso del usuario.
 
 Abrí [seleccion-programacion.http](seleccion-programacion.http) en IntelliJ con la API de desarrollo iniciada. Definí `OPTIFACTORY_HTTP_USUARIO` y `OPTIFACTORY_HTTP_CLAVE` como variables de entorno del proceso de IntelliJ. Usá una cuenta de Supervisión de Producción del área de la orden. La colección usa únicamente consultas `GET`.
 
@@ -22,7 +22,8 @@ En el selector definitivo, una orden sin líneas compatibles debe mostrar la cau
 
 - El período incluye el instante inicial y excluye el final. El fin debe ser estrictamente posterior al inicio. Dos períodos que se tocan en un extremo se consideran consecutivos.
 - El inicio debe estar dentro del turno seleccionado en la zona horaria de planta. Si la hora final del turno es anterior a su hora inicial, el turno termina al día siguiente. En un turno de 22:00 a 06:00, un inicio a las 02:00 pertenece al turno que empezó la noche anterior.
-- La interfaz presenta fechas y horas en la zona de planta. El backend toma como referencia la configuración `optifactory.planta.zona-horaria`, cuyo valor predeterminado es `America/La_Paz`. La propuesta envía fecha y hora con offset o en UTC para preservar los instantes. [Uso de la zona configurada](../../core/src/main/java/edu/upb/optifacotry/service/VigenciaCapacitacion.java)
+- La interfaz presenta fechas y horas en la zona de planta que devuelve `GET /api/v1/ordenes-produccion/programacion/zona-horaria`. El backend resuelve las horas locales mediante `GET /api/v1/ordenes-produccion/programacion/periodo`, con los parámetros `inicio` y `fin`. Usa `optifactory.planta.zona-horaria` (por defecto `America/La_Paz`) y devuelve dos instantes UTC para las consultas y el guardado. Una hora inexistente o ambigua se rechaza para que se pueda elegir otra.
+- Personal puede editar el horario de un turno si los inicios de sus órdenes programadas, en producción o pausadas siguen dentro del nuevo horario. Si el cambio deja alguno fuera o el inicio está sin verificar, debe resolverse esa programación antes de guardar el cambio de turno.
 - La #14 revisa conflictos a lo largo de todo el período. La #15 revisa personal disponible durante las partes de los turnos que la orden ocupa e informa cuando falten datos. [Conflictos #14](https://github.com/Matiasnm14/optifactory/issues/14) · [Materiales y personal #15](https://github.com/Matiasnm14/optifactory/issues/15)
 
 ## Consulta de materiales y personal
@@ -62,7 +63,7 @@ La acción bloquea la orden y la línea elegida antes de comprobar cruces y guar
 
 La pantalla muestra los faltantes confirmados y los datos sin verificar de materiales o personal como advertencias. Con estos hallazgos, la acción se muestra como **Confirmar con advertencias**. Si hay cruces o no se pudieron descartar, la confirmación queda bloqueada. Si el guardado devuelve `409`, el supervisor puede recargar la orden conservando su propuesta y volver a validarla.
 
-Al guardar, se verifican las ventanas de mantenimiento confirmadas que ya son visibles en esa transacción. El registro de una ventana de mantenimiento simultánea a la confirmación requiere acordar la coordinación entre ambos flujos.
+Programación y Mantenimiento toman el mismo bloqueo de línea. Si se confirma primero una ventana, el guardado de la orden rechaza el cruce. Si se confirma primero la orden, la ventana se rechaza y hace falta coordinar la reprogramación de una de las dos. El guardado comprueba nuevamente el rol y el área después de adquirir los bloqueos.
 
 ## Casos de aceptación
 
