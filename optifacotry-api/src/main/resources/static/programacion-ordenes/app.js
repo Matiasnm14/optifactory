@@ -2,6 +2,15 @@ const formulario = document.querySelector('#seleccion');
 const datosOrden = document.querySelector('#datos-orden');
 const conflictos = document.querySelector('#conflictos');
 const disponibilidad = document.querySelector('#disponibilidad');
+const confirmar = document.querySelector('#confirmar');
+const motivo = document.querySelector('#motivo');
+const campoMotivo = document.querySelector('#campo-motivo');
+const estadoGuardado = document.querySelector('#estado-guardado');
+const recargarOrden = document.querySelector('#recargar-orden');
+const historial = document.querySelector('#historial');
+const estadoHistorial = document.querySelector('#estado-historial');
+const eventos = document.querySelector('#eventos');
+const masEventos = document.querySelector('#mas-eventos');
 const { orden, linea, turno, inicio, fin, validar, estado, resumen, recargar } = Object.fromEntries(
   ['orden', 'linea', 'turno', 'inicio', 'fin', 'validar', 'estado', 'resumen', 'recargar']
     .map(id => [id, document.getElementById(id)])
@@ -15,10 +24,16 @@ const causas = {
 let turnos = [];
 let cargaLineas;
 let consultaProgramacion;
+let ordenActual;
+let propuestaVerificada;
+let requiereRecarga = false;
+let guardando = false;
+let paginaHistorial = 0;
 
-async function consultar(ruta, signal) {
+async function consultar(ruta, signal, escritura) {
   const respuesta = await fetch('/api/v1/' + ruta, {
-    signal, cache: 'no-store', headers: { Accept: 'application/json' }
+    signal, cache: 'no-store', ...escritura,
+    headers: { Accept: 'application/json', ...escritura?.headers }
   });
   if (respuesta.status === 401 || respuesta.redirected) {
     throw new Error('Tu sesión terminó. Volvé a ingresar.');
@@ -26,7 +41,12 @@ async function consultar(ruta, signal) {
   if (respuesta.status === 403 || respuesta.status === 404) {
     throw new Error('La consulta no está disponible para tu cuenta.');
   }
-  if (!respuesta.ok) throw new Error('No se pudieron cargar los datos. Probá recargando las opciones.');
+  if (!respuesta.ok) {
+    const problema = await respuesta.json().catch(() => ({}));
+    const error = new Error(problema.detail || 'La operación no se pudo completar.');
+    error.status = respuesta.status;
+    throw error;
+  }
   return respuesta.json();
 }
 
@@ -47,19 +67,54 @@ function opciones(control, filas, etiqueta, aviso) {
   control.disabled = filas.length === 0;
 }
 
-async function cargarOrden() {
+function mostrarOrden(detalle) {
+  ordenActual = detalle;
+  const vigente = detalle.inicioProgramado && detalle.finProgramado
+    ? ' · Programación vigente: ' + etiquetaSeleccion(detalle) : '';
+  datosOrden.textContent = (detalle.codigo || detalle.id) + ' · ' + detalle.estado + ' · Cantidad objetivo: '
+    + (detalle.cantidadObjetivo ?? 'Sin registrar') + vigente;
+  datosOrden.hidden = false;
+  campoMotivo.hidden = detalle.estado !== 'PROGRAMADA';
+  motivo.disabled = campoMotivo.hidden;
+}
+
+function reiniciarHistorial() {
+  paginaHistorial = 0;
+  eventos.replaceChildren();
+  historial.hidden = true;
+  masEventos.hidden = true;
+}
+
+async function cargarOrden(conservarPropuesta = false) {
+  if (guardando) return;
+  const seleccion = { lineaId: linea.value, turnoId: turno.value, inicio: inicio.value, fin: fin.value };
   cargaLineas?.abort();
   limpiarResultados();
+  reiniciarHistorial();
+  ordenActual = null;
+  datosOrden.hidden = true;
+  if (!conservarPropuesta) {
+    requiereRecarga = false;
+    motivo.value = '';
+    campoMotivo.hidden = true;
+    motivo.disabled = true;
+    estadoGuardado.textContent = '';
+    recargarOrden.hidden = true;
+  }
   const consulta = new AbortController();
   cargaLineas = consulta;
-  opciones(linea, [], () => '', 'Elegí una línea');
+  recargarOrden.disabled = true;
+  if (!conservarPropuesta) {
+    opciones(linea, [], () => '', 'Elegí una línea');
+    turno.value = '';
+    inicio.value = '';
+    fin.value = '';
+  }
+  linea.disabled = true;
   validar.disabled = true;
   inicio.disabled = true;
   fin.disabled = true;
-  datosOrden.hidden = true;
-  turno.value = '';
-  inicio.value = '';
-  fin.value = '';
+  resumen.textContent = 'Validá la selección para revisar el período.';
   if (!orden.value) {
     estado.textContent = '';
     resumen.textContent = 'Elegí una orden para comenzar.';
@@ -75,25 +130,45 @@ async function cargarOrden() {
     if (consulta.signal.aborted) return;
     opciones(linea, resultado.items, fila => fila.ubicacion ? fila.nombre + ' · ' + fila.ubicacion : fila.nombre,
       'Elegí una línea');
-    linea.value = resultado.items.some(fila => fila.id === detalle.lineaId) ? detalle.lineaId : '';
-    turno.value = turnos.some(fila => fila.id === detalle.turnoId) ? detalle.turnoId : '';
-    inicio.value = horaLocal(detalle.inicioProgramado);
-    fin.value = horaLocal(detalle.finProgramado);
-    datosOrden.textContent = (detalle.codigo || detalle.id) + ' · ' + detalle.estado + ' · Cantidad objetivo: '
-      + (detalle.cantidadObjetivo ?? 'Sin registrar');
-    datosOrden.hidden = false;
+    const lineaElegida = conservarPropuesta ? seleccion.lineaId : detalle.lineaId;
+    const turnoElegido = conservarPropuesta ? seleccion.turnoId : detalle.turnoId;
+    linea.value = resultado.items.some(fila => fila.id === lineaElegida) ? lineaElegida : '';
+    turno.value = turnos.some(fila => fila.id === turnoElegido) ? turnoElegido : '';
+    inicio.value = conservarPropuesta ? seleccion.inicio : horaLocal(detalle.inicioProgramado);
+    fin.value = conservarPropuesta ? seleccion.fin : horaLocal(detalle.finProgramado);
+    mostrarOrden(detalle);
+    requiereRecarga = false;
+    recargarOrden.hidden = true;
+    if (conservarPropuesta) {
+      estadoGuardado.textContent = linea.value || !lineaElegida
+        ? 'Orden actualizada. Revisá el período vigente y validá tu propuesta.'
+        : 'La línea anterior dejó de ser compatible. Elegí otra y validá la propuesta.';
+    }
     estado.textContent = resultado.mensaje || (resultado.items.length ? '' : 'No hay líneas compatibles.');
-    validar.disabled = linea.disabled || turno.disabled;
+    const programable = ['BORRADOR', 'PROGRAMADA'].includes(detalle.estado);
+    validar.disabled = linea.disabled || turno.disabled || !programable;
+    if (!programable) estado.textContent = 'La orden ya no admite cambios de programación.';
     inicio.disabled = validar.disabled;
     fin.disabled = validar.disabled;
+    cargarHistorial();
   } catch (error) {
     if (!consulta.signal.aborted) estado.textContent = error.message;
+  } finally {
+    if (!consulta.signal.aborted) recargarOrden.disabled = false;
   }
 }
 
 async function cargarOpciones() {
   cargaLineas?.abort();
   limpiarResultados();
+  reiniciarHistorial();
+  ordenActual = null;
+  requiereRecarga = false;
+  estadoGuardado.textContent = '';
+  recargarOrden.hidden = true;
+  campoMotivo.hidden = true;
+  motivo.disabled = true;
+  motivo.value = '';
   recargar.disabled = true;
   validar.disabled = true;
   inicio.disabled = true;
@@ -147,6 +222,8 @@ function limpiarResultados() {
   consultaProgramacion?.abort();
   conflictos.replaceChildren();
   disponibilidad.replaceChildren();
+  propuestaVerificada = null;
+  confirmar.hidden = true;
 }
 
 function agregarHallazgos(contenedor, titulo, mensajes) {
@@ -241,14 +318,121 @@ async function cargarResultado(consulta, ruta, contenedor, mostrar, mensaje) {
     if (!consulta.signal.aborted) {
       contenedor.replaceChildren();
       mostrar(datos);
+      return datos;
     }
   } catch (error) {
     if (!consulta.signal.aborted) contenedor.textContent = mensaje + ' ' + error.message;
+  }
+  return null;
+}
+
+function etiquetaSeleccion(datos) {
+  if (!datos?.inicioProgramado || !datos.finProgramado) return 'Sin programación';
+  const opcionLinea = Array.from(linea.options).find(item => item.value === datos.lineaId);
+  const opcionTurno = turnos.find(item => item.id === datos.turnoId);
+  return [opcionLinea?.text || datos.lineaId, opcionTurno?.nombre || datos.turnoId,
+    tramo(datos.inicioProgramado, datos.finProgramado)].filter(Boolean).join(' · ');
+}
+
+async function cargarHistorial() {
+  const consulta = cargaLineas;
+  const id = ordenActual.id;
+  historial.hidden = false;
+  masEventos.hidden = true;
+  estadoHistorial.textContent = 'Cargando historial…';
+  try {
+    const ruta = 'ordenes-produccion/' + encodeURIComponent(id) + '/programacion/historial?size=10&page=' + paginaHistorial;
+    const datos = await consultar(ruta, consulta.signal);
+    if (consulta.signal.aborted) return;
+    for (const evento of datos.content) {
+      const fila = document.createElement('li');
+      const titulo = document.createElement('strong');
+      titulo.textContent = evento.tipo === 'ORDEN_REPROGRAMADA' ? 'Reprogramación' : 'Programación confirmada';
+      fila.append(titulo);
+      const detalles = [
+        horaLocal(evento.ocurridoEn).replace('T', ' ') + ' · '
+          + (evento.responsableNombre || evento.responsableId || 'Responsable sin registrar'),
+        'Anterior · ' + etiquetaSeleccion(evento.detalle?.anterior),
+        'Nueva · ' + etiquetaSeleccion(evento.detalle?.nuevo)
+      ];
+      if (evento.motivo) detalles.push('Motivo · ' + evento.motivo);
+      for (const detalle of detalles) {
+        const texto = document.createElement('span');
+        texto.textContent = detalle;
+        fila.append(texto);
+      }
+      eventos.append(fila);
+    }
+    estadoHistorial.textContent = datos.page.totalElements ? '' : 'Todavía no hay cambios registrados.';
+    paginaHistorial++;
+    masEventos.hidden = paginaHistorial >= datos.page.totalPages;
+    masEventos.textContent = 'Ver eventos anteriores';
+  } catch (error) {
+    if (!consulta.signal.aborted) {
+      estadoHistorial.textContent = 'No se pudo consultar el historial. ' + error.message;
+      masEventos.hidden = false;
+      masEventos.textContent = 'Reintentar historial';
+    }
+  }
+}
+
+function requiereAdvertencias(datos) {
+  return !datos || datos.materiales.estado !== 'CUBIERTO' || datos.personal.estado !== 'CUBIERTO';
+}
+
+async function guardarProgramacion() {
+  if (guardando || requiereRecarga || !propuestaVerificada) return;
+  const anterior = ordenActual;
+  const razon = motivo.value.trim();
+  if (anterior.estado === 'PROGRAMADA' && !razon) {
+    estadoGuardado.textContent = 'Ingresá el motivo de la reprogramación.';
+    motivo.focus();
+    return;
+  }
+  guardando = true;
+  const controles = [orden, linea, turno, inicio, fin, motivo, validar, confirmar, recargar, recargarOrden, masEventos];
+  const estabanDeshabilitados = controles.map(control => control.disabled);
+  for (const control of controles) control.disabled = true;
+  estadoGuardado.textContent = 'Guardando programación…';
+  const propuesta = { ...propuestaVerificada, programadoEnEsperado: anterior.programadoEn ?? null, motivo: razon || null };
+  try {
+    const csrf = await consultar('csrf');
+    const ruta = 'ordenes-produccion/' + encodeURIComponent(anterior.id) + '/programacion';
+    const guardada = await consultar(ruta, undefined, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+      body: JSON.stringify(propuesta)
+    });
+    mostrarOrden(guardada);
+    orden.selectedOptions[0].text = (guardada.codigo || guardada.id) + ' · ' + guardada.estado;
+    motivo.value = '';
+    limpiarResultados();
+    estadoGuardado.textContent = 'Programación guardada.';
+    resumen.textContent = etiquetaSeleccion(guardada);
+    // Cancela cualquier página de historial que se haya solicitado antes de guardar.
+    cargaLineas.abort();
+    cargaLineas = new AbortController();
+    reiniciarHistorial();
+    await cargarHistorial();
+  } catch (error) {
+    estadoGuardado.textContent = error.message;
+    if (error.status === 409) {
+      requiereRecarga = true;
+      confirmar.hidden = true;
+      recargarOrden.hidden = false;
+      estadoGuardado.textContent += ' Recargá la orden para revisar el estado vigente y conservar tu propuesta.';
+    }
+  } finally {
+    controles.forEach((control, indice) => { control.disabled = estabanDeshabilitados[indice]; });
+    motivo.disabled = campoMotivo.hidden;
+    if (requiereRecarga) validar.disabled = true;
+    guardando = false;
   }
 }
 
 formulario.addEventListener('submit', async evento => {
   evento.preventDefault();
+  if (guardando || requiereRecarga || !ordenActual || !formulario.reportValidity()) return;
   limpiarResultados();
   const desde = inicio.value + '-04:00';
   const hasta = fin.value + '-04:00';
@@ -270,18 +454,34 @@ formulario.addEventListener('submit', async evento => {
       finProgramado: new Date(hasta).toISOString()
     });
     const ruta = 'ordenes-produccion/' + encodeURIComponent(orden.value);
-    await Promise.all([
+    const [cruces, recursos] = await Promise.all([
       cargarResultado(consulta, ruta + '/conflictos-programacion?' + parametros, conflictos, mostrarConflictos,
         'No se pudieron verificar los cruces.'),
       cargarResultado(consulta, ruta + '/disponibilidad-programacion?' + parametros, disponibilidad, mostrarDisponibilidad,
         'No se pudo consultar la disponibilidad de materiales y personal.')
     ]);
+    if (consulta.signal.aborted) return;
+    const sinCruces = cruces?.estadoOrdenes === 'SIN_CONFLICTOS' && cruces?.estadoMantenimiento === 'SIN_CONFLICTOS';
+    if (!sinCruces) {
+      estadoGuardado.textContent = 'No se puede confirmar hasta descartar conflictos de órdenes y mantenimiento.';
+      return;
+    }
+    propuestaVerificada = { ...Object.fromEntries(parametros), turnoId: turno.value };
+    const advertencias = requiereAdvertencias(recursos);
+    confirmar.textContent = advertencias ? 'Confirmar con advertencias' : 'Confirmar programación';
+    confirmar.hidden = false;
+    estadoGuardado.textContent = advertencias ? 'Revisá los faltantes o datos pendientes antes de guardar.' : '';
   }
 });
-formulario.addEventListener('input', () => {
+formulario.addEventListener('input', evento => {
+  if (evento.target === motivo) return;
   limpiarResultados();
+  if (!requiereRecarga) estadoGuardado.textContent = '';
   resumen.textContent = 'Validá la selección para revisar el período.';
 });
-orden.addEventListener('change', cargarOrden);
+orden.addEventListener('change', () => cargarOrden());
 recargar.addEventListener('click', cargarOpciones);
+recargarOrden.addEventListener('click', () => cargarOrden(true));
+confirmar.addEventListener('click', guardarProgramacion);
+masEventos.addEventListener('click', cargarHistorial);
 cargarOpciones();

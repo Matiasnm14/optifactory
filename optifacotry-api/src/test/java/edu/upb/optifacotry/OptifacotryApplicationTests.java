@@ -5605,6 +5605,7 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.content[0].detalle.nuevo.lineaId").value(destino))
 				.andExpect(jsonPath("$.content[1].tipo").value("PROGRAMACION_CONFIRMADA"))
 				.andExpect(jsonPath("$.content[1].estadoAnterior").value("BORRADOR"))
+				.andExpect(jsonPath("$.content[1].responsableNombre").isNotEmpty())
 				.andExpect(jsonPath("$.content[1].responsableId").value(autor));
 	}
 

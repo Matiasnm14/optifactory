@@ -58,8 +58,9 @@ public class EventoOrdenService {
         }
         var ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
                 Sort.by(Sort.Direction.DESC, "ocurridoEn", "id"));
-        return repository.findAll((r, q, c) -> c.and(c.equal(r.get("orden").get("id"), ordenId),
-                r.get("tipo").in(ProgramacionOrdenService.TIPOS_EVENTO)), ordenado).map(this::toResponse);
+        return repository.findByOrden_IdAndTipoIn(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, ordenado)
+                .map(evento -> toResponse(evento, evento.getResponsable() == null
+                        ? null : evento.getResponsable().getNombre()));
     }
 
     @PreAuthorize("denyAll()")
@@ -78,6 +79,10 @@ public class EventoOrdenService {
     }
 
     private EventoOrdenResponseDto toResponse(EventoOrden entity) {
+        return toResponse(entity, null);
+    }
+
+    private EventoOrdenResponseDto toResponse(EventoOrden entity, String responsableNombre) {
         return new EventoOrdenResponseDto(
             entity.getId(),
             entidades.id(entity.getOrden()),
@@ -87,7 +92,8 @@ public class EventoOrdenService {
             entity.getMotivo(),
             entity.getDetalle(),
             entidades.id(entity.getResponsable()),
-            entity.getOcurridoEn()
+            entity.getOcurridoEn(),
+            responsableNombre
         );
     }
 }

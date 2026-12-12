@@ -10,7 +10,7 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 
 ### Prueba provisional de selección
 
-Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz y muestra los conflictos de órdenes y mantenimiento. El guardado corresponde a la #16.
+Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz, muestra los conflictos de órdenes y mantenimiento y permite confirmar o reprogramar una orden. El historial se puede consultar desde esa pantalla.
 
 Abrí [seleccion-programacion.http](seleccion-programacion.http) en IntelliJ con la API de desarrollo iniciada. Definí `OPTIFACTORY_HTTP_USUARIO` y `OPTIFACTORY_HTTP_CLAVE` como variables de entorno del proceso de IntelliJ. Usá una cuenta de Supervisión de Producción del área de la orden. La colección usa únicamente consultas `GET`.
 
@@ -60,7 +60,9 @@ La acción vuelve a verificar el período, el turno de inicio, que el producto d
 
 La acción bloquea la orden y la línea elegida antes de comprobar cruces y guarda en la misma transacción el estado `PROGRAMADA`, la programación y el evento. El servidor obtiene el responsable y la fecha. El evento conserva el estado anterior y nuevo, el motivo y los valores anteriores y nuevos de línea, turno e intervalo. `GET /api/v1/ordenes-produccion/{id}/programacion/historial` devuelve los eventos paginados a Operación y Supervisión del área. Los campos de auditoría se gestionan en esta acción. El `PUT` general conserva la edición de datos de un borrador y protege la línea, el turno, el período y la versión de las órdenes programadas o en ejecución. [Confirmación e historial #16](https://github.com/Matiasnm14/optifactory/issues/16)
 
-La consulta de materiales y personal ofrece los hallazgos por separado. La política de confirmación para sus faltantes y para los datos no verificados queda pendiente de acuerdo.
+La pantalla muestra los faltantes confirmados y los datos sin verificar de materiales o personal como advertencias. Con estos hallazgos, la acción se muestra como **Confirmar con advertencias**. Si hay cruces o no se pudieron descartar, la confirmación queda bloqueada. Si el guardado devuelve `409`, el supervisor puede recargar la orden conservando su propuesta y volver a validarla.
+
+Al guardar, se verifican las ventanas de mantenimiento confirmadas que ya son visibles en esa transacción. El registro de una ventana de mantenimiento simultánea a la confirmación requiere acordar la coordinación entre ambos flujos.
 
 ## Casos de aceptación
 

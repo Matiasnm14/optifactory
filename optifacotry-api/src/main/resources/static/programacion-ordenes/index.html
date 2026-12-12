@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Programar una orden · Optifactory</title>
   <link rel="stylesheet" href="/integracion/app.css">
+  <link rel="stylesheet" href="/programacion-ordenes/app.css">
 </head>
 <body>
   <header><a href="/monitoreo/">optifactory.</a><span>Producción</span></header>
@@ -18,8 +19,14 @@
         <label>Turno de inicio<select id="turno" required disabled></select></label>
         <label>Inicio programado<input id="inicio" type="datetime-local" step="1" required disabled></label>
         <label>Fin programado<input id="fin" type="datetime-local" step="1" required disabled></label>
+        <label id="campo-motivo" hidden>Motivo del cambio
+          <input id="motivo" type="text" maxlength="2000" disabled>
+        </label>
         <p id="estado" role="status"></p>
         <button id="validar" disabled>Validar selección</button>
+        <button id="confirmar" type="button" hidden>Confirmar programación</button>
+        <p id="estado-guardado" role="status"></p>
+        <button id="recargar-orden" type="button" hidden>Recargar programación de la orden</button>
         <button id="recargar" type="button">Recargar opciones</button>
       </form>
       <section class="card" aria-labelledby="titulo">
@@ -28,6 +35,12 @@
         <div class="result" id="resumen" aria-live="polite">Elegí una orden para comenzar.</div>
         <div id="conflictos" aria-live="polite"></div>
         <div id="disponibilidad" aria-live="polite"></div>
+        <section id="historial" hidden aria-labelledby="titulo-historial">
+          <h2 id="titulo-historial">Historial de programación</h2>
+          <p id="estado-historial" role="status"></p>
+          <ol id="eventos"></ol>
+          <button id="mas-eventos" type="button" hidden>Ver eventos anteriores</button>
+        </section>
       </section>
     </div>
   </main>
