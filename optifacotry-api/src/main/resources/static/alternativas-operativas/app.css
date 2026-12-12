@@ -1,0 +1,15 @@
+[hidden] { display: none !important; }
+.card { margin: 18px 0; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
+fieldset, .scenario { border: 1px solid #d9e5e8; border-radius: 8px; min-width: 0; padding: 14px; }
+legend { font-weight: 650; padding: 0 6px; }
+textarea { box-sizing: border-box; display: block; width: 100%; resize: vertical; margin-top: 5px; padding: 8px; font: inherit; }
+button { width: auto; }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.remove { background: #e3edee; color: #213946; }
+.remove:hover:not(:disabled) { background: #cbdde0; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 14px; }
+dt { font-weight: 650; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.scenario h3 { margin-top: 0; }
+.scenario ul { padding-left: 20px; }

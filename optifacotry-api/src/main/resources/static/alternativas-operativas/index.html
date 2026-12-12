@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparar alternativas · Optifactory</title>
+  <link rel="stylesheet" href="/integracion/app.css">
+  <link rel="stylesheet" href="/alternativas-operativas/app.css">
+  <script src="/alternativas-operativas/app.js" defer></script>
+</head>
+<body>
+<header><a href="/monitoreo/">optifactory.</a><span>Operaciones</span></header>
+<main>
+  <h1>Comparar alternativas</h1>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <form id="comparison">
+    <section class="card" aria-labelledby="interruption">
+      <h2 id="interruption">Interrupción</h2>
+      <div class="columns">
+        <label>Orden <input name="orden" list="orders" placeholder="Selecciona o pega el ID" required></label>
+        <label>Parada <input name="parada" list="stops" placeholder="Selecciona o pega el ID" required></label>
+      </div>
+      <datalist id="orders"></datalist>
+      <datalist id="stops"></datalist>
+      <button type="button" id="context">Consultar interrupción</button>
+      <dl id="affected"></dl>
+    </section>
+    <section class="card" aria-labelledby="scenarios">
+      <h2 id="scenarios">Escenarios</h2>
+      <div id="options" class="columns"></div>
+      <datalist id="lines"></datalist>
+      <div class="buttons">
+        <button type="button" id="add">Añadir alternativa</button>
+        <button type="submit" id="compare">Evaluar y guardar comparación</button>
+      </div>
+    </section>
+  </form>
+  <section id="results" class="card" hidden aria-labelledby="result-title">
+    <h2 id="result-title" tabindex="-1">Comparación guardada</h2>
+    <p>Las fechas son estimaciones nominales. Revisa las restricciones y lo que falta verificar en cada escenario.</p>
+    <div id="result-options" class="columns"></div>
+  </section>
+</main>
+<template id="option">
+  <fieldset>
+    <legend>Alternativa</legend>
+    <label>Nombre <input name="nombre" required maxlength="100"></label>
+    <label>Tipo <select name="tipo">
+      <option value="ESPERAR_REPARACION">Esperar reparación</option>
+      <option value="TRASLADAR_PRODUCCION">Trasladar producción</option>
+    </select></label>
+    <label class="target">Línea de destino <input name="lineaId" list="lines" placeholder="Selecciona o pega el ID"></label>
+    <label>Inicio posible <input name="disponibleDesde" type="datetime-local"></label>
+    <label>Supuestos <textarea name="supuestos" maxlength="2000" required rows="2"></textarea></label>
+    <button class="remove" type="button">Quitar alternativa</button>
+  </fieldset>
+</template>
+</body>
+</html>
