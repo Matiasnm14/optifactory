@@ -10,6 +10,8 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 
 ### Prueba provisional de selección
 
+Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz. El guardado y las comprobaciones previas a la confirmación se incorporan en las tareas siguientes.
+
 Abrí [seleccion-programacion.http](seleccion-programacion.http) en IntelliJ con la API de desarrollo iniciada. Definí `OPTIFACTORY_HTTP_USUARIO` y `OPTIFACTORY_HTTP_CLAVE` como variables de entorno del proceso de IntelliJ. Usá una cuenta de Supervisión de Producción del área de la orden. La colección usa únicamente consultas `GET`.
 
 Ejecutá las solicitudes en orden y copiá los identificadores elegidos en las variables del archivo. Después de elegir la línea, repetí la consulta de su página para verificarla contra la orden. La última solicitud comprueba que el fin sea posterior al inicio y que el inicio corresponda al turno, incluidos los turnos nocturnos. Si pasa, muestra el JSON con la selección. Los ejemplos usan segundos completos y el desfase de La Paz, `-04:00`.
