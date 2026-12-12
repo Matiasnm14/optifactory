@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.repos.CorreccionProduccionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -21,10 +22,13 @@ public class PorcionLoteService {
             "@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')";
     private final JdbcTemplate jdbc;
     private final PermisosService permisos;
+    private final CorreccionProduccionRepository correcciones;
 
-    public PorcionLoteService(JdbcTemplate jdbc, PermisosService permisos) {
+    public PorcionLoteService(JdbcTemplate jdbc, PermisosService permisos,
+                              CorreccionProduccionRepository correcciones) {
         this.jdbc = jdbc;
         this.permisos = permisos;
+        this.correcciones = correcciones;
     }
 
     @PreAuthorize(ESCRITURA)
@@ -61,11 +65,16 @@ public class PorcionLoteService {
                 """, Boolean.class, origen.ordenId(), origen.unidad()))) {
             throw new ConflictException("La unidad del producto difiere de la registrada para la orden.");
         }
-        BigDecimal cantidad = jdbc.query("""
-                SELECT total FROM registros_produccion WHERE id = ? AND operacion_orden_id = ? AND total IS NOT NULL
-                """, (rs, row) -> rs.getBigDecimal(1), registroId, origen.operacionId())
-                .stream().findFirst().orElseThrow(() -> new InvalidRequestException(
-                        "El registro debe pertenecer a la operación de origen y tener un total."));
+        var totales = jdbc.query("""
+                SELECT total FROM registros_produccion WHERE id = ? AND operacion_orden_id = ?
+                """, (rs, row) -> rs.getBigDecimal(1), registroId, origen.operacionId());
+        if (totales.isEmpty()) {
+            throw new InvalidRequestException("El registro debe pertenecer a la operación de origen.");
+        }
+        // La operación y la orden siguen bloqueadas mientras se consulta y se usa la última corrección.
+        BigDecimal cantidad = correcciones.findFirstByRegistro_IdAndRevisionIsNotNullOrderByRevisionDesc(registroId)
+                .map(correccion -> correccion.getValoresNuevos().get("procesadas").decimalValue())
+                .orElse(totales.getFirst());
         validarCantidad(cantidad);
         return insertar(loteId, origen.operacionId(), origen.ordenId(), null, cantidad, origen.unidad(), registroId);
     }

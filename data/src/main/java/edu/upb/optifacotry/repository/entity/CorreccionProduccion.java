@@ -14,6 +14,7 @@ import org.hibernate.type.SqlTypes;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Getter
 @Setter
@@ -24,6 +25,22 @@ public class CorreccionProduccion extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "registro_id", foreignKey = @ForeignKey(name = "fk_correcciones_produccion_registro_id"))
     private RegistroProduccion registro;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reporte_id")
+    private ReporteAvanceOrden reporte;
+
+    @Column(name = "habilitacion_id")
+    private UUID habilitacionId;
+
+    @Column(name = "correccion_anterior_id")
+    private UUID correccionAnteriorId;
+
+    @Column
+    private Long revision;
+
+    @Column(name = "clave_operacion", unique = true)
+    private UUID claveOperacion;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "valores_anteriores", columnDefinition = "jsonb")

@@ -48,15 +48,17 @@ Un operario del área guarda reportes con `POST /api/v1/ordenes-produccion/{id}/
 
 El cliente envía `revisionAnterior` (0 para el primer reporte), `claveOperacion` (un UUID por envío), `turnoId`, `procesadas`, `aceptadas`, `rechazadas`, `pendientes`, `resultadoFinal` y `descripcion`. La descripción es obligatoria y aporta contexto al desglose numérico. El servidor registra la revisión, la operación, la línea, el responsable y la fecha. Una revisión desactualizada devuelve `409`. Un reintento equivalente conserva la revisión y devuelve el reporte ya guardado.
 
-Los reportes parciales pueden incluir unidades pendientes. Las cantidades acumuladas de procesadas y rechazadas no pueden disminuir entre reportes. Reclasificar un descarte definitivo requiere una corrección con historial. [Corrección de avances #114](https://github.com/Matiasnm14/optifactory/issues/114)
+Para un reporte nuevo, el cliente copia `ultimaCorreccionId` de la consulta de avance a `ultimaCorreccionIdEsperada` del envío. Cuando la consulta devuelve `null`, se puede omitir el campo o enviar `null`. Si cambió la corrección desde la consulta, el alta devuelve `409` y el operario debe recargar el acumulado. Un reintento equivalente de un reporte ya guardado conserva la respuesta original aunque haya una corrección posterior.
+
+Los reportes parciales pueden incluir unidades pendientes. Las procesadas y rechazadas de un reporte nuevo deben ser mayores o iguales a las del acumulado vigente, con su última corrección aplicada. Reclasificar un descarte definitivo requiere una corrección con historial. [Corrección de avances #114](https://github.com/Matiasnm14/optifactory/issues/114)
 
 El resultado final solo se confirma en `EN_PRODUCCION` o `FINALIZADA` y con cero unidades pendientes. La confirmación conserva el histórico y bloquea nuevos reportes globales y nuevos avances por operación de toda la orden. Los reintentos válidos de registros existentes conservan su respuesta original. Una orden `FINALIZADA` admite únicamente el reporte final. Las órdenes `CERRADA` y `CANCELADA` rechazan altas nuevas. Los reintentos válidos devuelven el reporte original aunque cambie el estado. La restricción de los reportes parciales antes del inicio y durante la pausa corresponde a la #142. Confirmar el resultado final y cerrar la orden son acciones independientes. [Inicio, pausa y reanudación #142](https://github.com/Matiasnm14/optifactory/issues/142)
 
-`GET /api/v1/ordenes-produccion/{id}/avance` devuelve el objetivo, la revisión vigente y sus cantidades a Operación y Supervisión de Producción del área. Las aceptadas faltantes se calculan como el objetivo menos las aceptadas, con mínimo cero. Si la orden histórica no tiene objetivo, ese valor se devuelve vacío. `GET /api/v1/ordenes-produccion/{id}/avance/reportes` devuelve el historial paginado.
+`GET /api/v1/ordenes-produccion/{id}/avance` devuelve el objetivo, la revisión del último reporte y sus cantidades vigentes a Operación y Supervisión de Producción del área. Si ese reporte tiene una corrección, se usan las cuatro cantidades de su corrección más reciente y se devuelve su `ultimaCorreccionId`. El estado de confirmación y la revisión pertenecen al reporte original. Las aceptadas faltantes se calculan como el objetivo menos las aceptadas vigentes, con mínimo cero. Si la orden histórica no tiene objetivo, ese valor se devuelve vacío. `GET /api/v1/ordenes-produccion/{id}/avance/reportes` devuelve el historial paginado con las cifras que se guardaron originalmente.
 
 | Estado | Resultado |
 | --- | --- |
 | `SIN_OPERACION` | Falta designar el origen. Las cantidades se devuelven vacías. |
 | `SIN_REPORTES` | La operación ya está designada. Todavía no hay un acumulado declarado. |
-| `PARCIAL` | Muestra las cantidades del último reporte parcial. |
-| `CONFIRMADO` | Muestra las cantidades del reporte global final. |
+| `PARCIAL` | Muestra las cantidades vigentes del último reporte parcial. |
+| `CONFIRMADO` | Muestra las cantidades vigentes del reporte global final. |
