@@ -36,3 +36,9 @@ El responsable de la decisión puede ser quien registró una comprobación si ti
 ## Estado actual de la aplicación
 
 Esta issue define el contrato y no habilita operaciones de liberación. La entidad `retornos_servicio` contiene campos de intervención, verificaciones, resultados, condiciones, decisión, motivo, responsable y fecha, pero por sí sola no garantiza las reglas anteriores ni una auditoría por comprobación. El CRUD genérico de escritura de `RetornoServicioService` está denegado; las issues posteriores deberán implementar operaciones específicas y una persistencia que conserve el historial, además de resolver cualquier revisión necesaria de datos históricos. No se afirma que la pantalla de producción ni la actualización de disponibilidad estén implementadas.
+
+## Registro de evaluaciones (#65)
+
+`POST /api/v1/retornos-servicio/evaluaciones` recibe `maquinaId`, `intervencionId`, la lista de `verificaciones` y `sinCondicionesPendientes`. Cada verificación contiene `descripcion`, `resultado` (`CONFORME`, `NO_CONFORME` o `NO_APLICA`) y, para `NO_APLICA`, una `justificacion` obligatoria. Si hay condiciones, `sinCondicionesPendientes` es falso y `condicionesPendientes` las describe; si no las hay, es verdadero y la descripción debe estar vacía. El servidor asigna identidad y fecha al registro y a cada comprobación, y guarda todo en una transacción. `GET /api/v1/retornos-servicio/evaluaciones/{id}` permite consultar la evaluación dentro del mismo alcance.
+
+La migración V28 conserva los retornos anteriores sin inventar sus autores o comprobaciones. Las evaluaciones nuevas no registran una decisión, no reanudan paradas ni cambian disponibilidad. El CRUD genérico de escritura permanece denegado.

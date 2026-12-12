@@ -13,15 +13,7 @@ public interface RetornoServicioRepository extends JpaRepository<RetornoServicio
         JpaSpecificationExecutor<RetornoServicio> {
 
     static Specification<RetornoServicio> visibles(Set<UUID> areas) {
-        return (raiz, consulta, criterios) -> {
-            if (areas.isEmpty()) {
-                return criterios.disjunction();
-            }
-            var intervencion = raiz.join("intervencion", JoinType.LEFT);
-            var maquinaIntervencion = intervencion.join("maquina", JoinType.LEFT);
-            var lineaMaquinaIntervencion = maquinaIntervencion.join("linea", JoinType.LEFT);
-            var areaLineaMaquinaIntervencion = lineaMaquinaIntervencion.join("area", JoinType.LEFT);
-            return areaLineaMaquinaIntervencion.get("id").in(areas);
-        };
+        return (raiz, consulta, criterios) -> IntervencionRepository.visiblesDesde(
+                raiz.join("intervencion", JoinType.INNER), areas, criterios);
     }
 }

@@ -1,0 +1,65 @@
+package edu.upb.optifacotry;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterAll;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.util.UUID;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class RetornoServicioMigrationTests {
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static String url;
+    static String usuario;
+    static String clave;
+
+    @BeforeAll
+    static void conectar() {
+        url = System.getenv("OPTIFACTORY_API_TEST_DB_URL");
+        if (url == null || url.isBlank()) {
+            postgres.start();
+            url = postgres.getJdbcUrl();
+            usuario = postgres.getUsername();
+            clave = postgres.getPassword();
+        } else {
+            usuario = System.getenv().getOrDefault("OPTIFACTORY_TEST_DB_USERNAME", "optifactory_demo");
+            clave = System.getenv().getOrDefault("OPTIFACTORY_TEST_DB_PASSWORD", "demo-local-hu01");
+        }
+    }
+
+    @AfterAll
+    static void cerrar() { if (postgres.isRunning()) postgres.stop(); }
+
+    @Test
+    void v28ConservaRetornosHistoricosSinInventarResponsables() {
+        String esquema = "retorno_v28";
+        migrar(esquema, "27");
+        var dataSource = new DriverManagerDataSource(url, usuario, clave);
+        dataSource.setSchema(esquema);
+        var jdbc = new JdbcTemplate(dataSource);
+        UUID antiguo = UUID.randomUUID();
+        jdbc.update("INSERT INTO retornos_servicio (id, verificaciones) VALUES (?, ?)", antiguo, "Histórico");
+        migrar(esquema, "28");
+        assertThat(jdbc.queryForObject("SELECT verificaciones FROM retornos_servicio WHERE id = ?", String.class, antiguo))
+                .isEqualTo("Histórico");
+        assertThat(jdbc.queryForObject("SELECT registrado_por FROM retornos_servicio WHERE id = ?", UUID.class, antiguo)).isNull();
+        UUID usuarioId = UUID.randomUUID();
+        jdbc.update("INSERT INTO usuarios (id) VALUES (?)", usuarioId);
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO verificaciones_retorno_servicio (id, retorno_id, descripcion, resultado, registrado_por, registrado_en)
+                VALUES (?, ?, ?, ?, ?, now())
+                """, UUID.randomUUID(), antiguo, "Revisión", "INVALIDO", usuarioId)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private void migrar(String esquema, String version) {
+        Flyway.configure().dataSource(url, usuario, clave)
+                .schemas(esquema).defaultSchema(esquema).locations("classpath:db/migration")
+                .target(version).load().migrate();
+    }
+}

@@ -3,6 +3,9 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.RetornoServicioRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RetornoServicioResponseDto;
 import edu.upb.optifacotry.service.RetornoServicioService;
+import edu.upb.optifacotry.service.EvaluacionRetornoService;
+import edu.upb.optifacotry.repository.dto.request.RegistrarEvaluacionRetornoRequestDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionRetornoResponseDto;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -28,9 +31,24 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class RetornoServicioController {
 
     private final RetornoServicioService service;
+    private final EvaluacionRetornoService evaluaciones;
 
-    public RetornoServicioController(RetornoServicioService service) {
+    public RetornoServicioController(RetornoServicioService service, EvaluacionRetornoService evaluaciones) {
         this.service = service;
+        this.evaluaciones = evaluaciones;
+    }
+
+    @PostMapping("/evaluaciones")
+    public ResponseEntity<EvaluacionRetornoResponseDto> registrarEvaluacion(
+            @Valid @RequestBody RegistrarEvaluacionRetornoRequestDto request) {
+        var respuesta = evaluaciones.registrar(request);
+        return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
+                .pathSegment(respuesta.id().toString()).build().toUri()).body(respuesta);
+    }
+
+    @GetMapping("/evaluaciones/{id}")
+    public EvaluacionRetornoResponseDto obtenerEvaluacion(@PathVariable UUID id) {
+        return evaluaciones.obtener(id);
     }
 
     @GetMapping
