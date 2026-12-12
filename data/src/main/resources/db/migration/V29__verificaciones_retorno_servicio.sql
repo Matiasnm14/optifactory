@@ -1,5 +1,6 @@
 -- Los retornos históricos se conservan sin suponer máquina o autor de registro.
 ALTER TABLE retornos_servicio
+    ADD COLUMN orden_evaluacion bigint GENERATED ALWAYS AS IDENTITY,
     ADD COLUMN maquina_id uuid REFERENCES maquinas(id),
     ADD COLUMN registrado_por uuid REFERENCES usuarios(id),
     ADD COLUMN registrado_en timestamptz,
@@ -21,4 +22,5 @@ CREATE TABLE verificaciones_retorno_servicio (
     CONSTRAINT chk_verificacion_retorno_justificacion CHECK
         (resultado <> 'NO_APLICA' OR (justificacion IS NOT NULL AND btrim(justificacion) <> ''))
 );
+CREATE INDEX idx_retornos_intervencion_orden ON retornos_servicio (intervencion_id, orden_evaluacion DESC);
 CREATE INDEX idx_verificaciones_retorno ON verificaciones_retorno_servicio(retorno_id, id);

@@ -37,15 +37,15 @@ class RetornoServicioMigrationTests {
     static void cerrar() { if (postgres.isRunning()) postgres.stop(); }
 
     @Test
-    void v28ConservaRetornosHistoricosSinInventarResponsables() {
-        String esquema = "retorno_v28";
-        migrar(esquema, "27");
+    void v29ConservaRetornosHistoricosSinInventarResponsables() {
+        String esquema = "retorno_v29";
+        migrar(esquema, "28");
         var dataSource = new DriverManagerDataSource(url, usuario, clave);
         dataSource.setSchema(esquema);
         var jdbc = new JdbcTemplate(dataSource);
         UUID antiguo = UUID.randomUUID();
         jdbc.update("INSERT INTO retornos_servicio (id, verificaciones) VALUES (?, ?)", antiguo, "Histórico");
-        migrar(esquema, "28");
+        migrar(esquema, "29");
         assertThat(jdbc.queryForObject("SELECT verificaciones FROM retornos_servicio WHERE id = ?", String.class, antiguo))
                 .isEqualTo("Histórico");
         assertThat(jdbc.queryForObject("SELECT registrado_por FROM retornos_servicio WHERE id = ?", UUID.class, antiguo)).isNull();

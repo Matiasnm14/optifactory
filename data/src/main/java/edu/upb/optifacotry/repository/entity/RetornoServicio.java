@@ -22,6 +22,9 @@ public class RetornoServicio extends BaseEntity {
     @JoinColumn(name = "intervencion_id", foreignKey = @ForeignKey(name = "fk_retornos_servicio_intervencion_id"))
     private Intervencion intervencion;
 
+    @Column(name = "orden_evaluacion", insertable = false, updatable = false)
+    private Long ordenEvaluacion;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "maquina_id")
     private Maquina maquina;
