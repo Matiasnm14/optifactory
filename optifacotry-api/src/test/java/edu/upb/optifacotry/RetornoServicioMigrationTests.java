@@ -57,6 +57,37 @@ class RetornoServicioMigrationTests {
                 """, UUID.randomUUID(), antiguo, "Revisión", "INVALIDO", usuarioId)).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void v30ConservaDecisionesHistoricasYProtegeLasNuevas() {
+        String esquema = "decision_v30";
+        migrar(esquema, "29");
+        var dataSource = new DriverManagerDataSource(url, usuario, clave);
+        dataSource.setSchema(esquema);
+        var jdbc = new JdbcTemplate(dataSource);
+        UUID historica = UUID.randomUUID();
+        jdbc.update("INSERT INTO retornos_servicio (id, decision) VALUES (?, ?)", historica, "DECISION ANTIGUA");
+        migrar(esquema, "30");
+        assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, historica))
+                .isEqualTo("DECISION ANTIGUA");
+        UUID actor = UUID.randomUUID();
+        UUID maquina = UUID.randomUUID();
+        UUID intervencion = UUID.randomUUID();
+        UUID evaluacion = UUID.randomUUID();
+        jdbc.update("INSERT INTO usuarios (id) VALUES (?)", actor);
+        jdbc.update("INSERT INTO maquinas (id) VALUES (?)", maquina);
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id) VALUES (?, ?)", intervencion, maquina);
+        jdbc.update("""
+                INSERT INTO retornos_servicio (id, intervencion_id, maquina_id, registrado_por, registrado_en, sin_condiciones_pendientes)
+                VALUES (?, ?, ?, ?, now(), true)
+                """, evaluacion, intervencion, maquina, actor);
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE retornos_servicio SET decision = 'RECHAZADA', responsable_id = ?, decidido_en = now() WHERE id = ?
+                """, actor, evaluacion)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE retornos_servicio SET decision = 'APROBADA', restricciones_revisadas = false, responsable_id = ?, decidido_en = now() WHERE id = ?
+                """, actor, evaluacion)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private void migrar(String esquema, String version) {
         Flyway.configure().dataSource(url, usuario, clave)
                 .schemas(esquema).defaultSchema(esquema).locations("classpath:db/migration")

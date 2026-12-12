@@ -4,6 +4,9 @@ import edu.upb.optifacotry.repository.dto.request.RetornoServicioRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RetornoServicioResponseDto;
 import edu.upb.optifacotry.service.RetornoServicioService;
 import edu.upb.optifacotry.service.EvaluacionRetornoService;
+import edu.upb.optifacotry.service.DecisionRetornoService;
+import edu.upb.optifacotry.repository.dto.request.DecidirRetornoRequestDto;
+import edu.upb.optifacotry.repository.dto.response.DecisionRetornoResponseDto;
 import edu.upb.optifacotry.repository.dto.request.RegistrarEvaluacionRetornoRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionRetornoResponseDto;
 import jakarta.validation.Valid;
@@ -32,10 +35,13 @@ public class RetornoServicioController {
 
     private final RetornoServicioService service;
     private final EvaluacionRetornoService evaluaciones;
+    private final DecisionRetornoService decisiones;
 
-    public RetornoServicioController(RetornoServicioService service, EvaluacionRetornoService evaluaciones) {
+    public RetornoServicioController(RetornoServicioService service, EvaluacionRetornoService evaluaciones,
+            DecisionRetornoService decisiones) {
         this.service = service;
         this.evaluaciones = evaluaciones;
+        this.decisiones = decisiones;
     }
 
     @PostMapping("/evaluaciones")
@@ -44,6 +50,11 @@ public class RetornoServicioController {
         var respuesta = evaluaciones.registrar(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .pathSegment(respuesta.id().toString()).build().toUri()).body(respuesta);
+    }
+
+    @PostMapping("/evaluaciones/{id}/decision")
+    public DecisionRetornoResponseDto decidir(@PathVariable UUID id, @Valid @RequestBody DecidirRetornoRequestDto request) {
+        return decisiones.decidir(id, request);
     }
 
     @GetMapping("/evaluaciones/{id}")

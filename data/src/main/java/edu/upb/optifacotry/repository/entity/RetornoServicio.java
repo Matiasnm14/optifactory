@@ -48,6 +48,9 @@ public class RetornoServicio extends BaseEntity {
     @Column(name = "condiciones_pendientes", columnDefinition = "text")
     private String condicionesPendientes;
 
+    @Column(name = "restricciones_revisadas")
+    private Boolean restriccionesRevisadas;
+
     @Column(name = "decision", columnDefinition = "text")
     private String decision;
 

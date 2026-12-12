@@ -119,6 +119,7 @@ public class EvaluacionRetornoService {
                 r.getSinCondicionesPendientes(), r.getCondicionesPendientes(), entidades.id(r.getRegistradoPor()),
                 r.getRegistradoEn(), items.stream().map(v -> new EvaluacionRetornoResponseDto.Verificacion(v.getId(),
                         v.getDescripcion(), v.getResultado(), v.getJustificacion(), entidades.id(v.getRegistradoPor()),
-                        v.getRegistradoEn())).toList());
+                        v.getRegistradoEn())).toList(), r.getDecision(), r.getMotivo(), r.getRestriccionesRevisadas(),
+                entidades.id(r.getResponsable()), r.getDecididoEn());
     }
 }
