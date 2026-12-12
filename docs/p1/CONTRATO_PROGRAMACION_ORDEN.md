@@ -10,7 +10,7 @@ La #13 define cómo Supervisión de Producción elige una línea, un turno de in
 
 ### Prueba provisional de selección
 
-Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz. El guardado y las comprobaciones previas a la confirmación se incorporan en las tareas siguientes.
+Con la aplicación iniciada, abrí `/programacion-ordenes/index.html` con una cuenta de Supervisión. El selector valida línea, turno y período en el horario de La Paz y muestra los conflictos de órdenes y mantenimiento. El guardado corresponde a la #16.
 
 Abrí [seleccion-programacion.http](seleccion-programacion.http) en IntelliJ con la API de desarrollo iniciada. Definí `OPTIFACTORY_HTTP_USUARIO` y `OPTIFACTORY_HTTP_CLAVE` como variables de entorno del proceso de IntelliJ. Usá una cuenta de Supervisión de Producción del área de la orden. La colección usa únicamente consultas `GET`.
 
@@ -40,7 +40,8 @@ La consulta informa los hallazgos. La asignación de personas, las reservas de s
 
 - Compara las ventanas programadas de otras órdenes de la misma línea en `PROGRAMADA`, `EN_PRODUCCION` o `PAUSADA`. Las ventanas consecutivas pueden compartir su límite. Al reprogramar, la consulta excluye la propia orden.
 - Devuelve los cruces conocidos paginados, con el código y el tramo exacto del solapamiento. Si hay una orden cuyo período incompleto o inválido impide descartar un cruce, muestra su presencia en `ordenesSinPeriodoVerificado`. El resultado de órdenes solo es `SIN_CONFLICTOS` si la consulta pudo descartar todos los cruces.
-- La verificación de ventanas de mantenimiento se devuelve por separado como `NO_VERIFICADO` hasta integrar la fuente de la #47. La #16 debe volver a comprobar los conflictos cuando confirme la programación, porque otra orden puede ocupar la misma línea después de la consulta. [Ventanas #47](https://github.com/Matiasnm14/optifactory/issues/47) · [Confirmación #16](https://github.com/Matiasnm14/optifactory/issues/16)
+- La #14 cruza la propuesta con las ventanas confirmadas de máquinas activas de la línea. Las revisiones completadas conservan su historial y quedan fuera de la comprobación. La respuesta lista la máquina y el tramo exacto del cruce en `conflictosMantenimiento`. El estado es `CONFLICTOS` si hay un cruce, `NO_VERIFICADO` si solo hay ventanas confirmadas que impiden verificar el período por datos incompletos o inconsistentes, y `SIN_CONFLICTOS` si se pudo descartar el cruce. [Ventanas #47](https://github.com/Matiasnm14/optifactory/issues/47)
+- `alternativasMantenimiento` muestra máquinas activas de esa línea que el catálogo vincula a la misma operación de la versión que una máquina afectada. La sugerencia exige que se pueda descartar un cruce de mantenimiento para todo el período en la máquina alternativa. Es informativa y el cruce de la línea sigue bloqueando la programación. [Compatibilidad de líneas](CONTRATO_COMPATIBILIDAD_LINEAS.md)
 
 ## Datos para confirmar
 
@@ -53,7 +54,7 @@ La consulta informa los hallazgos. La asignación de personas, las reservas de s
 
 `PUT /api/v1/ordenes-produccion/{id}/programacion` recibe la selección. Requiere `SUPERVISION_PRODUCCION` del área y admite confirmar una orden en `BORRADOR` o reprogramar una orden en `PROGRAMADA`. Una reprogramación requiere `motivo` y el valor de `programadoEn` que el cliente leyó en la orden, enviado como `programadoEnEsperado`. En órdenes sin esa fecha el valor esperado es nulo. Si la programación cambió desde la lectura, se responde `409`. Repetir la misma programación ya registrada conserva el resultado y su evento original si pasan las comprobaciones vigentes.
 
-La acción verifica el período, el turno de inicio, que el producto de la versión siga activo, la compatibilidad de la línea y los cruces entre órdenes. La confirmación rechaza un cruce conocido y también un período cuya disponibilidad resulte incierta. La comprobación de mantenimiento debe devolver `SIN_CONFLICTOS`. Mientras falte la integración de la #47, devuelve `NO_VERIFICADO` y la acción responde `409` sin guardar la programación. [Ventanas #47](https://github.com/Matiasnm14/optifactory/issues/47)
+La acción vuelve a verificar el período, el turno de inicio, que el producto de la versión siga activo, la compatibilidad de la línea y los cruces con órdenes y ventanas de mantenimiento. La confirmación exige `SIN_CONFLICTOS` en ambas comprobaciones. Un cruce conocido o una comprobación pendiente devuelve `409` y conserva la programación anterior.
 
 La acción bloquea la orden y la línea elegida antes de comprobar cruces y guarda en la misma transacción el estado `PROGRAMADA`, la programación y el evento. El servidor obtiene el responsable y la fecha. El evento conserva el estado anterior y nuevo, el motivo y los valores anteriores y nuevos de línea, turno e intervalo. `GET /api/v1/ordenes-produccion/{id}/programacion/historial` devuelve los eventos paginados a Operación y Supervisión del área. Los campos de auditoría se gestionan en esta acción. El `PUT` general conserva la edición de datos de un borrador y protege la línea, el turno, el período y la versión de las órdenes programadas o en ejecución. [Confirmación e historial #16](https://github.com/Matiasnm14/optifactory/issues/16)
 

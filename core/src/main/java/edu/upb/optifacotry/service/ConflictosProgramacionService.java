@@ -57,7 +57,9 @@ public class ConflictosProgramacionService {
         } else if (sinPeriodo > 0) {
             estado = Estado.NO_VERIFICADO;
         }
+        var ventanas = mantenimiento.consultar(lineaId, intervalo);
         return new ConflictosProgramacionResponseDto(lineaId, inicio, fin, estado, sinPeriodo, conflictos.getContent(),
-                pagina, mantenimiento.consultar(lineaId, inicio, fin));
+                pagina, ventanas.estado(), ventanas.conflictos(),
+                mantenimiento.alternativas(propuesta.versionId(), lineaId, ventanas));
     }
 }

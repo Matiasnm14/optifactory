@@ -2,14 +2,12 @@ package edu.upb.optifacotry;
 
 import edu.upb.optifacotry.repository.repos.AdjuntoRepository;
 import edu.upb.optifacotry.repository.entity.MensajeRecibido;
-import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto.Estado;
 import edu.upb.optifacotry.repository.repos.MaquinaRepository;
 import edu.upb.optifacotry.repository.repos.MensajeRecibidoRepository;
 import edu.upb.optifacotry.repository.repos.ReporteSeguridadRepository;
 import edu.upb.optifacotry.repository.repos.RolRepository;
 import edu.upb.optifacotry.repository.repos.UsuarioRepository;
 import edu.upb.optifacotry.service.PersonaService;
-import edu.upb.optifacotry.service.VerificacionMantenimientoProgramado;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,7 +17,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -56,9 +53,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -88,9 +82,6 @@ class OptifacotryApplicationTests {
 
 	@Autowired
 	MockMvc mvc;
-
-	@MockitoSpyBean
-	VerificacionMantenimientoProgramado mantenimientoProgramado;
 
 	@Autowired
 	DataSource dataSource;
@@ -5477,7 +5468,7 @@ class OptifacotryApplicationTests {
 		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
 				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.estadoOrdenes").value("SIN_CONFLICTOS"))
-				.andExpect(jsonPath("$.estadoMantenimiento").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"))
 				.andExpect(jsonPath("$.pagina.totalElementos").value(0));
 		guardarPeriodoDeOrden(linea, "PAUSADA", "2026-12-10T17:00:00Z", null);
 		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
@@ -5508,7 +5499,7 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
-	void bloqueaMantenimientoSinVerificarYRegistraLaProgramacionCuandoSeVerifica() throws Exception {
+	void bloqueaMantenimientoAunqueHayaAlternativasYRegistraCuandoSeResuelve() throws Exception {
 		var supervisor = user("operador");
 		var ajeno = usuarioDeArea("supervisor-ajeno-confirmar-programacion", altaArea("Área ajena de confirmación"),
 				"SUPERVISION_PRODUCCION");
@@ -5526,12 +5517,46 @@ class OptifacotryApplicationTests {
 		String fin = "2026-12-15T11:00:00Z";
 		String historial = "/api/v1/ordenes-produccion/{id}/programacion/historial";
 		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		UUID maquina = maquinaDeProgramacion(linea, "Cortadora principal");
+		UUID alternativa = maquinaDeProgramacion(linea, "Cortadora alternativa");
+		UUID ocupada = maquinaDeProgramacion(linea, "Cortadora en mantenimiento");
+		maquinaDeProgramacion(linea, "Equipo sin compatibilidad con la operación");
+		UUID inactiva = maquinaDeProgramacion(linea, "Cortadora inactiva");
+		UUID otraLinea = maquinaDeProgramacion(destino, "Cortadora de otra línea");
+		for (UUID equipo : List.of(maquina, alternativa, ocupada, inactiva, otraLinea)) {
+			altaRecursoParaCompatibilidad(corte, null, equipo.toString(), supervisor);
+		}
+		jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", inactiva);
+		guardarVentanaProgramacion(inactiva, inicio, fin, true, "PROGRAMADA");
+		guardarVentanaProgramacion(otraLinea, inicio, fin, true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, "2026-12-15T04:00:00Z", inicio, true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, fin, "2026-12-15T12:00:00Z", true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, inicio, fin, false, "PENDIENTE");
+		String ruta = "/api/v1/ordenes-produccion/{id}/conflictos-programacion";
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"));
 		enviarProgramacion(orden, propuesta, ajeno).andExpect(status().isNotFound());
 		enviarProgramacion(orden, propuesta.deepCopy().put("inicioProgramado", "2026-12-15T10:00:00Z"), supervisor)
 				.andExpect(status().isBadRequest());
+		UUID incompleta = guardarVentanaProgramacion(maquina, inicio, null, true, "PROGRAMADA");
 		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.detail").value("Las ventanas de mantenimiento no se pudieron verificar."));
-		doReturn(Estado.CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
+		jdbc.update("""
+				UPDATE revisiones_preventivas SET inicio_indisponibilidad = '2026-12-15T05:00:00Z',
+					fin_indisponibilidad = '2026-12-15T07:00:00Z' WHERE id = ?
+				""", incompleta);
+		UUID ventanaOcupada = guardarVentanaProgramacion(ocupada, inicio, fin, true, "PROGRAMADA");
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("CONFLICTOS"))
+				.andExpect(jsonPath("$.conflictosMantenimiento.length()").value(2))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].maquinaId").value(maquina.toString()))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].inicioSolapamiento").value(inicio))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].finSolapamiento").value("2026-12-15T07:00:00Z"))
+				.andExpect(jsonPath("$.alternativasMantenimiento.length()").value(1))
+				.andExpect(jsonPath("$.alternativasMantenimiento[0].operacionId").value(corte))
+				.andExpect(jsonPath("$.alternativasMantenimiento[0].maquinaId").value(alternativa.toString()));
 		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.detail").value("El período se solapa con una ventana de mantenimiento."));
 		mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
@@ -5541,8 +5566,11 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("BORRADOR"))
 				.andExpect(jsonPath("$.programadoPor").isEmpty());
 
-		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
-		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(destino)), any(), any());
+		jdbc.update("""
+				UPDATE revisiones_preventivas SET estado = 'COMPLETADA', resultado = 'Conforme',
+					completada_en = now() WHERE id IN (?, ?)
+				""", incompleta, ventanaOcupada);
+		jdbc.update("UPDATE revisiones_preventivas SET ventana_confirmada = false WHERE maquina_id = ?", otraLinea);
 		String producto = deserializar(mvc.perform(get("/api/v1/versiones-producto/{id}", version).with(supervisor))
 				.andExpect(status().isOk())).path("productoId").asText();
 		jdbc.update("UPDATE productos SET activo = false WHERE id = ?", UUID.fromString(producto));
@@ -5595,7 +5623,6 @@ class OptifacotryApplicationTests {
 				{"nombre":"Turno de confirmación en paralelo","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
 		var datos = datosProgramacion(linea, turno, "2026-12-16T10:00:00Z", "2026-12-16T18:00:00Z");
-		doReturn(Estado.SIN_CONFLICTOS).when(mantenimientoProgramado).consultar(eq(UUID.fromString(linea)), any(), any());
 		CyclicBarrier barrera = new CyclicBarrier(2);
 		try (var ejecutor = Executors.newFixedThreadPool(2)) {
 			var solicitudes = ejecutor.invokeAll(List.of(primera, segunda).stream()
@@ -5629,6 +5656,23 @@ class OptifacotryApplicationTests {
 	private ObjectNode datosProgramacion(String linea, String turno, String inicio, String fin) {
 		return jsonMapper.createObjectNode().put("lineaId", linea).put("turnoId", turno)
 				.put("inicioProgramado", inicio).put("finProgramado", fin);
+	}
+
+	private UUID maquinaDeProgramacion(String linea, String nombre) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("INSERT INTO maquinas (id, codigo, nombre, linea_id, activo) VALUES (?, ?, ?, ?, true)",
+				id, "PROG-" + id, nombre, UUID.fromString(linea));
+		return id;
+	}
+
+	private UUID guardarVentanaProgramacion(UUID maquina, String inicio, String fin, boolean confirmada, String estado) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO revisiones_preventivas (id, maquina_id, inicio_indisponibilidad,
+					fin_indisponibilidad, ventana_confirmada, estado)
+				VALUES (?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), ?, ?)
+				""", id, maquina, inicio, fin, confirmada, estado);
+		return id;
 	}
 
 	private ResultActions enviarProgramacion(String orden, ObjectNode datos, RequestPostProcessor supervisor) throws Exception {

@@ -155,7 +155,7 @@ public class ProgramacionOrdenService {
         if (ordenes.exists(ocupanLinea.and(OrdenProduccionRepository.tienenProgramacionIncierta(intervalo.desde(), intervalo.hasta())))) {
             throw new ConflictException("No se pudieron descartar conflictos con órdenes de período incompleto.");
         }
-        var estadoMantenimiento = mantenimiento.consultar(lineaId, intervalo.desde(), intervalo.hasta());
+        var estadoMantenimiento = mantenimiento.consultar(lineaId, intervalo).estado();
         if (estadoMantenimiento == CONFLICTOS) {
             throw new ConflictException("El período se solapa con una ventana de mantenimiento.");
         }
