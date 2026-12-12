@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Envío de órdenes simuladas · Optifactory</title>
+  <link rel="stylesheet" href="/integracion/app.css">
+</head>
+<body>
+  <header><a href="/integracion/">optifactory.</a><span>Integración simulada</span></header>
+  <main>
+    <h1>Envío de órdenes simuladas</h1>
+    <p class="intro">Prepara una orden de producción y comprueba la respuesta de la máquina simulada.</p>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="grid">
+      <section class="card">
+        <h2>Preparar envío</h2>
+        <form id="prepare-form">
+          <label>Máquina<select id="machine" required></select></label>
+          <label>Orden de producción<select id="order" required></select></label>
+          <div id="pagination" hidden>
+            <button id="previous" type="button">Órdenes anteriores</button>
+            <button id="next" type="button">Órdenes siguientes</button>
+          </div>
+          <button id="prepare" type="submit" disabled>Preparar envío</button>
+        </form>
+        <form id="send-form" hidden>
+          <h2>Enviar orden pendiente</h2>
+          <p id="selected-order"></p>
+          <label>Respuesta simulada<select id="scenario">
+            <option value="RECEPCION">Recepción</option>
+            <option value="RECHAZO">Rechazo</option>
+            <option value="SIN_RESPUESTA">Sin respuesta</option>
+          </select></label>
+          <div id="reason-label" hidden>
+            <label>Motivo del rechazo<input id="reason" maxlength="500"></label>
+          </div>
+          <button id="send" type="submit">Enviar a la fuente</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Historial de envíos</h2>
+        <div id="history" class="history">Selecciona una máquina.</div>
+      </section>
+    </div>
+  </main>
+  <script src="/integracion/ordenes/app.js" defer></script>
+</body>
+</html>

@@ -48,11 +48,11 @@ Las personas de mantenimiento autorizadas por área pueden registrar trabajo aun
 
 ## Registro del trabajo
 
-`POST /api/v1/intervenciones/{id}/trabajos` registra diagnóstico, actividades y una lista opcional de repuestos. Cada repuesto indica `articuloId` y una `cantidad` positiva; se guarda la unidad del artículo activo al momento del registro. La lista puede estar vacía y no admite repetir el mismo artículo en un registro. La identidad y la fecha provienen del servidor. `GET /api/v1/intervenciones/{id}/trabajos` devuelve el historial paginado para usuarios de mantenimiento con acceso a todas las áreas relacionadas.
+`POST /api/v1/intervenciones/{id}/trabajos` registra diagnóstico, actividades y una lista opcional de repuestos. Cada repuesto indica `articuloId` y una `cantidad` positiva. Se conserva la unidad del artículo al momento del registro. Si el mismo artículo se utiliza desde varios almacenes o lotes, se envía una línea por origen. La identidad y la fecha provienen del servidor. `GET /api/v1/intervenciones/{id}/trabajos` devuelve el historial paginado para usuarios de mantenimiento con acceso a todas las áreas relacionadas.
 
 Cada petición incluye una `claveOperacion` UUID elegida por el cliente. Repetir la misma clave y los mismos datos devuelve el trabajo anterior; reutilizarla con datos distintos produce un conflicto. El primer trabajo cambia una intervención `ASIGNADA` a `EN_CURSO` y registra el responsable y la fecha de la transición. Se permiten nuevos registros mientras está `EN_CURSO`. La intervención conserva el diagnóstico y las actividades del registro más reciente, y el historial conserva los anteriores.
 
-Los repuestos registrados describen lo utilizado en el trabajo. No descuentan existencias ni generan movimientos de inventario: la contabilización pertenece a [#57](https://github.com/Matiasnm14/optifactory/issues/57), que sigue pendiente.
+Cada repuesto nuevo requiere `almacenId` y, para artículos que usan lotes, `loteId`. El alta registra una salida por artículo, almacén y lote, con el mismo responsable y la intervención del trabajo. Si al menos una salida no se puede aplicar, se revierte el trabajo completo y todas sus salidas. El historial devuelve el almacén, el lote y el identificador del movimiento por repuesto. Los repuestos históricos sin movimiento vinculado se conservan sin aplicar descuentos retroactivos.
 
 ## Verificación y finalización
 

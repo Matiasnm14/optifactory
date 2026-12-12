@@ -171,7 +171,7 @@ function App() {
   const lines = data?.content || [];
   return <div className="shell">
     <aside className="sidebar"><a className="brand" href="/monitoreo/"><span className="brand-icon">O</span>optifactory<span className="brand-dot">.</span></a>
-      <div className="workspace">PLANTA INDUSTRIAL</div><nav aria-label="Principal"><a className="nav-active" href="/monitoreo/"><span aria-hidden="true">▦</span> Monitoreo de líneas</a></nav>
+      <div className="workspace">PLANTA INDUSTRIAL</div><nav aria-label="Principal"><a className="nav-active" href="/monitoreo/"><span aria-hidden="true">▦</span> Monitoreo de líneas</a><a href="/alertas/">Alertas</a></nav>
       <div className="sidebar-bottom"><span className="avatar">SP</span><div><strong>Supervisión</strong><small>Acceso por área</small></div><button className="signout" onClick={logout}>Salir</button></div>
     </aside>
     <main>

@@ -5,7 +5,9 @@ import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +24,9 @@ public interface RegistroProduccionRepository extends JpaRepository<RegistroProd
     boolean existsByLinea_Id(UUID lineaId);
 
     Optional<RegistroProduccion> findByClaveOperacion(UUID claveOperacion);
+
+    @Query(value = "SELECT cantidad FROM porciones_lote WHERE registro_produccion_id = :registroId", nativeQuery = true)
+    Optional<BigDecimal> buscarCantidadPorcionRaiz(UUID registroId);
 
     static Specification<RegistroProduccion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

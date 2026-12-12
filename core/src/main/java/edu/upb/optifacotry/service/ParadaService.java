@@ -37,14 +37,17 @@ public class ParadaService {
     private final EntidadesJpa entidades;
     private final HistorialCausaParadaRepository historial;
     private final CausaParadaRepository causas;
+    private final GeneracionAlerta alertas;
 
     public ParadaService(ParadaRepository repository, PermisosService permisos, EntidadesJpa entidades,
-                         HistorialCausaParadaRepository historial, CausaParadaRepository causas) {
+                         HistorialCausaParadaRepository historial, CausaParadaRepository causas,
+                         GeneracionAlerta alertas) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.historial = historial;
         this.causas = causas;
+        this.alertas = alertas;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -78,6 +81,7 @@ public class ParadaService {
         entidad.setCreadoPor(entidades.referencia(Usuario.class, actor.usuarioId()));
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
+        alertas.registrarParada(guardada);
         return toResponse(guardada);
     }
 

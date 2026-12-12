@@ -30,9 +30,10 @@ public class ComunicacionFuenteService {
     private final PermisosService permisos;
     private final EntityManager entityManager;
     private final BigDecimal silencioPredeterminado;
+    private final GeneracionAlerta alertas;
 
     public ComunicacionFuenteService(FuenteIntegracionRepository fuentes, EventoConexionRepository eventos,
-            MaquinaRepository maquinas, PermisosService permisos, EntityManager entityManager,
+            MaquinaRepository maquinas, PermisosService permisos, EntityManager entityManager, GeneracionAlerta alertas,
             @Value("${optifactory.monitoreo.vigencia-segundos:300}") long silencioPredeterminado) {
         if (silencioPredeterminado <= 0) {
             throw new IllegalArgumentException("El tiempo máximo sin comunicación debe ser positivo.");
@@ -42,6 +43,7 @@ public class ComunicacionFuenteService {
         this.maquinas = maquinas;
         this.permisos = permisos;
         this.entityManager = entityManager;
+        this.alertas = alertas;
         this.silencioPredeterminado = BigDecimal.valueOf(silencioPredeterminado);
     }
 
@@ -137,5 +139,8 @@ public class ComunicacionFuenteService {
         evento.setTipo(tipo);
         evento.setOcurridoEn(fecha);
         eventos.save(evento);
+        if ("PERDIDA".equals(tipo)) {
+            alertas.registrarPerdida(evento);
+        }
     }
 }

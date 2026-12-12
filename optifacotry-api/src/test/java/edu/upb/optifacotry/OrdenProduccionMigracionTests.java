@@ -144,6 +144,36 @@ class OrdenProduccionMigracionTests {
                 """, Long.class, esquema)).isZero();
     }
 
+    @Test
+    void v28ConservaCorreccionesHistoricasAlMigrarDesdeV27() {
+        String esquema = esquema("correcciones_v28");
+        migrar(esquema, "27");
+        var jdbc = jdbc(esquema);
+        String historial = """
+                SELECT "version" FROM flyway_schema_history
+                WHERE success AND "version" IN ('26', '27', '28') ORDER BY installed_rank
+                """;
+        assertThat(jdbc.queryForList(historial, String.class)).containsExactly("27");
+        UUID antigua = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO correcciones_produccion (id, valores_anteriores, motivo)
+                VALUES (?, '{"aceptadas":null}'::jsonb, 'Carga histórica sin origen')
+                """, antigua);
+
+        migrar(esquema, "28");
+
+        assertThat(jdbc.queryForList(historial, String.class)).containsExactly("27", "28");
+        assertThat(jdbc.queryForObject("""
+                SELECT valores_anteriores = '{"aceptadas":null}'::jsonb
+                       AND motivo = 'Carga histórica sin origen'
+                       AND registro_id IS NULL AND reporte_id IS NULL AND revision IS NULL
+                FROM correcciones_produccion WHERE id = ?
+                """, Boolean.class, antigua)).isTrue();
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO correcciones_produccion (id) VALUES (?)", UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("chk_correccion_produccion_nueva");
+    }
+
     private void migrar(String esquema, String version) {
         Flyway.configure()
                 .dataSource(conexion)

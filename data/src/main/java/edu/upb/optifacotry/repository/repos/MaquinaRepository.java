@@ -6,10 +6,23 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface MaquinaRepository extends JpaRepository<Maquina, UUID>, JpaSpecificationExecutor<Maquina> {
+
+    List<Maquina> findByFuenteIdAndActivoTrue(UUID fuenteId);
+
+    static Specification<Maquina> simuladasActivas(Set<UUID> areas) {
+        return visibles(areas).and((raiz, consulta, criterios) -> {
+            var fuente = raiz.join("fuente");
+            return criterios.and(criterios.isTrue(raiz.get("activo")),
+                    criterios.equal(criterios.upper(fuente.get("tipo")), "SIMULADA"),
+                    criterios.isNotNull(raiz.get("identificadorExterno")),
+                    criterios.notEqual(criterios.trim(raiz.get("identificadorExterno")), ""));
+        });
+    }
 
     static Specification<Maquina> buscar(String texto) {
         return (raiz, consulta, criterios) -> {
