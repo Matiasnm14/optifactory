@@ -88,6 +88,28 @@ class RetornoServicioMigrationTests {
                 """, actor, evaluacion)).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void v31NoInventaDisponibilidadHistoricaYValidaElHistorialNuevo() {
+        String esquema = "disponibilidad_v31";
+        migrar(esquema, "30");
+        var dataSource = new DriverManagerDataSource(url, usuario, clave);
+        dataSource.setSchema(esquema);
+        var jdbc = new JdbcTemplate(dataSource);
+        UUID antiguo = UUID.randomUUID();
+        jdbc.update("INSERT INTO retornos_servicio (id, decision) VALUES (?, ?)", antiguo, "APROBADA");
+        migrar(esquema, "31");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM historial_disponibilidad_retorno", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, antiguo)).isEqualTo("APROBADA");
+        UUID actor = UUID.randomUUID();
+        UUID maquina = UUID.randomUUID();
+        jdbc.update("INSERT INTO usuarios (id) VALUES (?)", actor);
+        jdbc.update("INSERT INTO maquinas (id) VALUES (?)", maquina);
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO historial_disponibilidad_retorno (id, maquina_id, evaluacion_id, evento, estado, responsable_id, ocurrido_en)
+                VALUES (?, ?, ?, 'RETORNO_RECHAZADO', 'DISPONIBLE', ?, now())
+                """, UUID.randomUUID(), maquina, antiguo, actor)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private void migrar(String esquema, String version) {
         Flyway.configure().dataSource(url, usuario, clave)
                 .schemas(esquema).defaultSchema(esquema).locations("classpath:db/migration")

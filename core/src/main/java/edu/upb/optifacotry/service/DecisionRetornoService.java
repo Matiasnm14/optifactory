@@ -33,10 +33,12 @@ public class DecisionRetornoService {
     private final BloqueoSeguridadArea bloqueoSeguridad;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final DisponibilidadRetornoService disponibilidad;
 
     public DecisionRetornoService(RetornoServicioRepository retornos, IntervencionRepository intervenciones,
             VerificacionRetornoServicioRepository verificaciones, SuspensionActividadRepository suspensiones,
-            BloqueoSeguridadArea bloqueoSeguridad, PermisosService permisos, EntidadesJpa entidades) {
+            BloqueoSeguridadArea bloqueoSeguridad, PermisosService permisos, EntidadesJpa entidades,
+            DisponibilidadRetornoService disponibilidad) {
         this.retornos = retornos;
         this.intervenciones = intervenciones;
         this.verificaciones = verificaciones;
@@ -44,6 +46,7 @@ public class DecisionRetornoService {
         this.bloqueoSeguridad = bloqueoSeguridad;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.disponibilidad = disponibilidad;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
@@ -84,14 +87,15 @@ public class DecisionRetornoService {
         }
         var items = verificaciones.findByRetorno_IdOrderById(id);
         if (items.isEmpty()) throw new ConflictException("La evaluación no tiene comprobaciones registradas.");
+        UUID maquinaId = entidades.id(evaluacion.getMaquina());
+        Maquina maquina = entidades.bloquear(Maquina.class, maquinaId);
+        entidades.refrescar(maquina);
+        comprobarVisible(intervencionId, actor.areas());
         if ("APROBADA".equals(request.decision())) {
             if (!Boolean.TRUE.equals(evaluacion.getSinCondicionesPendientes()) || items.stream().anyMatch(v ->
                     !"CONFORME".equals(v.getResultado()) && !("NO_APLICA".equals(v.getResultado()) && !vacio(v.getJustificacion())))) {
                 throw new ConflictException("No se puede aprobar con comprobaciones no conformes o condiciones pendientes.");
             }
-            UUID maquinaId = entidades.id(evaluacion.getMaquina());
-            Maquina maquina = entidades.bloquear(Maquina.class, maquinaId);
-            entidades.refrescar(maquina);
             UUID lineaId = entidades.id(maquina.getLinea());
             if (lineaId == null) throw new ConflictException("La máquina necesita una línea y área para revisar restricciones.");
             Linea linea = entidades.bloquear(Linea.class, lineaId);
@@ -107,9 +111,12 @@ public class DecisionRetornoService {
         evaluacion.setDecision(request.decision());
         evaluacion.setMotivo(motivo);
         evaluacion.setRestriccionesRevisadas(request.restriccionesRevisadas());
-        evaluacion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
-        evaluacion.setDecididoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        Usuario responsable = entidades.referencia(Usuario.class, actor.usuarioId());
+        Instant fecha = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        evaluacion.setResponsable(responsable);
+        evaluacion.setDecididoEn(fecha);
         retornos.flush();
+        disponibilidad.registrar(evaluacion, "APROBADA".equals(request.decision()) ? "RETORNO_APROBADO" : "RETORNO_RECHAZADO", responsable, fecha);
         return respuesta(evaluacion);
     }
 

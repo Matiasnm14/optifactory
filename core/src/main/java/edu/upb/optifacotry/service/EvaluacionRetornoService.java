@@ -3,6 +3,7 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.RegistrarEvaluacionRetornoRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionRetornoResponseDto;
 import edu.upb.optifacotry.repository.entity.Intervencion;
+import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.RetornoServicio;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.VerificacionRetornoServicio;
@@ -31,16 +32,18 @@ public class EvaluacionRetornoService {
     private final VerificacionRetornoServicioRepository verificaciones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final DisponibilidadRetornoService disponibilidad;
 
     public EvaluacionRetornoService(IntervencionRepository intervenciones, TrabajoIntervencionRepository trabajos,
             RetornoServicioRepository retornos, VerificacionRetornoServicioRepository verificaciones,
-            PermisosService permisos, EntidadesJpa entidades) {
+            PermisosService permisos, EntidadesJpa entidades, DisponibilidadRetornoService disponibilidad) {
         this.intervenciones = intervenciones;
         this.trabajos = trabajos;
         this.retornos = retornos;
         this.verificaciones = verificaciones;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.disponibilidad = disponibilidad;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -58,11 +61,14 @@ public class EvaluacionRetornoService {
                 || vacio(intervencion.getResultado()) || !trabajos.existsByIntervencion_Id(intervencion.getId())) {
             throw new ConflictException("La intervención debe estar completada con trabajo, verificación y resultado.");
         }
-        Instant fecha = Instant.now();
+        Maquina maquina = entidades.bloquear(Maquina.class, request.maquinaId());
+        entidades.refrescar(maquina);
+        comprobarVisible(request.intervencionId(), actor.areas());
+        Instant fecha = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         Usuario usuario = entidades.referencia(Usuario.class, actor.usuarioId());
         RetornoServicio evaluacion = new RetornoServicio();
         evaluacion.setIntervencion(intervencion);
-        evaluacion.setMaquina(intervencion.getMaquina());
+        evaluacion.setMaquina(maquina);
         evaluacion.setRegistradoPor(usuario);
         evaluacion.setRegistradoEn(fecha);
         evaluacion.setSinCondicionesPendientes(request.sinCondicionesPendientes());
@@ -79,6 +85,7 @@ public class EvaluacionRetornoService {
             return item;
         }).toList();
         verificaciones.saveAllAndFlush(items);
+        disponibilidad.registrar(evaluacion, "EVALUACION_REGISTRADA", usuario, fecha);
         return respuesta(evaluacion, items);
     }
 

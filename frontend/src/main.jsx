@@ -80,6 +80,72 @@ function PrevisionesReparacion({ refresh }) {
     </div></footer>
   </section>;
 }
+function DisponibilidadRetorno({ refresh }) {
+  const [page, setPage] = useState(0), [data, setData] = useState(null), [error, setError] = useState('');
+  const [loading, setLoading] = useState(true), [retry, setRetry] = useState(0);
+  const [selectedMachine, setSelectedMachine] = useState(null), [historyPage, setHistoryPage] = useState(0);
+  const [history, setHistory] = useState(null), [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const motivos = { MAQUINA_INACTIVA: 'Máquina inactiva', ESTADO_MAQUINA_DESCONOCIDO: 'Estado de máquina desconocido',
+    SUSPENSION_SEGURIDAD: 'Suspensión o cambio de seguridad', PARADA: 'Parada o cambio posterior',
+    INTERVENCION: 'Intervención pendiente, posterior o sin revisar', EVALUACION_PENDIENTE: 'Evaluación pendiente o rechazada',
+    EVALUACION_REGISTRADA: 'Evaluación pendiente', RETORNO_RECHAZADO: 'Retorno rechazado',
+    RETORNO_APROBADO: 'Retorno autorizado', SIN_REGISTRO: 'Sin registro de retorno' };
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError('');
+    api(`/api/v1/maquinas/disponibilidad-retorno?page=${page}&size=8`, { signal: controller.signal })
+      .then(result => {
+        if (page > 0 && page >= result.page.totalPages) { setPage(Math.max(0, result.page.totalPages - 1)); return; }
+        setData(result);
+      }).catch(e => { if (e.name !== 'AbortError') { setData(null); setError(e.message); } })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [page, refresh, retry]);
+  useEffect(() => {
+    if (!selectedMachine) { setHistory(null); setHistoryError(''); return; }
+    const controller = new AbortController();
+    setHistory(null); setHistoryLoading(true); setHistoryError('');
+    api(`/api/v1/maquinas/${encodeURIComponent(selectedMachine.maquinaId)}/disponibilidad-retorno/historial?page=${historyPage}&size=8`, { signal: controller.signal })
+      .then(setHistory).catch(e => { if (e.name !== 'AbortError') setHistoryError(e.message); })
+      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, [selectedMachine, historyPage, refresh]);
+  return <section className="panel predictions" aria-labelledby="disponibilidad-title">
+    <div className="panel-title"><div><h2 id="disponibilidad-title">Disponibilidad de retorno por máquina</h2>
+      <p>Todas tus áreas autorizadas. El retorno se consulta por separado del estado operativo de la línea.</p></div></div>
+    {error ? <div className="empty" role="alert"><h3>No pudimos consultar la disponibilidad</h3><p>{error}</p>
+      <button onClick={() => setRetry(n => n + 1)}>Reintentar</button></div>
+      : !data && loading ? <div className="empty" role="status">Cargando disponibilidad…</div>
+      : !data?.content?.length ? <div className="empty"><h3>No hay máquinas para mostrar</h3></div>
+      : <div className="table-wrap" aria-busy={loading}><table><thead><tr><th>Máquina</th><th>Disponibilidad de retorno</th><th>Detalle</th><th>Último registro</th><th>Historial</th></tr></thead>
+        <tbody>{data.content.map(item => <tr key={item.maquinaId}>
+          <td><strong className="line-name">{item.nombre || 'Máquina sin nombre'}</strong><span className="muted">{item.codigo || 'Sin código'}</span></td>
+          <td><strong>{item.estado === 'DISPONIBLE' ? 'Disponible' : item.estado === 'NO_DISPONIBLE' ? 'No disponible' : 'Sin registro'}</strong></td>
+          <td>{motivos[item.motivo] || 'Sin registro'}</td><td><time dateTime={item.ultimoRegistroEn || undefined}>{formatDate(item.ultimoRegistroEn)}</time></td>
+          <td><button type="button" onClick={() => { setHistoryPage(0); setSelectedMachine(item); }} aria-label={`Ver historial de ${item.nombre || item.codigo || 'la máquina'}`}>Ver historial</button></td>
+        </tr>)}</tbody></table></div>}
+    {selectedMachine && <section className="availability-history" aria-labelledby="historial-disponibilidad-title">
+      <div className="panel-title"><div><h3 id="historial-disponibilidad-title">Historial de {selectedMachine.nombre || selectedMachine.codigo || 'máquina'}</h3>
+        <p>Eventos de evaluación y decisión visibles para tus áreas.</p></div><button onClick={() => setSelectedMachine(null)}>Cerrar historial</button></div>
+      {historyError ? <p role="alert" className="error">No se pudo consultar el historial: {historyError}</p>
+        : historyLoading ? <p role="status" className="empty">Cargando historial…</p>
+        : !history?.content?.length ? <p className="empty">No hay eventos visibles.</p>
+        : <div className="table-wrap"><table><thead><tr><th>Evento</th><th>Estado registrado</th><th>Responsable</th><th>Fecha</th></tr></thead>
+          <tbody>{history.content.map(item => <tr key={item.id}><td>{motivos[item.evento] || item.evento}</td>
+            <td>{item.estado === 'DISPONIBLE' ? 'Disponible' : 'No disponible'}</td><td>{item.responsableId}</td>
+            <td><time dateTime={item.ocurridoEn}>{formatDate(item.ocurridoEn)}</time></td></tr>)}</tbody></table></div>}
+      <div className="panel-footer pagination"><button disabled={historyLoading || historyPage === 0} onClick={() => setHistoryPage(p => p - 1)}>Anterior</button>
+        <span>Página {historyPage + 1} de {Math.max(1, history?.page.totalPages || 1)}</span>
+        <button disabled={historyLoading || !history || historyPage + 1 >= history.page.totalPages} onClick={() => setHistoryPage(p => p + 1)}>Siguiente</button></div>
+    </section>}
+    <footer className="panel-footer"><span>El último registro no sustituye la revisión de seguridad.</span><div className="pagination">
+      <button disabled={loading || page === 0} onClick={() => setPage(p => p - 1)}>Anterior</button>
+      <span>Página {page + 1} de {Math.max(1, data?.page.totalPages || 1)}</span>
+      <button disabled={loading || !data || page + 1 >= data.page.totalPages} onClick={() => setPage(p => p + 1)}>Siguiente</button>
+    </div></footer>
+  </section>;
+}
 function App() {
   const [areas, setAreas] = useState([]), [area, setArea] = useState('');
   const [page, setPage] = useState(0), [sort, setSort] = useState('nombre,asc');
@@ -201,6 +267,7 @@ function App() {
             <div className="pagination"><button disabled={loading || page === 0} onClick={() => setPage(p => p - 1)}>Anterior</button><span>Página {page + 1} de {Math.max(1, data?.page.totalPages || 1)}</span><button disabled={loading || !data || page + 1 >= data.page.totalPages} onClick={() => setPage(p => p + 1)}>Siguiente</button></div></footer>
         </section>
         <PrevisionesReparacion refresh={refresh} />
+        <DisponibilidadRetorno refresh={refresh} />
         <div className="note"><span aria-hidden="true">ⓘ</span><p><strong>Un dato vencido conserva su último estado conocido.</strong> La falta de comunicación no significa que una línea esté detenida. Las fechas se muestran en tu zona horaria.</p></div>
       </div>
     </main>
