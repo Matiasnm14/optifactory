@@ -1,0 +1,38 @@
+# HU-41 · Verificaciones y responsables del retorno a servicio
+
+La [HU-41](https://github.com/Matiasnm14/optifactory/issues/63) busca que una persona autorizada decida si una máquina puede volver al servicio después de una intervención y que producción conozca su disponibilidad. Esta definición corresponde a la [#64](https://github.com/Matiasnm14/optifactory/issues/64), con base en los [criterios de aceptación de la historia](https://github.com/Matiasnm14/optifactory/issues/63#issuecomment-6919942726), los [estados de intervención](ESTADOS_INTERVENCION.md) y la [matriz de permisos](../p4/MATRIZ_PERMISOS.md).
+
+## Alcance de una solicitud
+
+La solicitud de retorno identifica una máquina y una intervención `COMPLETADA` vinculada a esa misma máquina. La intervención debe conservar el trabajo registrado, la verificación y el resultado exigidos por la HU-08. Completar la intervención demuestra que se registró el trabajo: no constituye una autorización de retorno ni modifica la disponibilidad por sí solo.
+
+Cada solicitud se refiere a una intervención concreta; una intervención sin máquina, con estado histórico no reconocido o con datos incompletos requiere revisión antes de solicitar la liberación. Las comprobaciones y la decisión deben aplicarse dentro de todas las áreas relacionadas con la intervención y la máquina, incluidas las áreas de solicitud, parada, orden y técnico cuando existan.
+
+## Verificaciones y condiciones
+
+Para cada solicitud se registra al menos una verificación pertinente al trabajo realizado, con descripción y resultado explícito. Los resultados se distinguen como **conforme**, **no conforme** o **no aplica**; «no aplica» requiere una justificación. La persona que registra cada resultado y la fecha del servidor deben quedar identificadas. La verificación y el resultado ya guardados al completar la intervención son antecedentes: deben poder consultarse, pero no sustituyen automáticamente la revisión de retorno.
+
+Se registran las condiciones pendientes que afecten el retorno o una declaración explícita de que no hay condiciones pendientes. Una comprobación no realizada o sin resultado no se considera conforme. Como decisión para esta historia, la aprobación requiere que todas las verificaciones estén conformes o justificadas como no aplicables y que no existan condiciones pendientes que impidan el retorno. Si una comprobación falla o hay una condición que impide el retorno, se registra el rechazo y su motivo; no se declara disponible la máquina.
+
+El contenido de las pruebas depende de la máquina, la intervención y los procedimientos de la planta. Esta definición no inventa una lista universal de pruebas ni certifica que una prueba física se haya ejecutado. Antes de decidir, el responsable debe revisar las restricciones y suspensiones aplicables; una suspensión de seguridad vigente debe tratarse conforme a su propio proceso y no se levanta con la autorización de mantenimiento. La vinculación automática con otras restricciones y su alcance deben resolverse en la implementación, sin dar por verificadas condiciones que el sistema no pueda comprobar.
+
+## Responsables y trazabilidad
+
+| Acción | Responsable y alcance |
+| --- | --- |
+| Registrar verificaciones, resultados y condiciones | `MANTENIMIENTO` o `RESPONSABLE_MANTENIMIENTO`, con acceso a las áreas relacionadas. |
+| Aprobar o rechazar el retorno | Usuario activo con rol vigente `RESPONSABLE_MANTENIMIENTO` y acceso a todas las áreas relacionadas. El servidor obtiene su identidad y la fecha de la decisión; no se aceptan como autoridad datos elegidos por el cliente. |
+| Consultar disponibilidad | Producción dentro de sus áreas autorizadas; la forma de consulta y actualización se desarrolla en #67. |
+| Levantar una suspensión de seguridad | `SEGURIDAD_INDUSTRIAL` mediante su flujo propio; la decisión de mantenimiento no reemplaza esa autorización. |
+
+El responsable de la decisión puede ser quien registró una comprobación si tiene el rol y las áreas requeridos; no se presupone una aprobación por otra persona ni se permite delegar por texto libre. El rechazo requiere motivo no vacío y mantiene la máquina no disponible para el retorno. Tanto la aprobación como el rechazo conservan el autor, la fecha, las verificaciones, sus resultados y las condiciones consideradas. Una evaluación posterior debe conservar la decisión previa y sus antecedentes; no se debe sobrescribir ni borrar el historial.
+
+## Relación con las siguientes issues
+
+- [#65](https://github.com/Matiasnm14/optifactory/issues/65): registrar las comprobaciones, sus resultados y las condiciones pendientes con su identidad y fecha.
+- [#66](https://github.com/Matiasnm14/optifactory/issues/66): aplicar estas reglas al aprobar o rechazar y conservar la decisión y el motivo del rechazo.
+- [#67](https://github.com/Matiasnm14/optifactory/issues/67): actualizar y exponer la disponibilidad a producción y conservar sus cambios. La disponibilidad de servicio no debe confundirse con el campo de catálogo `activo` de la máquina ni con el estado operativo observado de la línea. Reanudar una parada o levantar una suspensión es una operación propia y no debe hacerse implícitamente.
+
+## Estado actual de la aplicación
+
+Esta issue define el contrato y no habilita operaciones de liberación. La entidad `retornos_servicio` contiene campos de intervención, verificaciones, resultados, condiciones, decisión, motivo, responsable y fecha, pero por sí sola no garantiza las reglas anteriores ni una auditoría por comprobación. El CRUD genérico de escritura de `RetornoServicioService` está denegado; las issues posteriores deberán implementar operaciones específicas y una persistencia que conserve el historial, además de resolver cualquier revisión necesaria de datos históricos. No se afirma que la pantalla de producción ni la actualización de disponibilidad estén implementadas.
