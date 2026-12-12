@@ -32,6 +32,8 @@ Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recib
 
 ## Consulta de existencias (#51 y #52)
 
+Una reserva activa sin lote se descuenta una vez del total del artículo en el almacén. Mientras quede cantidad por asignar, cada lote figura como `NO_VERIFICADO`, incluso si se consulta por ID. Con dos lotes de 100 y una reserva de 60, el resumen global informa 140 disponibles. Se pueden retirar hasta 100 de cualquiera de los dos lotes en la primera salida. Los mínimos por lote comparten el límite global y no se suman.
+
 `GET /api/v1/existencias-inventario` acepta los filtros opcionales `articuloId`, `almacenId`, `loteId` y `ocultarEnCero`. La página tiene un orden fijo por código de artículo, nombre de almacén y código de lote, con los IDs como desempate. La respuesta indica si el artículo y el almacén siguen activos.
 
 `minimoGarantizado` es la menor de dos cotas, la del lote y la del artículo en el almacén. Incluye las reservas de otras áreas porque también comprometen el stock. Si se desconoce el cruce entre reservas y bloqueos, se descuentan ambos para calcular este mínimo. El saldo exacto queda `NO_VERIFICADO` con `disponibles` y `deficit` nulos. Si los datos son inválidos, también se devuelve `minimoGarantizado` nulo.

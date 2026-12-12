@@ -69,12 +69,13 @@ public class ConsultaExistenciasService {
                 SELECT articulo_id, almacen_id,
                     CASE WHEN count(existentes) = count(*) THEN sum(existentes) END AS existentes_global,
                     CASE WHEN count(reservadas) = count(*) THEN sum(reservadas) END AS reservadas_global,
+                    bool_or(lote_id IS NULL AND reservadas > 0) AS reserva_sin_lote,
                     CASE WHEN count(bloqueadas + bloqueo_global) = count(*)
                          THEN sum(bloqueadas + bloqueo_global) END AS bloqueadas_global
                 FROM cantidades
                 GROUP BY articulo_id, almacen_id
             ), visibles AS (
-                SELECT s.*, t.existentes_global, t.reservadas_global, t.bloqueadas_global,
+                SELECT s.*, t.existentes_global, t.reservadas_global, t.bloqueadas_global, t.reserva_sin_lote,
                     a.codigo AS articulo_codigo, a.nombre AS articulo_nombre, a.unidad,
                     a.activo AS articulo_activo, al.activo AS almacen_activo,
                     a.requiere_lote, al.nombre AS almacen_nombre,
@@ -175,7 +176,9 @@ public class ConsultaExistenciasService {
         boolean resumenGlobal = alcance == Alcance.RESERVA_SIN_LOTE_ASIGNADO;
         boolean calculable = rs.getBoolean("lote_valido") && global != null && (resumenGlobal || local != null);
         // El límite del almacén también interviene en cada lote, incluso al filtrar por lote.
-        boolean verificable = calculable && (global.reservadas().signum() == 0 || global.bloqueadas().signum() == 0);
+        boolean asignacionPendiente = lote != null && rs.getBoolean("reserva_sin_lote");
+        boolean verificable = calculable && !asignacionPendiente
+                && (global.reservadas().signum() == 0 || global.bloqueadas().signum() == 0);
         BigDecimal minimoGarantizado = null;
         BigDecimal disponibles = null;
         BigDecimal deficit = null;

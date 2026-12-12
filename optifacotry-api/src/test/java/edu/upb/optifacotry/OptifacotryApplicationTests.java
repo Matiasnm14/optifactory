@@ -4793,6 +4793,38 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void consultaExistenciasConReservaSinLoteVerificaSoloElTotalDelAlmacen() throws Exception {
+		var inventario = usuarioDeArea("inventario-reserva-pendiente", areaPruebas, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), reserva = UUID.randomUUID();
+		UUID loteA = UUID.randomUUID(), loteB = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		for (UUID lote : java.util.List.of(loteA, loteB)) {
+			jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+			altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 100,
+					UUID.randomUUID()), inventario);
+		}
+		jdbc.update("INSERT INTO reservas_materiales (id, articulo_id, almacen_id, cantidad, estado)"
+				+ " VALUES (?, ?, ?, 60, 'ACTIVA')", reserva, articulo, almacen);
+		String ruta = "/api/v1/existencias-inventario";
+		var resumen = saldoDe(consultarExistencias(ruta + "?articuloId=" + articulo, inventario),
+				articulo, "RESERVA_SIN_LOTE_ASIGNADO");
+		assertThat(resumen.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(resumen.path("disponibles").asInt()).isEqualTo(140);
+		for (UUID lote : java.util.List.of(loteA, loteB)) {
+			var fila = saldoDe(consultarExistencias(ruta + "?loteId=" + lote, inventario), articulo, "LOTE");
+			assertThat(fila.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+			assertThat(fila.path("disponibles").isNull()).isTrue();
+			assertThat(fila.path("deficit").isNull()).isTrue();
+			assertThat(fila.path("minimoGarantizado").asInt()).isEqualTo(100);
+		}
+		jdbc.update("UPDATE reservas_materiales SET lote_id = ? WHERE id = ?", loteA, reserva);
+		var asignado = saldoDe(consultarExistencias(ruta + "?loteId=" + loteA, inventario), articulo, "LOTE");
+		assertThat(asignado.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(asignado.path("disponibles").asInt()).isEqualTo(40);
+	}
+
+	@Test
 	void consultaExistenciasRespetaBloqueoGlobalYLimiteDelAlmacen() throws Exception {
 		var inventario = usuarioDeArea("inventario-limite-almacen", areaPruebas, "INVENTARIO");
 		UUID articulo = UUID.randomUUID(), almacenX = UUID.randomUUID(), almacenY = UUID.randomUUID();
