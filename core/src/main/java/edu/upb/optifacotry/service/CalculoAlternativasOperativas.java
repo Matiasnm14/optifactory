@@ -146,8 +146,12 @@ class CalculoAlternativasOperativas {
                 restricciones.put("MAQUINAS", "Una operación no tiene máquina compatible libre de paradas o mantenimiento confirmado.");
             }
         }
-        if (datos.lineaOcupada(lineaId, orden.getId(), inicio, fin)) {
+        var programacion = datos.programacionLinea(lineaId, orden.getId(), inicio, fin);
+        if (programacion.solape()) {
             restricciones.put("PROGRAMACION", "Hay otra orden con una ventana programada que se superpone.");
+        }
+        if (programacion.sinHorarioVerificable()) {
+            faltantes.put("PROGRAMACION", "Hay otra orden activa en la línea sin un horario completo y válido.");
         }
         var cobertura = personal.evaluar(orden, linea, new IntervaloConsulta(inicio, fin));
         recursos.set("personal", json.valueToTree(cobertura));

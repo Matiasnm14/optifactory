@@ -1,5 +1,6 @@
 package edu.upb.optifacotry;
 
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,7 @@ class ComparacionInterrupcionTests {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entidades;
     @Autowired JsonMapper json;
 
     private final UUID area = UUID.randomUUID();
@@ -175,6 +177,63 @@ class ComparacionInterrupcionTests {
                 .isZero();
         comparar(jsonSolicitud(destino).replace("\"Trasladar\"", "\"Esperar\""), "hu27-supervisor")
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void conservaLaSuspensionDeLaOperacionAlTrasladarlaHastaQueSeReanuda() throws Exception {
+        cuenta(UUID.randomUUID(), area, "hu27-seguridad", "SEGURIDAD_INDUSTRIAL");
+        var reporte = UUID.randomUUID();
+        jdbc.update("""
+                insert into reportes_seguridad (id,area_id,descripcion,estado,autor_id,reportado_en)
+                values (?,?,'Suspensión HU27','REPORTADO',?,current_timestamp)
+                """, reporte, area, supervisor);
+        var suspension = mvc.perform(post("/api/v1/reportes-seguridad/{id}/suspensiones", reporte)
+                        .with(user("hu27-seguridad")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"operacionOrdenId":"%s","motivo":"Riesgo en la actividad"}
+                                """.formatted(operacionOrden)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.lineaId").value(linea.toString()))
+                .andReturn().getResponse();
+        var suspensionId = json.readTree(suspension.getContentAsByteArray()).path("id").asText();
+        entidades.flush();
+
+        comparar(jsonSolicitud(destino), "hu27-supervisor").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alternativas[0].restricciones.SEGURIDAD").isNotEmpty())
+                .andExpect(jsonPath("$.alternativas[1].restricciones.SEGURIDAD").isNotEmpty());
+
+        mvc.perform(post("/api/v1/reportes-seguridad/{reporte}/suspensiones/{suspension}/reanudar",
+                        reporte, suspensionId).with(user("hu27-seguridad")).with(csrf()))
+                .andExpect(status().isOk());
+        comparar(jsonSolicitud(destino), "hu27-supervisor").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alternativas[0].restricciones.SEGURIDAD").doesNotExist())
+                .andExpect(jsonPath("$.alternativas[1].restricciones.SEGURIDAD").doesNotExist());
+    }
+
+    @Test
+    void mantieneLaFechaNominalYAdvierteSiFaltaElHorarioDeOtraOrdenActiva() throws Exception {
+        var otraOrden = UUID.randomUUID();
+        jdbc.update("insert into ordenes_produccion (id,area_id,linea_id,estado) values (?,?,?,'EN_PRODUCCION')",
+                otraOrden, area, destino);
+        comparar(jsonSolicitud(destino), "hu27-supervisor").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alternativas[0].datosNoVerificables.PROGRAMACION").doesNotExist())
+                .andExpect(jsonPath("$.alternativas[1].datosNoVerificables.PROGRAMACION").isNotEmpty())
+                .andExpect(jsonPath("$.alternativas[1].restricciones.PROGRAMACION").doesNotExist())
+                .andExpect(jsonPath("$.alternativas[1].finalizacionEstimada").value(inicio.plusSeconds(3600).toString()));
+
+        jdbc.update("update ordenes_produccion set inicio_programado=? where id=?", Timestamp.from(inicio), otraOrden);
+        jdbc.update("""
+                insert into ordenes_produccion (id,area_id,linea_id,estado,inicio_programado,fin_programado)
+                values (?,?,?,'PROGRAMADA',?,?)
+                """, UUID.randomUUID(), area, destino, Timestamp.from(inicio), Timestamp.from(inicio.plusSeconds(600)));
+        comparar(jsonSolicitud(destino), "hu27-supervisor").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alternativas[1].datosNoVerificables.PROGRAMACION").isNotEmpty())
+                .andExpect(jsonPath("$.alternativas[1].restricciones.PROGRAMACION").isNotEmpty());
+
+        jdbc.update("update ordenes_produccion set estado='FINALIZADA' where id=?", otraOrden);
+        comparar(jsonSolicitud(destino), "hu27-supervisor").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alternativas[1].datosNoVerificables.PROGRAMACION").doesNotExist())
+                .andExpect(jsonPath("$.alternativas[1].restricciones.PROGRAMACION").isNotEmpty());
     }
 
     private String fila(String tabla, UUID id) {

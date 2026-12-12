@@ -59,22 +59,26 @@ class DatosAlternativasOperativas {
                 .query(UUID.class).list();
     }
 
-    boolean lineaOcupada(UUID lineaId, UUID ordenId, Instant inicio, Instant fin) {
+    ProgramacionLinea programacionLinea(UUID lineaId, UUID ordenId, Instant inicio, Instant fin) {
         return jdbc.sql("""
-                select exists (select 1 from ordenes_produccion
+                select coalesce(bool_or(inicio_programado < :fin and fin_programado > :inicio
+                                        and fin_programado > inicio_programado), false) as solape,
+                       coalesce(bool_or(inicio_programado is null or fin_programado is null
+                                        or fin_programado <= inicio_programado), false) as sin_horario_verificable
+                from ordenes_produccion
                 where linea_id = :linea and id <> :orden and estado in ('PROGRAMADA','EN_PRODUCCION','PAUSADA')
-                  and inicio_programado < :fin and fin_programado > :inicio)
                 """).param("linea", lineaId).param("orden", ordenId)
                 .param("inicio", Timestamp.from(inicio)).param("fin", Timestamp.from(fin))
-                .query(Boolean.class).single();
+                .query((rs, fila) -> new ProgramacionLinea(rs.getBoolean("solape"),
+                        rs.getBoolean("sin_horario_verificable"))).single();
     }
 
     boolean suspendida(UUID areaId, UUID lineaId, UUID ordenId, Instant inicio, Instant fin) {
         return jdbc.sql("""
                 select exists (select 1 from suspensiones_actividad s
                 left join operaciones_orden op on op.id = s.operacion_orden_id
-                where ((s.operacion_orden_id is not null and op.orden_id = :orden
-                        and (s.linea_id is null or s.linea_id = :linea)) or
+                -- La línea registrada en una suspensión de operación corresponde al alcance original.
+                where ((op.orden_id = :orden) or
                        (s.operacion_orden_id is null and
                         (s.linea_id = :linea or (s.linea_id is null and s.area_id = :area))))
                   and (s.inicio is null or s.inicio < :fin)
@@ -107,6 +111,9 @@ class DatosAlternativasOperativas {
                     new Material(a.articuloId(), a.nombre(), a.unidad(), a.cantidadRequerida().add(b.cantidadRequerida())));
         }
         return List.copyOf(total.values());
+    }
+
+    record ProgramacionLinea(boolean solape, boolean sinHorarioVerificable) {
     }
 
     record Recurso(UUID operacion, UUID maquina, boolean coberturaLinea) {
