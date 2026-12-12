@@ -4758,11 +4758,16 @@ class OptifacotryApplicationTests {
 		var segunda = consultarExistencias(ruta, inventario);
 		var disponibleConReservas = saldoDe(segunda, articulo, "LOTE");
 		assertThat(disponibleConReservas.path("reservadas").asInt()).isEqualTo(30);
-		assertThat(disponibleConReservas.path("estado").asText()).isEqualTo("VERIFICADO");
-		assertThat(disponibleConReservas.path("disponibles").asInt()).isEqualTo(45);
+		assertThat(disponibleConReservas.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+		assertThat(disponibleConReservas.path("disponibles").isNull()).isTrue();
+		assertThat(disponibleConReservas.path("deficit").isNull()).isTrue();
+		assertThat(disponibleConReservas.path("minimoGarantizado").asInt()).isEqualTo(45);
 		var resumen = saldoDe(segunda, articulo, "RESERVA_SIN_LOTE_ASIGNADO");
 		assertThat(resumen.path("reservadas").asInt()).isEqualTo(10);
-		assertThat(resumen.path("disponibles").asInt()).isEqualTo(45);
+		assertThat(resumen.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+		assertThat(resumen.path("disponibles").isNull()).isTrue();
+		assertThat(resumen.path("deficit").isNull()).isTrue();
+		assertThat(resumen.path("minimoGarantizado").asInt()).isEqualTo(45);
 		mvc.perform(get(ruta).with(usuarioDeArea("operario-sin-inventario", area, "OPERACION")))
 				.andExpect(status().isForbidden());
 		mvc.perform(get(ruta).param("size", "1").with(inventario)).andExpect(status().isOk())
@@ -4775,7 +4780,8 @@ class OptifacotryApplicationTests {
 		mvc.perform(get(ruta).param("loteId", lote.toString()).with(inventario))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
 				.andExpect(jsonPath("$.content[0].loteId").value(lote.toString()))
-				.andExpect(jsonPath("$.content[0].estado").value("VERIFICADO"));
+				.andExpect(jsonPath("$.content[0].estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.content[0].minimoGarantizado").value(45));
 		mvc.perform(get(ruta).param("articuloId", articulo.toString()).param("almacenId", almacen.toString())
 				.param("loteId", lote.toString()).with(inventario))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1));
@@ -4868,6 +4874,7 @@ class OptifacotryApplicationTests {
 		assertThat(existencia.path("estado").asText()).isEqualTo("NO_VERIFICADO");
 		assertThat(existencia.path("existentes").isNull()).isTrue();
 		assertThat(existencia.path("disponibles").isNull()).isTrue();
+		assertThat(existencia.path("minimoGarantizado").isNull()).isTrue();
 	}
 
 	@Test

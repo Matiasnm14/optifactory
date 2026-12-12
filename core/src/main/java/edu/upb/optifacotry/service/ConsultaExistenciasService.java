@@ -173,19 +173,25 @@ public class ConsultaExistenciasService {
         var local = calcular(existentes, reservadas,
                 bloqueadas == null || bloqueoGlobal == null ? null : bloqueadas.add(bloqueoGlobal));
         boolean resumenGlobal = alcance == Alcance.RESERVA_SIN_LOTE_ASIGNADO;
-        boolean verificable = rs.getBoolean("lote_valido") && global != null && (resumenGlobal || local != null);
+        boolean calculable = rs.getBoolean("lote_valido") && global != null && (resumenGlobal || local != null);
+        // El límite del almacén también interviene en cada lote, incluso al filtrar por lote.
+        boolean verificable = calculable && (global.reservadas().signum() == 0 || global.bloqueadas().signum() == 0);
+        BigDecimal minimoGarantizado = null;
         BigDecimal disponibles = null;
         BigDecimal deficit = null;
+        if (calculable) {
+            minimoGarantizado = resumenGlobal ? global.disponibles() : local.disponibles().min(global.disponibles());
+            if (alcance == Alcance.STOCK_HISTORICO_SIN_LOTE) minimoGarantizado = BigDecimal.ZERO;
+        }
         if (verificable) {
-            disponibles = resumenGlobal ? global.disponibles() : local.disponibles().min(global.disponibles());
-            if (alcance == Alcance.STOCK_HISTORICO_SIN_LOTE) disponibles = BigDecimal.ZERO;
+            disponibles = minimoGarantizado;
             deficit = resumenGlobal ? global.deficit() : local.deficit().max(global.deficit());
         }
         return new ExistenciaInventarioResponseDto(rs.getObject("articulo_id", UUID.class),
                 rs.getString("articulo_codigo"), rs.getString("articulo_nombre"), rs.getString("unidad"),
                 rs.getObject("almacen_id", UUID.class), rs.getString("almacen_nombre"), lote, rs.getString("lote_codigo"),
                 alcance, rs.getBoolean("articulo_activo"), rs.getBoolean("almacen_activo"),
-                existentes, reservadas, bloqueadas, bloqueoGlobal, disponibles, deficit,
+                existentes, reservadas, bloqueadas, bloqueoGlobal, disponibles, deficit, minimoGarantizado,
                 verificable ? Estado.VERIFICADO : Estado.NO_VERIFICADO);
     }
 

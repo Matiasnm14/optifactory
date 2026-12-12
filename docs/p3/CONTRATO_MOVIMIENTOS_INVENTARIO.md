@@ -34,7 +34,7 @@ Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recib
 
 `GET /api/v1/existencias-inventario` acepta los filtros opcionales `articuloId`, `almacenId`, `loteId` y `ocultarEnCero`. La página tiene un orden fijo por código de artículo, nombre de almacén y código de lote, con los IDs como desempate. La respuesta indica si el artículo y el almacén siguen activos.
 
-El disponible de una fila es la menor de dos cotas, la del lote y la del artículo en el almacén. Si no se sabe si una reserva coincide con un bloqueo, se descuentan ambos para informar una cantidad utilizable conservadora. Las reservas de otras áreas se tienen en cuenta porque también comprometen el stock.
+`minimoGarantizado` es la menor de dos cotas, la del lote y la del artículo en el almacén. Incluye las reservas de otras áreas porque también comprometen el stock. Si se desconoce el cruce entre reservas y bloqueos, se descuentan ambos para calcular este mínimo. El saldo exacto queda `NO_VERIFICADO` con `disponibles` y `deficit` nulos. Si los datos son inválidos, también se devuelve `minimoGarantizado` nulo.
 
 `bloqueadas` cuenta bloqueos asignados al almacén. `bloqueoGlobalAplicable` indica cuánto del bloqueo sin almacén se considera allí y puede reflejar la misma restricción en varios almacenes. Para totales físicos se debe contar cada bloqueo global una sola vez en el registro de Calidad.
 
