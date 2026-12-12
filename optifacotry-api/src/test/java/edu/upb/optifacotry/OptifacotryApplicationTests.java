@@ -5427,6 +5427,7 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.dotacion[1].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.dotacion[2].inicio").value(ocupado))
 				.andExpect(jsonPath("$.personal.dotacion[2].faltantesConfirmados").value(1))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].capacitacionNombre").value("Capacitación de prueba"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
 		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));

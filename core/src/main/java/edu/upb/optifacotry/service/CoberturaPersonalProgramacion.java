@@ -13,6 +13,7 @@ import edu.upb.optifacotry.repository.entity.Persona;
 import edu.upb.optifacotry.repository.entity.PersonaCapacitacion;
 import edu.upb.optifacotry.repository.repos.AsignacionPersonalRepository;
 import edu.upb.optifacotry.repository.repos.AsignacionPersonalRepository.AsignacionIntervalo;
+import edu.upb.optifacotry.repository.repos.CapacitacionRepository;
 import edu.upb.optifacotry.repository.repos.PeriodoPersonalRepository;
 import edu.upb.optifacotry.repository.repos.PersonaCapacitacionRepository;
 import edu.upb.optifacotry.repository.repos.PersonaRepository;
@@ -48,18 +49,21 @@ class CoberturaPersonalProgramacion {
     private final PeriodoPersonalRepository periodos;
     private final AsignacionPersonalRepository asignaciones;
     private final PersonaCapacitacionRepository capacitaciones;
+    private final CapacitacionRepository catalogoCapacitaciones;
     private final CapacitacionRequeridaLineaService requisitos;
     private final VigenciaCapacitacion vigencia;
     private final EntidadesJpa entidades;
 
     CoberturaPersonalProgramacion(PersonaRepository personas, PeriodoPersonalRepository periodos,
                                   AsignacionPersonalRepository asignaciones, PersonaCapacitacionRepository capacitaciones,
+                                  CapacitacionRepository catalogoCapacitaciones,
                                   CapacitacionRequeridaLineaService requisitos, VigenciaCapacitacion vigencia,
                                   EntidadesJpa entidades) {
         this.personas = personas;
         this.periodos = periodos;
         this.asignaciones = asignaciones;
         this.capacitaciones = capacitaciones;
+        this.catalogoCapacitaciones = catalogoCapacitaciones;
         this.requisitos = requisitos;
         this.vigencia = vigencia;
         this.entidades = entidades;
@@ -142,6 +146,8 @@ class CoberturaPersonalProgramacion {
             return List.of();
         }
         var cursos = requeridas.stream().map(CapacitacionRequerida::capacitacionId).toList();
+        var nombres = new HashMap<UUID, String>();
+        catalogoCapacitaciones.findAllById(cursos).forEach(curso -> nombres.put(curso.getId(), curso.getNombre()));
         var registros = horarios.isEmpty() ? Map.<UUID, Map<UUID, List<PersonaCapacitacion>>>of()
                 : capacitaciones.findAll((r, q, c) -> c.and(r.get("persona").get("id").in(horarios.keySet()),
                         r.get("capacitacion").get("id").in(cursos)), Sort.unsorted()).stream()
@@ -154,7 +160,7 @@ class CoberturaPersonalProgramacion {
                     porPersona.getOrDefault(e.getKey(), List.of()), intervalo, fechas)).toList();
             var tramos = evaluarTramos(intervalo, requisito.cantidadPersonas(), horariosCurso, !horarios.isEmpty());
             return new CoberturaCapacitacion(requisito.capacitacionId(), requisito.cantidadPersonas(),
-                    resumirTramos(tramos), tramos);
+                    resumirTramos(tramos), tramos, nombres.get(requisito.capacitacionId()));
         }).toList();
     }
 

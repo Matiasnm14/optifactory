@@ -1,6 +1,7 @@
 const formulario = document.querySelector('#seleccion');
 const datosOrden = document.querySelector('#datos-orden');
 const conflictos = document.querySelector('#conflictos');
+const disponibilidad = document.querySelector('#disponibilidad');
 const { orden, linea, turno, inicio, fin, validar, estado, resumen, recargar } = Object.fromEntries(
   ['orden', 'linea', 'turno', 'inicio', 'fin', 'validar', 'estado', 'resumen', 'recargar']
     .map(id => [id, document.getElementById(id)])
@@ -13,7 +14,7 @@ const causas = {
 };
 let turnos = [];
 let cargaLineas;
-let consultaConflictos;
+let consultaProgramacion;
 
 async function consultar(ruta, signal) {
   const respuesta = await fetch('/api/v1/' + ruta, {
@@ -48,7 +49,7 @@ function opciones(control, filas, etiqueta, aviso) {
 
 async function cargarOrden() {
   cargaLineas?.abort();
-  limpiarConflictos();
+  limpiarResultados();
   const consulta = new AbortController();
   cargaLineas = consulta;
   opciones(linea, [], () => '', 'Elegí una línea');
@@ -92,7 +93,7 @@ async function cargarOrden() {
 
 async function cargarOpciones() {
   cargaLineas?.abort();
-  limpiarConflictos();
+  limpiarResultados();
   recargar.disabled = true;
   validar.disabled = true;
   inicio.disabled = true;
@@ -142,12 +143,13 @@ function contieneInicio(turnoElegido, hora) {
     : desde > hasta && (desde <= instante || instante < hasta);
 }
 
-function limpiarConflictos() {
-  consultaConflictos?.abort();
+function limpiarResultados() {
+  consultaProgramacion?.abort();
   conflictos.replaceChildren();
+  disponibilidad.replaceChildren();
 }
 
-function agregarHallazgos(titulo, mensajes) {
+function agregarHallazgos(contenedor, titulo, mensajes) {
   const encabezado = document.createElement('h3');
   encabezado.textContent = titulo;
   const lista = document.createElement('ul');
@@ -156,33 +158,34 @@ function agregarHallazgos(titulo, mensajes) {
     fila.textContent = mensaje;
     lista.append(fila);
   }
-  conflictos.append(encabezado, lista);
+  contenedor.append(encabezado, lista);
 }
 
-function tramo(cruce) {
-  return horaLocal(cruce.inicioSolapamiento).replace('T', ' ') + ' a '
-    + horaLocal(cruce.finSolapamiento).replace('T', ' ');
+function tramo(desde, hasta) {
+  return horaLocal(desde).replace('T', ' ') + ' a ' + horaLocal(hasta).replace('T', ' ');
 }
 
 function mostrarConflictos(datos) {
-  const ordenes = datos.conflictos.map(cruce => (cruce.codigo || cruce.ordenId) + ' · ' + tramo(cruce));
+  const ordenes = datos.conflictos.map(cruce => (cruce.codigo || cruce.ordenId) + ' · '
+    + tramo(cruce.inicioSolapamiento, cruce.finSolapamiento));
   if (datos.pagina.totalElementos > ordenes.length) {
     ordenes.push('Se muestran ' + ordenes.length + ' de ' + datos.pagina.totalElementos + ' cruces.');
   }
   if (datos.ordenesSinPeriodoVerificado) {
     ordenes.push('Hay órdenes cuyo período no pudo verificarse.');
   }
-  agregarHallazgos('Otras órdenes', ordenes.length ? ordenes : ['Sin cruces registrados.']);
+  agregarHallazgos(conflictos, 'Otras órdenes', ordenes.length ? ordenes : ['Sin cruces registrados.']);
 
   const ventanas = datos.conflictosMantenimiento.map(cruce =>
-    (cruce.maquinaNombre || cruce.maquinaCodigo || cruce.maquinaId) + ' · ' + tramo(cruce));
+    (cruce.maquinaNombre || cruce.maquinaCodigo || cruce.maquinaId) + ' · '
+    + tramo(cruce.inicioSolapamiento, cruce.finSolapamiento));
   if (datos.estadoMantenimiento === 'NO_VERIFICADO') {
     ventanas.push('Hay ventanas confirmadas con datos incompletos.');
   }
-  agregarHallazgos('Mantenimiento', ventanas.length ? ventanas : ['Sin ventanas confirmadas que se crucen.']);
+  agregarHallazgos(conflictos, 'Mantenimiento', ventanas.length ? ventanas : ['Sin ventanas confirmadas que se crucen.']);
 
   if (datos.alternativasMantenimiento.length) {
-    agregarHallazgos('Alternativas compatibles sin cruce de mantenimiento',
+    agregarHallazgos(conflictos, 'Alternativas compatibles sin cruce de mantenimiento',
       datos.alternativasMantenimiento.map(fila => (fila.operacionNombre || fila.operacionId) + ' · '
         + (fila.maquinaNombre || fila.maquinaCodigo || fila.maquinaId)));
   }
@@ -195,9 +198,58 @@ function mostrarConflictos(datos) {
   }
 }
 
+const cobertura = { CUBIERTO: 'Cubierto', FALTANTE: 'Faltante confirmado', NO_VERIFICADO: 'No verificado' };
+
+function mostrarTramoPersonal(fila) {
+  const datos = [tramo(fila.inicio, fila.fin), cobertura[fila.estado],
+    'Disponibles verificados: ' + fila.disponiblesVerificados];
+  if (fila.faltantesConfirmados != null) {
+    datos.push('Faltantes confirmados: ' + fila.faltantesConfirmados);
+  }
+  return datos.join(' · ');
+}
+
+function mostrarDisponibilidad({ materiales, personal }) {
+  const requisitos = ['Saldo de inventario: ' + cobertura[materiales.estado]];
+  if (materiales.cantidadObjetivo == null) {
+    requisitos.push('Falta una cantidad objetivo válida para calcular los materiales.');
+  }
+  if (materiales.operacionesSinRecetaVerificada.length) {
+    requisitos.push('Operaciones sin receta verificada: ' + materiales.operacionesSinRecetaVerificada.length + '.');
+  }
+  requisitos.push(...materiales.requeridos.map(fila => (fila.nombre || fila.articuloId) + ' · '
+    + fila.cantidadRequerida + ' ' + fila.unidad + ' requeridos'));
+  agregarHallazgos(disponibilidad, 'Materiales', requisitos);
+
+  const dotacion = ['Cobertura general: ' + cobertura[personal.estado]];
+  if (personal.dotacionMinima != null) dotacion.push('Dotación mínima: ' + personal.dotacionMinima);
+  if (!personal.dotacion.length) dotacion.push('No se pudo verificar la dotación por tramo.');
+  dotacion.push(...personal.dotacion.map(mostrarTramoPersonal));
+  agregarHallazgos(disponibilidad, 'Personal', dotacion);
+  for (const requisito of personal.capacitaciones) {
+    const nombre = requisito.capacitacionNombre || requisito.capacitacionId;
+    agregarHallazgos(disponibilidad, 'Capacitación · ' + nombre, [
+      cobertura[requisito.estado] + ' · Personas requeridas: ' + (requisito.cantidadRequerida ?? 'No verificado'),
+      ...requisito.tramos.map(mostrarTramoPersonal)
+    ]);
+  }
+}
+
+async function cargarResultado(consulta, ruta, contenedor, mostrar, mensaje) {
+  try {
+    const datos = await consultar(ruta, consulta.signal);
+    if (!consulta.signal.aborted) {
+      contenedor.replaceChildren();
+      mostrar(datos);
+    }
+  } catch (error) {
+    if (!consulta.signal.aborted) contenedor.textContent = mensaje + ' ' + error.message;
+  }
+}
+
 formulario.addEventListener('submit', async evento => {
   evento.preventDefault();
-  limpiarConflictos();
+  limpiarResultados();
   const desde = inicio.value + '-04:00';
   const hasta = fin.value + '-04:00';
   if (!(Date.parse(desde) < Date.parse(hasta))) {
@@ -209,27 +261,25 @@ formulario.addEventListener('submit', async evento => {
       + ' · ' + turno.selectedOptions[0].text + ' · ' + inicio.value.replace('T', ' ')
       + ' a ' + fin.value.replace('T', ' ') + '. Selección válida.';
     const consulta = new AbortController();
-    consultaConflictos = consulta;
+    consultaProgramacion = consulta;
     conflictos.textContent = 'Consultando cruces…';
+    disponibilidad.textContent = 'Consultando materiales y personal…';
     const parametros = new URLSearchParams({
       lineaId: linea.value,
       inicioProgramado: new Date(desde).toISOString(),
       finProgramado: new Date(hasta).toISOString()
     });
-    try {
-      const ruta = 'ordenes-produccion/' + encodeURIComponent(orden.value) + '/conflictos-programacion';
-      const datos = await consultar(ruta + '?' + parametros, consulta.signal);
-      if (!consulta.signal.aborted) {
-        conflictos.replaceChildren();
-        mostrarConflictos(datos);
-      }
-    } catch (error) {
-      if (!consulta.signal.aborted) conflictos.textContent = 'No se pudieron verificar los cruces. ' + error.message;
-    }
+    const ruta = 'ordenes-produccion/' + encodeURIComponent(orden.value);
+    await Promise.all([
+      cargarResultado(consulta, ruta + '/conflictos-programacion?' + parametros, conflictos, mostrarConflictos,
+        'No se pudieron verificar los cruces.'),
+      cargarResultado(consulta, ruta + '/disponibilidad-programacion?' + parametros, disponibilidad, mostrarDisponibilidad,
+        'No se pudo consultar la disponibilidad de materiales y personal.')
+    ]);
   }
 });
 formulario.addEventListener('input', () => {
-  limpiarConflictos();
+  limpiarResultados();
   resumen.textContent = 'Validá la selección para revisar el período.';
 });
 orden.addEventListener('change', cargarOrden);
