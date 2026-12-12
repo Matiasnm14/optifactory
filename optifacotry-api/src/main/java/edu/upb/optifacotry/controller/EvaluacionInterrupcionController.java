@@ -3,6 +3,9 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.EvaluacionInterrupcionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EvaluacionInterrupcionResponseDto;
 import edu.upb.optifacotry.service.EvaluacionInterrupcionService;
+import edu.upb.optifacotry.repository.dto.request.CompararAlternativasRequestDto;
+import edu.upb.optifacotry.repository.dto.response.ComparacionInterrupcionResponseDto;
+import edu.upb.optifacotry.service.ComparacionInterrupcionService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -29,8 +33,31 @@ public class EvaluacionInterrupcionController {
 
     private final EvaluacionInterrupcionService service;
 
-    public EvaluacionInterrupcionController(EvaluacionInterrupcionService service) {
+    private final ComparacionInterrupcionService comparaciones;
+
+    public EvaluacionInterrupcionController(EvaluacionInterrupcionService service,
+                                            ComparacionInterrupcionService comparaciones) {
         this.service = service;
+        this.comparaciones = comparaciones;
+    }
+
+    @GetMapping("/contexto")
+    public ComparacionInterrupcionResponseDto.Contexto contexto(@RequestParam UUID ordenId, @RequestParam UUID paradaId) {
+        return comparaciones.consultarContexto(ordenId, paradaId);
+    }
+
+    @PostMapping("/comparaciones")
+    public ResponseEntity<ComparacionInterrupcionResponseDto> comparar(
+            @Valid @RequestBody CompararAlternativasRequestDto datos) {
+        var resultado = comparaciones.comparar(datos);
+        var url = ServletUriComponentsBuilder.fromCurrentRequestUri().replacePath(
+                "/api/v1/evaluaciones-interrupcion/" + resultado.id() + "/comparacion").build().toUri();
+        return ResponseEntity.created(url).body(resultado);
+    }
+
+    @GetMapping("/{id}/comparacion")
+    public ComparacionInterrupcionResponseDto comparacion(@PathVariable UUID id) {
+        return comparaciones.consultar(id);
     }
 
     @GetMapping

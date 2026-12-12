@@ -30,6 +30,8 @@ public interface EvaluacionInterrupcionRepository extends JpaRepository<Evaluaci
             var lineaOrdenParada = ordenParada.join("linea", JoinType.LEFT);
             var areaLineaOrdenParada = lineaOrdenParada.join("area", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
+                    AmbitoConsulta.area(orden.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(ordenParada.join("area", JoinType.LEFT).get("id"), areas),
                     AmbitoConsulta.area(areaLineaOrden.get("id"), areas),
                     AmbitoConsulta.area(areaLineaParada.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaParada.get("id"), areas),

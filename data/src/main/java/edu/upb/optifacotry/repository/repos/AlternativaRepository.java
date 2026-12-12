@@ -6,10 +6,13 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface AlternativaRepository extends JpaRepository<Alternativa, UUID>, JpaSpecificationExecutor<Alternativa> {
+
+    List<Alternativa> findByEvaluacionId(UUID evaluacionId);
 
     static Specification<Alternativa> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
@@ -30,6 +33,8 @@ public interface AlternativaRepository extends JpaRepository<Alternativa, UUID>,
             var lineaOrdenParadaEvaluacion = ordenParadaEvaluacion.join("linea", JoinType.LEFT);
             var areaLineaOrdenParadaEvaluacion = lineaOrdenParadaEvaluacion.join("area", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
+                    AmbitoConsulta.area(ordenEvaluacion.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(ordenParadaEvaluacion.join("area", JoinType.LEFT).get("id"), areas),
                     AmbitoConsulta.area(areaLineaOrdenEvaluacion.get("id"), areas),
                     AmbitoConsulta.area(areaLineaParadaEvaluacion.get("id"), areas),
                     AmbitoConsulta.area(areaLineaMaquinaParadaEvaluacion.get("id"), areas),
