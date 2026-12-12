@@ -145,18 +145,24 @@ class OrdenProduccionMigracionTests {
     }
 
     @Test
-    void v26ConservaCorreccionesHistoricasYExigeTrazabilidadEnAltasNuevas() {
-        String esquema = esquema("correcciones_v26");
-        migrar(esquema, "24");
+    void v28ConservaCorreccionesHistoricasAlMigrarDesdeV27() {
+        String esquema = esquema("correcciones_v28");
+        migrar(esquema, "27");
         var jdbc = jdbc(esquema);
+        String historial = """
+                SELECT "version" FROM flyway_schema_history
+                WHERE success AND "version" IN ('26', '27', '28') ORDER BY installed_rank
+                """;
+        assertThat(jdbc.queryForList(historial, String.class)).containsExactly("27");
         UUID antigua = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO correcciones_produccion (id, valores_anteriores, motivo)
                 VALUES (?, '{"aceptadas":null}'::jsonb, 'Carga histórica sin origen')
                 """, antigua);
 
-        migrar(esquema, "26");
+        migrar(esquema, "28");
 
+        assertThat(jdbc.queryForList(historial, String.class)).containsExactly("27", "28");
         assertThat(jdbc.queryForObject("""
                 SELECT valores_anteriores = '{"aceptadas":null}'::jsonb
                        AND motivo = 'Carga histórica sin origen'
