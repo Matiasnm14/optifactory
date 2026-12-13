@@ -2,20 +2,29 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.EventoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto.Pausa;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
+import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class EventoOrdenService {
@@ -52,15 +61,55 @@ public class EventoOrdenService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public Page<EventoOrdenResponseDto> historialProgramacion(UUID ordenId, Pageable pageable) {
-        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        if (!ordenes.exists(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))) {
-            throw new ResourceNotFoundException(ordenId);
-        }
-        var ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+        return historial(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, pageable,
                 Sort.by(Sort.Direction.DESC, "ocurridoEn", "id"));
-        return repository.findByOrden_IdAndTipoIn(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, ordenado)
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<EventoOrdenResponseDto> historialEjecucion(UUID ordenId, Pageable pageable) {
+        return historial(ordenId, EjecucionOrdenService.TIPOS_EVENTO, pageable,
+                Sort.by(Sort.Order.desc("ocurridoEn").nullsLast(), Sort.Order.desc("id")));
+    }
+
+    private Page<EventoOrdenResponseDto> historial(UUID ordenId, List<String> tipos, Pageable pageable, Sort orden) {
+        verificarOrdenVisible(ordenId);
+        var paginacion = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), orden);
+        if (paginacion.getOffset() > Integer.MAX_VALUE) {
+            return new PageImpl<>(List.of(), paginacion, repository.countByOrden_IdAndTipoIn(ordenId, tipos));
+        }
+        return repository.findByOrden_IdAndTipoIn(ordenId, tipos, paginacion)
                 .map(evento -> toResponse(evento, evento.getResponsable() == null
                         ? null : evento.getResponsable().getNombre()));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FechasEjecucionOrdenResponseDto fechasEjecucion(UUID ordenId) {
+        var orden = ordenes.findOne(filtroOrdenVisible(ordenId))
+                .orElseThrow(() -> new ResourceNotFoundException(ordenId));
+        var fechas = repository.fechasDeEjecucion(ordenId).stream()
+                .collect(Collectors.toMap(EventoOrden::getTipo, Function.identity()));
+        var inicio = fechas.get("INICIAR");
+        var pausa = fechas.get("PAUSAR");
+        var reanudacion = fechas.get("REANUDAR");
+        return new FechasEjecucionOrdenResponseDto(
+                inicio == null ? null : inicio.getOcurridoEn(),
+                pausa == null ? null : new Pausa(pausa.getOcurridoEn(), pausa.getMotivo()),
+                reanudacion == null ? null : reanudacion.getOcurridoEn(),
+                repository.countByOrden_IdAndTipoIn(ordenId, EjecucionOrdenService.TIPOS_EVENTO),
+                orden.getEstado());
+    }
+
+    private void verificarOrdenVisible(UUID ordenId) {
+        if (!ordenes.exists(filtroOrdenVisible(ordenId))) {
+            throw new ResourceNotFoundException(ordenId);
+        }
+    }
+
+    private Specification<OrdenProduccion> filtroOrdenVisible(UUID ordenId) {
+        return OrdenProduccionRepository.visibles(permisos.actorActual().areas())
+                .and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), ordenId));
     }
 
     @PreAuthorize("denyAll()")
