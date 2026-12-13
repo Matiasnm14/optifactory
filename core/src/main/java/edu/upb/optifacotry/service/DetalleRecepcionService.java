@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.dto.response.DetalleRecepcionResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.DetalleRecepcion;
 import edu.upb.optifacotry.repository.entity.Lote;
+import edu.upb.optifacotry.repository.entity.Proveedor;
 import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -65,6 +66,16 @@ public class DetalleRecepcionService {
         }
         validarCantidad(request.cantidad());
         var recepcion = recepciones.buscar(request.recepcionId());
+        var referenciaLinea = RecepcionService.texto(request.referenciaLineaCompra());
+        var esperada = request.cantidadEsperada();
+        boolean compra = recepcion.getReferenciaCompra() != null;
+        if (compra != (referenciaLinea != null) || compra != (esperada != null)) {
+            throw new InvalidRequestException("Una compra requiere referencia de línea y cantidad esperada en cada detalle.");
+        }
+        if (compra) {
+            validarCantidad(esperada);
+            entidades.bloquear(Proveedor.class, entidades.id(recepcion.getProveedor()));
+        }
         var articulo = entidades.bloquear(Articulo.class, request.articuloId());
         if (!Boolean.TRUE.equals(articulo.getActivo())) throw new ConflictException("El artículo está inactivo.");
         if ((request.loteId() != null) != Boolean.TRUE.equals(articulo.getRequiereLote())) {
@@ -83,13 +94,23 @@ public class DetalleRecepcionService {
         if (!"CONFORME".equals(condicion) && observaciones == null) {
             throw new InvalidRequestException("Describa el daño o el motivo de inspección.");
         }
+        if (compra) {
+            var entregas = entregasDeCompra(recepcion, referenciaLinea);
+            if (entregas.stream().anyMatch(item -> !articulo.getId().equals(entidades.id(item.getArticulo()))
+                    || item.getCantidadEsperada() == null || esperada.compareTo(item.getCantidadEsperada()) != 0)) {
+                throw new ConflictException("El artículo y la cantidad esperada deben coincidir con las entregas anteriores.");
+            }
+            if (totalRecibido(entregas).add(request.cantidad()).compareTo(esperada) > 0 && observaciones == null) {
+                throw new InvalidRequestException("Documente la diferencia si recibió más que la cantidad esperada.");
+            }
+        }
         var detalle = new DetalleRecepcion();
         detalle.setRecepcion(recepcion);
         detalle.setArticulo(articulo);
         detalle.setLote(lote);
         detalle.setCantidad(request.cantidad());
         detalle.setCantidadEsperada(request.cantidadEsperada());
-        detalle.setReferenciaLineaCompra(RecepcionService.texto(request.referenciaLineaCompra()));
+        detalle.setReferenciaLineaCompra(referenciaLinea);
         detalle.setCondicion(condicion);
         detalle.setObservaciones(observaciones);
         return respuesta(repository.saveAndFlush(detalle));
@@ -102,11 +123,27 @@ public class DetalleRecepcionService {
         }
     }
 
+    private java.util.List<DetalleRecepcion> entregasDeCompra(edu.upb.optifacotry.repository.entity.Recepcion recepcion,
+                                                              String linea) {
+        return repository.findByRecepcion_Area_IdAndRecepcion_Proveedor_IdAndRecepcion_ReferenciaCompraAndReferenciaLineaCompra(
+                entidades.id(recepcion.getArea()), entidades.id(recepcion.getProveedor()), recepcion.getReferenciaCompra(), linea);
+    }
+
+    private BigDecimal totalRecibido(java.util.List<DetalleRecepcion> entregas) {
+        return entregas.stream().map(DetalleRecepcion::getCantidad).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     private DetalleRecepcionResponseDto respuesta(DetalleRecepcion detalle) {
+        var total = detalle.getCantidad();
+        BigDecimal pendiente = null;
+        if (detalle.getReferenciaLineaCompra() != null && detalle.getCantidadEsperada() != null) {
+            total = totalRecibido(entregasDeCompra(detalle.getRecepcion(), detalle.getReferenciaLineaCompra()));
+            pendiente = detalle.getCantidadEsperada().subtract(total).max(BigDecimal.ZERO);
+        }
         return new DetalleRecepcionResponseDto(detalle.getId(), entidades.id(detalle.getRecepcion()),
                 entidades.id(detalle.getArticulo()), entidades.id(detalle.getLote()), detalle.getCantidad(),
                 detalle.getCantidadEsperada(), detalle.getReferenciaLineaCompra(),
-                detalle.getCondicion(), detalle.getObservaciones());
+                detalle.getCondicion(), detalle.getObservaciones(), total, pendiente);
     }
 
     @PreAuthorize("denyAll()")
