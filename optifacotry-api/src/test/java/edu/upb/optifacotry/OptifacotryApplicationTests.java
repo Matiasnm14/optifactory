@@ -196,6 +196,386 @@ class OptifacotryApplicationTests {
         mvc.perform(get(ruta).with(supervisor)).andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1));
     }
 
+    private JsonNode disponibilidadDe(String maquina, RequestPostProcessor actor) throws Exception {
+        String respuesta = mvc.perform(get("/api/v1/maquinas/disponibilidad-retorno").param("size", "100").with(actor))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return StreamSupport.stream(jsonMapper.readTree(respuesta).path("content").spliterator(), false)
+                .filter(e -> e.path("maquinaId").asText().equals(maquina)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void disponibilidadDeRetornoConservaHistorialYRevalidaRestricciones() throws Exception {
+        String area = altaArea("Área disponibilidad retorno");
+        String areaAjena = altaArea("Área ajena disponibilidad");
+        String identidad = "disponibilidad-responsable-" + UUID.randomUUID();
+        String responsableId = altaUsuario(identidad, area, true);
+        asignarRol(responsableId, "RESPONSABLE_MANTENIMIENTO");
+        var responsable = user(identidad);
+        var tecnico = usuarioDeArea("disponibilidad-tecnico-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+        var produccion = usuarioDeArea("disponibilidad-operacion-" + UUID.randomUUID(), area, "OPERACION");
+        var ajeno = usuarioDeArea("disponibilidad-ajeno-" + UUID.randomUUID(), areaAjena, "SUPERVISION_PRODUCCION");
+        String linea = altaComo("lineas", """
+                {"nombre":"Línea disponibilidad","areaId":"%s","activo":true}
+                """.formatted(area), responsable).path("id").asText();
+        String maquina = altaComo("maquinas", """
+                {"codigo":"%s","nombre":"Equipo disponibilidad","lineaId":"%s","activo":true}
+                """.formatted("DISP-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("SIN_REGISTRO");
+        UUID intervencion = UUID.randomUUID();
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado, verificacion, resultado) VALUES (?, ?, 'COMPLETADA', 'Revisado', 'Reparado')", intervencion, UUID.fromString(maquina));
+        jdbc.update("""
+                INSERT INTO trabajos_intervencion (id, intervencion_id, clave_operacion, diagnostico, actividades, responsable_id, registrado_en)
+                VALUES (?, ?, ?, 'Falla', 'Reparación', ?, now())
+                """, UUID.randomUUID(), intervencion, UUID.randomUUID(), UUID.fromString(responsableId));
+        String ruta = "/api/v1/retornos-servicio/evaluaciones";
+        String base = """
+                {"maquinaId":"%s","intervencionId":"%s","sinCondicionesPendientes":%s,
+                 "condicionesPendientes":%s,"verificaciones":[{"descripcion":"Prueba","resultado":"%s"}]}
+                """;
+        String pendiente = base.formatted(maquina, intervencion, "false", "\"Ajuste pendiente\"", "NO_CONFORME");
+        String idPendiente = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(pendiente))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String rechazar = "{\"decision\":\"RECHAZADA\",\"motivo\":\"Falla\",\"restriccionesRevisadas\":false}";
+        String decision = ruta + "/{id}/decision";
+        mvc.perform(post(decision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(rechazar)).andExpect(status().isOk());
+        mvc.perform(post(decision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(rechazar)).andExpect(status().isOk());
+        String historial = "/api/v1/maquinas/" + maquina + "/disponibilidad-retorno/historial";
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(2)).andExpect(jsonPath("$.content[0].evento").value("RETORNO_RECHAZADO"));
+        mvc.perform(get(historial).with(ajeno)).andExpect(status().isNotFound());
+        String conforme = base.formatted(maquina, intervencion, "true", "null", "CONFORME");
+        String evaluacion = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String aprobar = "{\"decision\":\"APROBADA\",\"restriccionesRevisadas\":true}";
+        jdbc.execute("""
+                ALTER TABLE historial_disponibilidad_retorno ADD CONSTRAINT prueba_fallo_disponibilidad
+                CHECK (evaluacion_id <> '%s'::uuid OR evento <> 'RETORNO_APROBADO') NOT VALID
+                """.formatted(evaluacion));
+        try {
+            mvc.perform(post(decision, evaluacion).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isBadRequest());
+            assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, UUID.fromString(evaluacion))).isNull();
+        } finally { jdbc.execute("ALTER TABLE historial_disponibilidad_retorno DROP CONSTRAINT prueba_fallo_disponibilidad"); }
+        mvc.perform(post(decision, evaluacion).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("DISPONIBLE");
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(4)).andExpect(jsonPath("$.content[0].evento").value("RETORNO_APROBADO"));
+        UUID suspension = UUID.randomUUID();
+        jdbc.update("INSERT INTO suspensiones_actividad (id, area_id, inicio) VALUES (?, ?, now())", suspension, UUID.fromString(area));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE suspensiones_actividad SET reanudado_en = now(), reanudado_por = ? WHERE id = ?", UUID.fromString(responsableId), suspension);
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String evalConParada = altaComo("retornos-servicio/evaluaciones", conforme, tecnico).path("id").asText();
+        var paradaActiva = altaComo("paradas", """
+                {"maquinaId":"%s","lineaId":"%s","inicio":"%s","descripcion":"Parada después de la evaluación"}
+                """.formatted(maquina, linea, Instant.now()), produccion).path("id").asText();
+        mvc.perform(post(decision, evalConParada).with(responsable).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(aprobar))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("APROBADA"));
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].evaluacionId").value(evalConParada))
+                .andExpect(jsonPath("$.content[0].evento").value("RETORNO_APROBADO"))
+                .andExpect(jsonPath("$.content[0].estado").value("NO_DISPONIBLE"))
+                .andExpect(jsonPath("$.content[0].motivo").value("PARADA"));
+        JsonNode duranteParada = disponibilidadDe(maquina, produccion);
+        assertThat(duranteParada.path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        assertThat(duranteParada.path("motivo").asText()).isEqualTo("PARADA");
+        jdbc.update("UPDATE paradas SET fin = now() WHERE id = ?", UUID.fromString(paradaActiva));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+
+        String reevaluacion = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(post(decision, reevaluacion).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("DISPONIBLE");
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].estado").value("DISPONIBLE"))
+                .andExpect(jsonPath("$.content[2].evaluacionId").value(evalConParada))
+                .andExpect(jsonPath("$.content[2].estado").value("NO_DISPONIBLE"));
+        UUID parada = UUID.randomUUID();
+        jdbc.update("INSERT INTO paradas (id, maquina_id, inicio, descripcion) VALUES (?, ?, now(), 'Parada posterior')", parada, UUID.fromString(maquina));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE paradas SET fin = now() WHERE id = ?", parada);
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String nueva = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(post(decision, nueva).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("DISPONIBLE");
+        UUID segunda = UUID.randomUUID();
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado, verificacion, resultado) VALUES (?, ?, 'ASIGNADA', 'Revisado', 'Reparado')", segunda, UUID.fromString(maquina));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE intervenciones SET estado = 'COMPLETADA' WHERE id = ?", segunda);
+        jdbc.update("""
+                INSERT INTO trabajos_intervencion (id, intervencion_id, clave_operacion, diagnostico, actividades, responsable_id, registrado_en)
+                VALUES (?, ?, ?, 'Falla', 'Reparación', ?, now())
+                """, UUID.randomUUID(), segunda, UUID.randomUUID(), UUID.fromString(responsableId));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String otraAprobacion = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(post(decision, otraAprobacion).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String evalSegunda = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(base.formatted(maquina, segunda, "true", "null", "CONFORME")))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String evalPrimera = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(post(decision, evalPrimera).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        mvc.perform(post(decision, evalSegunda).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("DISPONIBLE");
+        jdbc.update("UPDATE intervenciones SET estado = 'HISTORICO_DESCONOCIDO' WHERE id = ?", segunda);
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE intervenciones SET estado = 'COMPLETADA' WHERE id = ?", segunda);
+        jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", UUID.fromString(maquina));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE maquinas SET activo = NULL WHERE id = ?", UUID.fromString(maquina));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        jdbc.update("UPDATE maquinas SET activo = true WHERE id = ?", UUID.fromString(maquina));
+        UUID ordenAjena = UUID.randomUUID();
+        UUID paradaAjena = UUID.randomUUID();
+        UUID solicitudAjena = UUID.randomUUID();
+        jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenAjena, UUID.fromString(areaAjena));
+        jdbc.update("INSERT INTO paradas (id, maquina_id, orden_id, descripcion) VALUES (?, ?, ?, 'Ajena')", paradaAjena, UUID.fromString(maquina), ordenAjena);
+        jdbc.update("INSERT INTO solicitudes_mantenimiento (id, maquina_id, parada_id) VALUES (?, ?, ?)", solicitudAjena, UUID.fromString(maquina), paradaAjena);
+        jdbc.update("UPDATE intervenciones SET solicitud_id = ? WHERE id = ?", solicitudAjena, intervencion);
+        String historialFiltrado = mvc.perform(get(historial).param("size", "100").with(produccion)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(StreamSupport.stream(jsonMapper.readTree(historialFiltrado).path("content").spliterator(), false)
+                .map(e -> e.path("evaluacionId").asText()).toList()).doesNotContain(idPendiente, evaluacion, evalConParada, reevaluacion, nueva, otraAprobacion, evalPrimera);
+        assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class, UUID.fromString(maquina))).isTrue();
+        mvc.perform(get("/api/v1/maquinas/disponibilidad-retorno").with(ajeno)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(0));
+        mvc.perform(get("/api/v1/maquinas/disponibilidad-retorno")).andExpect(status().isUnauthorized());
+    }
+
+	@Test
+    void decideRetornoSoloConEvaluacionVigenteYResponsableAutorizado() throws Exception {
+        String area = altaArea("Área decisión retorno");
+        String otraArea = altaArea("Área ajena decisión");
+        String identidad = "decision-responsable-" + UUID.randomUUID();
+        String usuario = altaUsuario(identidad, area, true);
+        asignarRol(usuario, "RESPONSABLE_MANTENIMIENTO");
+        var responsable = user(identidad);
+        var tecnico = usuarioDeArea("decision-tecnico-" + UUID.randomUUID(), area, "MANTENIMIENTO");
+        var ajeno = usuarioDeArea("decision-ajeno-" + UUID.randomUUID(), otraArea, "RESPONSABLE_MANTENIMIENTO");
+        String linea = altaComo("lineas", """
+                {"nombre":"Línea decisión","areaId":"%s","activo":true}
+                """.formatted(area), responsable).path("id").asText();
+        String maquina = altaComo("maquinas", """
+                {"codigo":"%s","nombre":"Equipo decisión","lineaId":"%s","activo":true}
+                """.formatted("DEC-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+        UUID intervencion = UUID.randomUUID();
+        jdbc.update("INSERT INTO intervenciones (id, maquina_id, estado, verificacion, resultado) VALUES (?, ?, 'COMPLETADA', 'Revisado', 'Reparado')", intervencion, UUID.fromString(maquina));
+        jdbc.update("""
+                INSERT INTO trabajos_intervencion (id, intervencion_id, clave_operacion, diagnostico, actividades, responsable_id, registrado_en)
+                VALUES (?, ?, ?, 'Falla', 'Reparación', ?, now())
+                """, UUID.randomUUID(), intervencion, UUID.randomUUID(), UUID.fromString(usuario));
+        String ruta = "/api/v1/retornos-servicio/evaluaciones";
+        String base = """
+                {"maquinaId":"%s","intervencionId":"%s","sinCondicionesPendientes":%s,
+                 "condicionesPendientes":%s,"verificaciones":[{"descripcion":"Prueba","resultado":"%s"}]}
+                """;
+        String pendiente = base.formatted(maquina, intervencion, "false", "\"Ajuste pendiente\"", "NO_CONFORME");
+        String idPendiente = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(pendiente))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String aprobar = "{\"decision\":\"APROBADA\",\"restriccionesRevisadas\":true}";
+        String rechazar = "{\"decision\":\"RECHAZADA\",\"motivo\":\"Hay una falla\",\"restriccionesRevisadas\":false}";
+        String rutaDecision = ruta + "/{id}/decision";
+        mvc.perform(post(rutaDecision, idPendiente).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isForbidden());
+        mvc.perform(post(rutaDecision, idPendiente).with(ajeno).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isNotFound());
+        mvc.perform(post(rutaDecision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        mvc.perform(post(rutaDecision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(rechazar.replace("Hay una falla", " "))).andExpect(status().isBadRequest());
+        String primera = mvc.perform(post(rutaDecision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(rechazar))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("RECHAZADA"))
+                .andExpect(jsonPath("$.responsableId").value(usuario)).andExpect(jsonPath("$.decididoEn").exists()).andReturn().getResponse().getContentAsString();
+        mvc.perform(post(rutaDecision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(rechazar))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decididoEn").value(jsonMapper.readTree(primera).path("decididoEn").asText()));
+        mvc.perform(post(rutaDecision, idPendiente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        mvc.perform(get(ruta + "/{id}", idPendiente).with(tecnico)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("RECHAZADA")).andExpect(jsonPath("$.motivo").value("Hay una falla"));
+        String conforme = base.formatted(maquina, intervencion, "true", "null", "CONFORME");
+        String obsoleta = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String vigente = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        jdbc.update("UPDATE retornos_servicio SET registrado_en = ? WHERE id IN (?, ?)",
+                Timestamp.from(Instant.parse("2027-01-01T00:00:00Z")), UUID.fromString(obsoleta), UUID.fromString(vigente));
+        mvc.perform(post(rutaDecision, obsoleta).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(aprobar.replace("true", "false"))).andExpect(status().isBadRequest());
+        UUID suspension = UUID.randomUUID();
+        jdbc.update("INSERT INTO suspensiones_actividad (id, area_id, inicio) VALUES (?, ?, now())", suspension, UUID.fromString(area));
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        jdbc.update("UPDATE suspensiones_actividad SET reanudado_en = now() WHERE id = ?", suspension);
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        jdbc.update("UPDATE suspensiones_actividad SET reanudado_por = ? WHERE id = ?", UUID.fromString(usuario), suspension);
+        UUID suspensionLinea = UUID.randomUUID();
+        jdbc.update("INSERT INTO suspensiones_actividad (id, area_id, linea_id, inicio) VALUES (?, ?, ?, now())", suspensionLinea, UUID.fromString(area), UUID.fromString(linea));
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        jdbc.update("UPDATE suspensiones_actividad SET reanudado_en = now(), reanudado_por = ? WHERE id = ?", UUID.fromString(usuario), suspensionLinea);
+        UUID orden = UUID.randomUUID();
+        UUID operacion = UUID.randomUUID();
+        UUID suspensionOperacion = UUID.randomUUID();
+        jdbc.update("INSERT INTO ordenes_produccion (id, area_id, linea_id) VALUES (?, ?, ?)", orden, UUID.fromString(area), UUID.fromString(linea));
+        jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacion, orden);
+        jdbc.update("INSERT INTO suspensiones_actividad (id, area_id, operacion_orden_id, inicio) VALUES (?, ?, ?, now())", suspensionOperacion, UUID.fromString(area), operacion);
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isConflict());
+        jdbc.update("UPDATE suspensiones_actividad SET reanudado_en = now(), reanudado_por = ? WHERE id = ?", UUID.fromString(usuario), suspensionOperacion);
+        jdbc.execute("""
+                ALTER TABLE retornos_servicio ADD CONSTRAINT prueba_fallo_decision CHECK (id <> '%s'::uuid OR decision <> 'APROBADA') NOT VALID
+                """.formatted(vigente));
+        try {
+            mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isBadRequest());
+            assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, UUID.fromString(vigente))).isNull();
+        } finally { jdbc.execute("ALTER TABLE retornos_servicio DROP CONSTRAINT prueba_fallo_decision"); }
+        mvc.perform(post(rutaDecision, vigente).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("APROBADA"))
+                .andExpect(jsonPath("$.responsableId").value(usuario));
+        assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class, UUID.fromString(maquina))).isTrue();
+        assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class, intervencion)).isEqualTo("COMPLETADA");
+        assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, UUID.fromString(idPendiente))).isEqualTo("RECHAZADA");
+        String simultanea = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        CyclicBarrier inicio = new CyclicBarrier(2);
+        try (var ejecutor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Integer> aprobarConcurrente = () -> {
+                inicio.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post(rutaDecision, simultanea).with(responsable).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(aprobar)).andReturn().getResponse().getStatus();
+            };
+            java.util.concurrent.Callable<Integer> rechazarConcurrente = () -> {
+                inicio.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post(rutaDecision, simultanea).with(responsable).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(rechazar)).andReturn().getResponse().getStatus();
+            };
+            var primero = ejecutor.submit(aprobarConcurrente);
+            var segundo = ejecutor.submit(rechazarConcurrente);
+            assertThat(new int[]{primero.get(20, TimeUnit.SECONDS), segundo.get(20, TimeUnit.SECONDS)})
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        String evaluacionCarrera = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        var seguridad = usuarioDeArea("decision-seguridad-" + UUID.randomUUID(), area, "SEGURIDAD_INDUSTRIAL");
+        String reporte = altaComo("reportes-seguridad", reporteEn(area), tecnico).path("id").asText();
+        String cuerpoSuspension = """
+                {"areaId":"%s","motivo":"Revisión de seguridad"}
+                """.formatted(area);
+        CyclicBarrier carrera = new CyclicBarrier(2);
+        try (var ejecutor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<org.springframework.test.web.servlet.MvcResult> aprobarAhora = () -> {
+                carrera.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post(rutaDecision, evaluacionCarrera).with(responsable).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(aprobar)).andReturn();
+            };
+            java.util.concurrent.Callable<org.springframework.test.web.servlet.MvcResult> suspenderAhora = () -> {
+                carrera.await(10, TimeUnit.SECONDS);
+                return mvc.perform(post("/api/v1/reportes-seguridad/{id}/suspensiones", reporte).with(seguridad).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(cuerpoSuspension)).andReturn();
+            };
+            var decisionFutura = ejecutor.submit(aprobarAhora);
+            var suspensionFutura = ejecutor.submit(suspenderAhora);
+            var decisionRespuesta = decisionFutura.get(20, TimeUnit.SECONDS).getResponse();
+            var suspensionRespuesta = suspensionFutura.get(20, TimeUnit.SECONDS).getResponse();
+            assertThat(suspensionRespuesta.getStatus()).isEqualTo(201);
+            assertThat(decisionRespuesta.getStatus()).isIn(200, 409);
+            if (decisionRespuesta.getStatus() == 200) {
+                Instant decidido = Instant.parse(jsonMapper.readTree(decisionRespuesta.getContentAsString()).path("decididoEn").asText());
+                Instant iniciado = Instant.parse(jsonMapper.readTree(suspensionRespuesta.getContentAsString()).path("inicio").asText());
+                assertThat(decidido).isBeforeOrEqualTo(iniciado);
+            }
+        }
+    }
+
+	@Test
+    void registraVerificacionesDeRetornoSinAutorizarYConAlcance() throws Exception {
+        String area = altaArea("Área de retorno");
+        String otraArea = altaArea("Área ajena de retorno");
+        String identidad = "retorno-tecnico-" + UUID.randomUUID();
+        String usuario = altaUsuario(identidad, area, true);
+        asignarRol(usuario, "MANTENIMIENTO");
+        var tecnico = user(identidad);
+        var responsable = usuarioDeArea("retorno-responsable-" + UUID.randomUUID(), area, "RESPONSABLE_MANTENIMIENTO");
+        var ajeno = usuarioDeArea("retorno-ajeno-" + UUID.randomUUID(), otraArea, "MANTENIMIENTO");
+        var sinRol = usuarioDeArea("retorno-sin-rol-" + UUID.randomUUID(), area, "OPERACION");
+        String linea = altaComo("lineas", """
+                {"nombre":"Línea retorno","areaId":"%s","activo":true}
+                """.formatted(area), responsable).path("id").asText();
+        String maquina = altaComo("maquinas", """
+                {"codigo":"%s","nombre":"Equipo retorno","lineaId":"%s","activo":true}
+                """.formatted("RET-" + UUID.randomUUID(), linea), responsable).path("id").asText();
+        String solicitud = altaComo("solicitudes-mantenimiento", """
+                {"maquinaId":"%s","descripcion":"Falla"}
+                """.formatted(maquina), tecnico).path("id").asText();
+        UUID persona = UUID.randomUUID();
+        jdbc.update("INSERT INTO personas (id, nombre, area_id, activo) VALUES (?, ?, ?, true)", persona, "Técnico retorno", UUID.fromString(area));
+        String intervencion = altaComo("intervenciones", """
+                {"maquinaId":"%s","solicitudId":"%s","tecnicoId":"%s","prioridad":"ALTA","fechaObjetivo":"2027-01-15T10:00:00Z"}
+                """.formatted(maquina, solicitud, persona), tecnico).path("id").asText();
+        String ruta = "/api/v1/retornos-servicio/evaluaciones";
+        String cuerpo = """
+                {"maquinaId":"%s","intervencionId":"%s","sinCondicionesPendientes":false,
+                 "condicionesPendientes":"  Verificar repuesto  ","verificaciones":[
+                   {"descripcion":" Inspección visual ","resultado":"CONFORME"},
+                   {"descripcion":"Revisión complementaria","resultado":"NO_APLICA","justificacion":" No corresponde "}]}
+                """.formatted(maquina, intervencion);
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo)).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/intervenciones/{id}/trabajos", intervencion).with(tecnico).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"claveOperacion":"%s","diagnostico":"Falla","actividades":"Reparación","repuestos":[]}
+                        """.formatted(UUID.randomUUID()))).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/intervenciones/{id}/completar", intervencion).with(tecnico).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"verificacion":"Prueba de funcionamiento","resultado":"Reparado"}
+                        """)).andExpect(status().isOk());
+        mvc.perform(post(ruta).with(sinRol).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo)).andExpect(status().isForbidden());
+        mvc.perform(post(ruta).with(ajeno).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo)).andExpect(status().isNotFound());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpo.replace(maquina, UUID.randomUUID().toString()))).andExpect(status().isBadRequest());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpo.replace("  Verificar repuesto  ", "  "))).andExpect(status().isBadRequest());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpo.replace(" No corresponde ", "  "))).andExpect(status().isBadRequest());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpo.replace("CONFORME", "INVENTADO"))).andExpect(status().isBadRequest());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpo.replace("\"maquinaId\":", "\"decision\":\"APROBADA\",\"maquinaId\":"))).andExpect(status().isBadRequest());
+        jdbc.execute("ALTER TABLE verificaciones_retorno_servicio ADD CONSTRAINT prueba_fallo_retorno CHECK (descripcion <> 'Inspección visual') NOT VALID");
+        try {
+            mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo)).andExpect(status().isBadRequest());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM retornos_servicio WHERE intervencion_id = ?", Long.class,
+                    UUID.fromString(intervencion))).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE verificaciones_retorno_servicio DROP CONSTRAINT prueba_fallo_retorno");
+        }
+        String respuesta = mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.registradoPor").value(usuario))
+                .andExpect(jsonPath("$.registradoEn").exists()).andExpect(jsonPath("$.condicionesPendientes").value("Verificar repuesto"))
+                .andExpect(jsonPath("$.verificaciones.length()").value(2))
+                .andExpect(jsonPath("$.verificaciones[0].registradoPor").value(usuario)).andReturn().getResponse().getContentAsString();
+        String id = jsonMapper.readTree(respuesta).path("id").asText();
+        mvc.perform(get(ruta + "/{id}", id).with(responsable)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verificaciones.length()").value(2));
+        mvc.perform(get(ruta + "/{id}", id).with(ajeno)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, UUID.fromString(id))).isNull();
+        assertThat(jdbc.queryForObject("SELECT estado FROM intervenciones WHERE id = ?", String.class, UUID.fromString(intervencion))).isEqualTo("COMPLETADA");
+        assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class, UUID.fromString(maquina))).isTrue();
+        mvc.perform(delete("/api/v1/retornos-servicio/{id}", id).with(tecnico).with(csrf())).andExpect(status().isForbidden());
+        UUID ordenAjena = UUID.randomUUID();
+        jdbc.update("INSERT INTO ordenes_produccion (id, area_id) VALUES (?, ?)", ordenAjena, UUID.fromString(otraArea));
+        UUID parada = UUID.randomUUID();
+        jdbc.update("INSERT INTO paradas (id, maquina_id, orden_id, descripcion) VALUES (?, ?, ?, ?)",
+                parada, UUID.fromString(maquina), ordenAjena, "Parada ajena");
+        jdbc.update("UPDATE solicitudes_mantenimiento SET parada_id = ? WHERE id = ?", parada, UUID.fromString(solicitud));
+        mvc.perform(get(ruta + "/{id}", id).with(tecnico)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/retornos-servicio/{id}", id).with(tecnico)).andExpect(status().isNotFound());
+        mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE solicitudes_mantenimiento SET parada_id = NULL WHERE id = ?", UUID.fromString(solicitud));
+        String sinCondiciones = cuerpo.replace("\"sinCondicionesPendientes\":false", "\"sinCondicionesPendientes\":true")
+                .replace("  Verificar repuesto  ", " ");
+        mvc.perform(post(ruta).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(sinCondiciones))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.sinCondicionesPendientes").value(true));
+    }
+
 	@Test
     void registraYVersionaEstimacionesConAutorYAlcance() throws Exception {
         String area = altaArea("Área estimaciones");

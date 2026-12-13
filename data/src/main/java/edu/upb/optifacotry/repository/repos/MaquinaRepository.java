@@ -3,6 +3,9 @@ package edu.upb.optifacotry.repository.repos;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
@@ -11,6 +14,10 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface MaquinaRepository extends JpaRepository<Maquina, UUID>, JpaSpecificationExecutor<Maquina> {
+
+    @Override
+    @EntityGraph(attributePaths = {"linea", "linea.area"})
+    Page<Maquina> findAll(Specification<Maquina> filtro, Pageable pageable);
 
     List<Maquina> findByFuenteIdAndActivoTrue(UUID fuenteId);
 

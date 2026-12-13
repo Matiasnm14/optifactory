@@ -3,6 +3,12 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.RetornoServicioRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RetornoServicioResponseDto;
 import edu.upb.optifacotry.service.RetornoServicioService;
+import edu.upb.optifacotry.service.EvaluacionRetornoService;
+import edu.upb.optifacotry.service.DecisionRetornoService;
+import edu.upb.optifacotry.repository.dto.request.DecidirRetornoRequestDto;
+import edu.upb.optifacotry.repository.dto.response.DecisionRetornoResponseDto;
+import edu.upb.optifacotry.repository.dto.request.RegistrarEvaluacionRetornoRequestDto;
+import edu.upb.optifacotry.repository.dto.response.EvaluacionRetornoResponseDto;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -28,9 +34,32 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class RetornoServicioController {
 
     private final RetornoServicioService service;
+    private final EvaluacionRetornoService evaluaciones;
+    private final DecisionRetornoService decisiones;
 
-    public RetornoServicioController(RetornoServicioService service) {
+    public RetornoServicioController(RetornoServicioService service, EvaluacionRetornoService evaluaciones,
+            DecisionRetornoService decisiones) {
         this.service = service;
+        this.evaluaciones = evaluaciones;
+        this.decisiones = decisiones;
+    }
+
+    @PostMapping("/evaluaciones")
+    public ResponseEntity<EvaluacionRetornoResponseDto> registrarEvaluacion(
+            @Valid @RequestBody RegistrarEvaluacionRetornoRequestDto request) {
+        var respuesta = evaluaciones.registrar(request);
+        return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
+                .pathSegment(respuesta.id().toString()).build().toUri()).body(respuesta);
+    }
+
+    @PostMapping("/evaluaciones/{id}/decision")
+    public DecisionRetornoResponseDto decidir(@PathVariable UUID id, @Valid @RequestBody DecidirRetornoRequestDto request) {
+        return decisiones.decidir(id, request);
+    }
+
+    @GetMapping("/evaluaciones/{id}")
+    public EvaluacionRetornoResponseDto obtenerEvaluacion(@PathVariable UUID id) {
+        return evaluaciones.obtener(id);
     }
 
     @GetMapping

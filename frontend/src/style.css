@@ -6,3 +6,5 @@
 .badge,.warning,.muted,.detail-link{font-size:.875rem}
 
 .predictions{margin-top:28px}.predictions td:nth-child(2){overflow-wrap:anywhere;max-width:260px}
+
+.availability-history{margin:16px 24px;border:1px solid #dce5ea;border-radius:8px;overflow:hidden}.availability-history td{overflow-wrap:anywhere}

@@ -7,6 +7,9 @@ import edu.upb.optifacotry.repository.dto.response.AntecedenteParadaDto;
 import edu.upb.optifacotry.repository.dto.response.AntecedenteIntervencionDto;
 import edu.upb.optifacotry.repository.dto.response.AntecedenteRevisionPreventivaDto;
 import edu.upb.optifacotry.service.MaquinaService;
+import edu.upb.optifacotry.service.DisponibilidadRetornoService;
+import edu.upb.optifacotry.repository.dto.response.DisponibilidadRetornoResponseDto;
+import edu.upb.optifacotry.repository.dto.response.HistorialDisponibilidadRetornoResponseDto;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -33,9 +36,22 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class MaquinaController {
 
     private final MaquinaService service;
+    private final DisponibilidadRetornoService disponibilidad;
 
-    public MaquinaController(MaquinaService service) {
+    public MaquinaController(MaquinaService service, DisponibilidadRetornoService disponibilidad) {
         this.service = service;
+        this.disponibilidad = disponibilidad;
+    }
+
+    @GetMapping("/disponibilidad-retorno")
+    public PagedModel<DisponibilidadRetornoResponseDto> disponibilidad(@PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(disponibilidad.listar(pageable));
+    }
+
+    @GetMapping("/{id}/disponibilidad-retorno/historial")
+    public PagedModel<HistorialDisponibilidadRetornoResponseDto> historialDisponibilidad(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(disponibilidad.historial(id, pageable));
     }
 
     @GetMapping
