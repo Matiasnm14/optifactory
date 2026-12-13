@@ -4,6 +4,8 @@ import edu.upb.optifacotry.repository.entity.SuspensionActividad;
 import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Set;
@@ -13,6 +15,15 @@ public interface SuspensionActividadRepository extends JpaRepository<SuspensionA
         JpaSpecificationExecutor<SuspensionActividad> {
 
     boolean existsByReporte_IdAndReanudadoEnIsNull(UUID reporteId);
+
+    @Query("""
+            select (count(s) > 0) from SuspensionActividad s
+            left join s.operacionOrden operacion left join operacion.orden orden
+            where (s.reanudadoEn is null or s.reanudadoPor is null) and (
+                (s.linea is null and s.operacionOrden is null and s.area.id = :areaId)
+                or s.linea.id = :lineaId or orden.linea.id = :lineaId)
+            """)
+    boolean existeSuspensionParaLinea(@Param("areaId") UUID areaId, @Param("lineaId") UUID lineaId);
 
     static Specification<SuspensionActividad> delReporte(UUID reporteId) {
         return (raiz, consulta, criterios) -> criterios.equal(raiz.get("reporte").get("id"), reporteId);
