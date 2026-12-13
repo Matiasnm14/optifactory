@@ -48,6 +48,14 @@
       </form>
       <dl id="approved-decision" hidden></dl>
       <p id="decision-message" role="status" aria-live="polite"></p>
+      <section id="application" aria-labelledby="application-title" hidden>
+        <h3 id="application-title">Aplicar alternativa aprobada</h3>
+        <label>Nuevo inicio, si hace falta <input type="datetime-local" id="application-start"></label>
+        <button type="button" id="preview-application">Verificar y ver cambios</button>
+        <div id="application-details"></div>
+        <button type="button" id="confirm-application" hidden>Confirmar aplicación</button>
+        <p id="application-status" role="status" aria-live="polite"></p>
+      </section>
     </section>
   </section>
 </main>

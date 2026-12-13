@@ -10,6 +10,8 @@ let revision = 0;
 let comparacionVisible;
 const decisionForm = el('decision-form');
 const decisionButton = decisionForm.querySelector('button');
+let vistaAplicacion;
+let revisionAplicacion = 0;
 
 function notice(message, error = false) {
   const node = el('notice');
@@ -37,6 +39,7 @@ async function request(url, data) {
       404: 'El recurso solicitado no está disponible en el área de la orden.',
     })[response.status] || 'No se completó la consulta (' + response.status + ').');
     error.status = response.status;
+    error.result = result;
     throw error;
   }
   return result;
@@ -59,6 +62,7 @@ function cambiarInterrupcion() {
   el('affected').replaceChildren();
   el('approved-decision').replaceChildren();
   el('approved-decision').hidden = true;
+  reiniciarAplicacion();
   el('decision-message').textContent = '';
   decisionForm.hidden = true;
   decisionForm.reset();
@@ -163,6 +167,57 @@ function list(parent, title, values) {
   parent.append(label, items);
 }
 
+function reiniciarAplicacion() {
+  ++revisionAplicacion;
+  vistaAplicacion = null;
+  el('application').hidden = true;
+  el('application-start').value = '';
+  el('application-start').disabled = false;
+  el('application-details').replaceChildren();
+  el('application-status').textContent = '';
+  el('preview-application').hidden = false;
+  el('preview-application').disabled = false;
+  el('confirm-application').hidden = true;
+}
+
+function mostrarResultadoAplicacion(resultado) {
+  if (!resultado) return;
+  const aplicado = resultado.estado === 'APLICADA';
+  el('preview-application').hidden = aplicado;
+  el('application-start').disabled = aplicado;
+  el('confirm-application').hidden = true;
+  el('application-status').textContent = aplicado
+    ? 'Aplicación registrada el ' + fecha(resultado.registradaEn) + '.'
+    : 'Aplicación pendiente. Vuelve a verificar las condiciones antes de confirmar.';
+  const detalle = el('application-details');
+  detalle.replaceChildren();
+  list(detalle, 'Resultado de los cambios', resultado.cambios.map(c =>
+    ({PROGRAMACION: 'Programación', RECURSOS: 'Recursos'}[c.entidad] || c.entidad) +
+    ' · ' + (c.estado === 'REALIZADO' ? 'Realizado' : 'Pendiente') + (c.motivo ? ' · ' + c.motivo : '')));
+  if (!aplicado) mostrarCondiciones(detalle, resultado);
+  if (aplicado) {
+    const hecho = resultado.cambios.find(c => c.entidad === 'PROGRAMACION')?.realizado;
+    if (hecho) mostrarProgramacion(detalle, 'Programación aplicada', hecho);
+  }
+}
+
+function mostrarCondiciones(detalle, vista) {
+  for (const [titulo, condicion] of Object.entries({
+    Restricciones: vista.restricciones, 'Datos sin verificar': vista.datosNoVerificables, Avisos: vista.avisos,
+  })) {
+    const valores = Object.values(condicion || {});
+    if (valores.length) list(detalle, titulo, valores);
+  }
+}
+
+function mostrarProgramacion(detalle, titulo, horario) {
+  list(detalle, titulo, [
+    'Línea: ' + (horario.linea || horario.lineaId || 'Sin verificar'),
+    'Inicio: ' + fecha(horario.inicio),
+    'Fin: ' + fecha(horario.fin),
+  ]);
+}
+
 function renderDecision(result) {
   const decision = result.decision;
   const summary = el('approved-decision');
@@ -176,6 +231,13 @@ function renderDecision(result) {
       Justificación: decision.justificacion,
       Responsable: decision.nombreResponsable || decision.aprobadoPor,
       Fecha: fecha(decision.aprobadoEn),
+    });
+    el('application').hidden = false;
+    const version = ++revisionAplicacion;
+    request(base + '/' + result.id + '/aplicacion').then(resultado => {
+      if (comparacionVisible === result && version === revisionAplicacion) mostrarResultadoAplicacion(resultado);
+    }).catch(error => {
+      if (comparacionVisible === result && version === revisionAplicacion) el('application-status').textContent = error.message;
     });
     return;
   }
@@ -267,6 +329,82 @@ decisionForm.addEventListener('submit', async event => {
     }
   } finally {
     if (comparacionVisible === actual) decisionButton.disabled = decisionForm.hidden;
+  }
+});
+
+el('application-start').addEventListener('input', () => {
+  if (el('preview-application').disabled) return;
+  vistaAplicacion = null;
+  el('confirm-application').hidden = true;
+  el('application-details').replaceChildren();
+  el('application-status').textContent = '';
+});
+
+el('preview-application').addEventListener('click', async () => {
+  const actual = comparacionVisible;
+  if (!actual?.decision) return;
+  const version = ++revisionAplicacion;
+  vistaAplicacion = null;
+  const boton = el('preview-application');
+  boton.disabled = true;
+  el('application-start').disabled = true;
+  el('confirm-application').hidden = true;
+  el('application-status').textContent = '';
+  const detalle = el('application-details');
+  detalle.replaceChildren();
+  try {
+    const inicio = el('application-start').value;
+    const inicioSolicitado = inicio ? new Date(inicio).toISOString() : null;
+    const parametros = inicioSolicitado ? '?' + new URLSearchParams({inicioSolicitado}) : '';
+    const vista = await request(base + '/' + actual.id + '/aplicacion/previsualizacion' + parametros);
+    if (comparacionVisible !== actual || version !== revisionAplicacion) return;
+    vistaAplicacion = {...vista, inicioSolicitado};
+    mostrarProgramacion(detalle, 'Programación vigente', vista.anterior);
+    mostrarProgramacion(detalle, 'Programación propuesta', vista.propuesta);
+    list(detalle, 'Comparación aprobada', [
+      'Inicio estimado: ' + fecha(vista.inicioAprobado), 'Fin estimado: ' + fecha(vista.finAprobado),
+      'Cantidad pendiente al aprobar: ' + (vista.pendienteAprobado ?? 'Sin verificar'),
+      'Cantidad pendiente actual: ' + (vista.pendienteActual ?? 'Sin verificar'),
+    ]);
+    if (vista.maquinas.length) list(detalle, 'Máquinas disponibles por operación', vista.maquinas.map(m =>
+      m.operacionId + ' · ' + (m.disponibles.join(', ') || 'Sin máquinas habilitadas')));
+    if (vista.materiales.length) list(detalle, 'Reservas verificadas', vista.materiales.map(m =>
+      m.nombre + ' · ' + m.cubierta + ' de ' + m.requerida + ' ' + m.unidad));
+    mostrarCondiciones(detalle, vista);
+    el('confirm-application').disabled = false;
+    el('confirm-application').hidden = !vista.confirmacion;
+    el('application-status').textContent = vista.confirmacion ? '' : 'La verificación impide aplicar esta alternativa.';
+  } catch (error) {
+    if (comparacionVisible === actual && version === revisionAplicacion) el('application-status').textContent = error.message;
+  } finally {
+    if (comparacionVisible === actual && version === revisionAplicacion) {
+      boton.disabled = false;
+      el('application-start').disabled = false;
+    }
+  }
+});
+
+el('confirm-application').addEventListener('click', async () => {
+  const actual = comparacionVisible;
+  if (!actual?.decision || !vistaAplicacion?.confirmacion || el('confirm-application').disabled) return;
+  const version = ++revisionAplicacion;
+  const {confirmacion, inicioSolicitado} = vistaAplicacion;
+  vistaAplicacion = null;
+  el('confirm-application').hidden = true;
+  el('preview-application').disabled = true;
+  el('application-start').disabled = true;
+  try {
+    const resultado = await request(base + '/' + actual.id + '/aplicacion', {confirmacion, inicioSolicitado});
+    if (comparacionVisible === actual && version === revisionAplicacion) mostrarResultadoAplicacion(resultado);
+  } catch (error) {
+    if (comparacionVisible !== actual || version !== revisionAplicacion) return;
+    if (error.result?.cambios) mostrarResultadoAplicacion(error.result);
+    else el('application-status').textContent = error.message;
+  } finally {
+    if (comparacionVisible === actual && version === revisionAplicacion) {
+      el('preview-application').disabled = false;
+      el('application-start').disabled = el('preview-application').hidden;
+    }
   }
 });
 

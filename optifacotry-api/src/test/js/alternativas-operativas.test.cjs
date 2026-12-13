@@ -117,3 +117,51 @@ test('la comparación histórica sigue visible, con el motivo y la aprobación o
   assert.equal(el('decision-form').hidden, true);
   assert.equal(el('decision-message').textContent, detail);
 });
+
+function aprobada() {
+  return {...comparacion(), decision: {alternativaId: 'esperar', justificacion: 'Motivo', aprobadoPor: 'Supervisor'}};
+}
+
+function vistaAplicacion() {
+  return {
+    anterior: {linea: 'Original'}, propuesta: {linea: 'Destino'},
+    maquinas: [], materiales: [], restricciones: {}, datosNoVerificables: {}, avisos: {},
+    confirmacion: 'a'.repeat(64),
+  };
+}
+
+test('solo confirma tras mostrar una propuesta vigente para la decisión aprobada', async () => {
+  const { el, requests, responder } = pagina();
+  await responder('/comparacion', 200, aprobada());
+  await responder('/aplicacion', 204);
+  await el('confirm-application').listeners.click();
+  assert.equal(requests.some(r => r.options.method === 'POST'), false);
+
+  const vista = el('preview-application').listeners.click();
+  await responder('/previsualizacion', 200, vistaAplicacion());
+  await vista;
+  assert.equal(el('confirm-application').hidden, false);
+  const confirmar = el('confirm-application').listeners.click();
+  await responder('/csrf', 200, {headerName: 'X-CSRF', token: 'token'});
+  const post = requests.find(r => r.options.method === 'POST');
+  assert.ok(post.url.endsWith('/' + id + '/aplicacion'));
+  assert.equal(JSON.parse(post.options.body).confirmacion, 'a'.repeat(64));
+  await responder('/aplicacion', 200, {estado: 'APLICADA', cambios: []});
+  await confirmar;
+  assert.equal(el('confirm-application').hidden, true);
+  assert.equal(el('preview-application').hidden, true);
+});
+
+test('una vista previa tardía no habilita la confirmación de otra interrupción', async () => {
+  const { el, responder } = pagina();
+  await responder('/comparacion', 200, aprobada());
+  await responder('/aplicacion', 204);
+  const vista = el('preview-application').listeners.click();
+  const parada = el('comparison').elements.namedItem('parada');
+  parada.value = nuevaParada;
+  parada.listeners.input();
+  await responder('/previsualizacion', 200, vistaAplicacion());
+  await vista;
+  assert.equal(el('application').hidden, true);
+  assert.equal(el('confirm-application').hidden, true);
+});
