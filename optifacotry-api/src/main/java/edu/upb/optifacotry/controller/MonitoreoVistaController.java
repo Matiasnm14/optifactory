@@ -29,4 +29,9 @@ public class MonitoreoVistaController {
     public String ordenesProduccion() {
         return "forward:/ordenes-produccion/index.html";
     }
+
+    @GetMapping({"/ordenes-produccion/{id:[0-9a-fA-F-]+}", "/ordenes-produccion/{id:[0-9a-fA-F-]+}/"})
+    public String detalleOrdenProduccion() {
+        return "forward:/ordenes-produccion/detalle.html";
+    }
 }

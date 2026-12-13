@@ -1,3 +1,5 @@
+import {codigoDe, conContexto, datosDe, esUuid, filtrosDe, paginaDe, rutaListado} from './comun.js';
+
 const porId = id => document.getElementById(id);
 const listado = porId('listado');
 const aviso = porId('aviso');
@@ -8,43 +10,26 @@ const anterior = porId('anterior');
 const siguiente = porId('siguiente');
 const reintentar = porId('reintentar');
 const formulario = porId('consulta');
-const numero = new Intl.NumberFormat('es-BO', {maximumFractionDigits: 20});
+const contextoInicial = new URLSearchParams(window.location.search);
 let paginaActual = null;
 let paginaSolicitada = 0;
-let criteriosActivos = new URLSearchParams();
+let criteriosActivos = filtrosDe(contextoInicial);
 let solicitudActiva;
-
-function etiqueta(valor, respaldo) {
-  if (!valor) return respaldo;
-  const texto = valor.replaceAll('_', ' ').toLocaleLowerCase('es-BO');
-  return texto[0].toLocaleUpperCase('es-BO') + texto.slice(1);
-}
-
-function fechaCalendario(valor) {
-  if (!valor) return 'Sin fecha';
-  const [anio, mes, dia] = valor.split('-');
-  return `${dia}/${mes}/${anio}`;
-}
 
 function fila(orden) {
   const renglon = document.createElement('tr');
   const identificador = document.createElement('th');
   identificador.scope = 'row';
-  identificador.textContent = orden.codigo || orden.id;
+  const enlace = document.createElement('a');
+  enlace.href = conContexto(rutaListado + encodeURIComponent(orden.id), criteriosActivos, paginaActual.number);
+  enlace.textContent = codigoDe(orden);
+  identificador.append(enlace);
   renglon.append(identificador);
 
-  const celdas = [
-    [orden.productoNombre || 'Sin producto'],
-    [orden.cantidadObjetivo == null ? 'Sin cantidad' : numero.format(orden.cantidadObjetivo), 'cantidad'],
-    [etiqueta(orden.estado, 'Sin estado')],
-    [etiqueta(orden.prioridad, 'Sin prioridad')],
-    [orden.lineaNombre || (orden.lineaId ? 'Sin nombre disponible' : 'Sin asignar')],
-    [fechaCalendario(orden.fechaObjetivo)],
-  ];
-  for (const [contenido, clase] of celdas) {
+  for (const [campo, contenido] of datosDe(orden)) {
     const celda = document.createElement('td');
     celda.textContent = contenido;
-    if (clase) celda.className = clase;
+    if (campo === 'Cantidad objetivo') celda.className = 'cantidad';
     renglon.append(celda);
   }
   return renglon;
@@ -100,6 +85,7 @@ async function cargar(pagina) {
     const resultado = await respuesta.json();
     if (solicitud.signal.aborted) return;
     paginaActual = resultado.page;
+    history.replaceState(null, '', conContexto(rutaListado, criteriosActivos, paginaActual.number));
     filas.replaceChildren(...resultado.content.map(fila));
     const vacia = resultado.content.length === 0;
     tabla.hidden = vacia;
@@ -127,10 +113,7 @@ async function cargar(pagina) {
 }
 
 function aplicarCriterios() {
-  criteriosActivos = new URLSearchParams();
-  for (const [nombre, valor] of new FormData(formulario)) {
-    if (valor.trim()) criteriosActivos.set(nombre, valor.trim());
-  }
+  criteriosActivos = filtrosDe(new FormData(formulario));
   descartarResultados();
   cargar(0);
 }
@@ -140,6 +123,13 @@ function prepararCatalogo(recurso, etiquetaPlural) {
   const boton = porId(`mas-${recurso}`);
   const estado = porId(`estado-${recurso}`);
   let pagina = 0;
+
+  function agregarOpcion(item) {
+    const nombre = item.codigo ? `${item.nombre} · ${item.codigo}` : item.nombre;
+    const existente = Array.from(selector.options).find(opcion => opcion.value === item.id);
+    if (existente) existente.text = nombre;
+    else selector.add(new Option(nombre, item.id));
+  }
 
   async function cargarOpciones() {
     boton.disabled = true;
@@ -151,9 +141,7 @@ function prepararCatalogo(recurso, etiquetaPlural) {
       });
       if (!respuesta.ok) throw new Error();
       const resultado = await respuesta.json();
-      for (const item of resultado.content) {
-        selector.add(new Option(item.codigo ? `${item.nombre} · ${item.codigo}` : item.nombre, item.id));
-      }
+      resultado.content.forEach(agregarOpcion);
       pagina = resultado.page.number + 1;
       estado.hidden = true;
       boton.textContent = `Cargar más ${etiquetaPlural}`;
@@ -167,7 +155,24 @@ function prepararCatalogo(recurso, etiquetaPlural) {
     }
   }
 
+  async function resolverFiltroInicial() {
+    const id = criteriosActivos.get(selector.name);
+    if (!id) return;
+    selector.add(new Option('Selección anterior', id));
+    selector.value = id;
+    if (!esUuid(id)) return;
+    try {
+      const respuesta = await fetch(`/api/v1/${recurso}/${encodeURIComponent(id)}`, {
+        headers: {Accept: 'application/json'},
+      });
+      if (respuesta.ok) agregarOpcion(await respuesta.json());
+    } catch {
+      // La opción sigue seleccionada y puede resolverse al cargar su página del catálogo.
+    }
+  }
+
   boton.addEventListener('click', cargarOpciones);
+  resolverFiltroInicial();
   cargarOpciones();
 }
 
@@ -182,6 +187,10 @@ porId('limpiar').addEventListener('click', () => {
 anterior.addEventListener('click', () => cargar(paginaActual.number - 1));
 siguiente.addEventListener('click', () => cargar(paginaActual.number + 1));
 reintentar.addEventListener('click', () => cargar(paginaSolicitada));
+for (const [nombre, valor] of criteriosActivos) {
+  const campo = formulario.elements.namedItem(nombre);
+  if (campo && nombre !== 'productoId' && nombre !== 'lineaId') campo.value = valor;
+}
 prepararCatalogo('productos', 'productos');
 prepararCatalogo('lineas', 'líneas');
-cargar(0);
+cargar(paginaDe(contextoInicial));

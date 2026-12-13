@@ -9,7 +9,7 @@ El supervisor usa el listado para reconocer cada orden, revisar su situación y 
 | `OP-000123` | Botella de 500 ml | 1000 | Programada | Alta | Línea 2 | 18/12/2026 |
 | `OP-000124` | Tapa rosca | 2000 | Borrador | Sin prioridad | Sin asignar | Sin fecha |
 
-El código visible funciona como enlace al detalle cuando se implemente la #195. La navegación usa el UUID de la orden. En pantallas estrechas, la tabla admite desplazamiento horizontal y conserva encabezados para cada columna. Los estados siempre tienen una etiqueta de texto.
+El código visible funciona como enlace al detalle y la navegación usa el UUID de la orden. En pantallas estrechas, la tabla admite desplazamiento horizontal y conserva encabezados para cada columna. Los estados siempre tienen una etiqueta de texto.
 
 La paginación usa los metadatos de la API. Durante la carga se indica que la consulta está en curso. Un listado vacío muestra «No hay órdenes para mostrar». Una búsqueda válida sin coincidencias ofrece modificar o limpiar los criterios. Ante un fallo de conexión o del servidor, se puede reintentar la última página solicitada.
 
@@ -33,4 +33,8 @@ La paginación usa los metadatos de la API. Durante la carga se indica que la co
 - `estado`, `productoId`, `lineaId` y `prioridad` filtran por coincidencia exacta. El producto abarca todas sus versiones. El rango `fechaObjetivoDesde` y `fechaObjetivoHasta` usa fechas `AAAA-MM-DD` con límites inclusivos y admite cualquiera de los dos límites por separado. Todos los filtros se combinan con `AND`. [#194](https://github.com/Matiasnm14/optifactory/issues/194)
 - La vista ordena por código con desempate por UUID. Buscar o limpiar vuelve a la primera página. Cambiar de página conserva la consulta aplicada, incluso si el usuario cambió alguna entrada del formulario antes de presionar **Buscar**.
 
-La navegación al detalle y sus comprobaciones específicas corresponden a la [#195](https://github.com/Matiasnm14/optifactory/issues/195).
+## Acceso al detalle
+
+La vista `/ordenes-produccion/{id}` muestra los datos básicos de una orden con `GET /api/v1/ordenes-produccion/{id}`. El endpoint exige `OPERACION` o `SUPERVISION_PRODUCCION` y verifica el área antes de devolver los datos. Una orden inexistente o fuera del alcance del usuario recibe el mismo `404`. [#195](https://github.com/Matiasnm14/optifactory/issues/195)
+
+El enlace **Volver al listado** recupera los filtros aplicados y la página mediante parámetros del enlace. El historial, los recursos, las incidencias y los resultados acumulados corresponden a la [HU-30](https://github.com/Matiasnm14/optifactory/issues/196).

@@ -64,6 +64,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -3937,6 +3938,42 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
 		mvc.perform(get("/api/v1/lineas/{id}", libre).with(responsable))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+	}
+
+	@Test
+	void permiteAbrirElDetalleSoloConUnRolYUnAreaAutorizados() throws Exception {
+		String area = altaArea("Área del detalle de órdenes");
+		String otraArea = altaArea("Área ajena al detalle de órdenes");
+		var supervisor = usuarioDeArea("supervisor-detalle-ordenes", area, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-detalle-ordenes", area, "OPERACION");
+		var ajeno = usuarioDeArea("operador-detalle-ajeno", otraArea, "OPERACION");
+		var personal = usuarioDeArea("personal-detalle-ordenes", area, "PERSONAL");
+		var orden = altaComo("ordenes-produccion", datosAltaOrden(area, altaVersionParaOrden(true)), supervisor);
+		String id = orden.path("id").asText();
+		String detalle = "/api/v1/ordenes-produccion/{id}";
+		String listado = "/api/v1/ordenes-produccion";
+
+		for (var autorizado : List.of(supervisor, operador)) {
+			mvc.perform(get(listado).with(autorizado))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(id));
+			mvc.perform(get(detalle, id).with(autorizado))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.codigo").value(orden.path("codigo").asText()))
+					.andExpect(jsonPath("$.productoNombre").value("Producto de orden de prueba"));
+		}
+		mvc.perform(get(listado).with(ajeno))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(detalle, id).with(ajeno))
+				.andExpect(status().isNotFound());
+		mvc.perform(get(detalle, UUID.randomUUID()).with(supervisor))
+				.andExpect(status().isNotFound());
+		mvc.perform(get(detalle, id).with(personal)).andExpect(status().isForbidden());
+		mvc.perform(get(detalle, id)).andExpect(status().isUnauthorized());
+
+		mvc.perform(get("/ordenes-produccion/{id}", id).with(operador))
+				.andExpect(status().isOk()).andExpect(forwardedUrl("/ordenes-produccion/detalle.html"));
+		mvc.perform(get("/ordenes-produccion/detalle.js").with(operador))
+				.andExpect(status().isOk()).andExpect(content().string(containsString("function mostrarOrden")));
 	}
 
 	@Test

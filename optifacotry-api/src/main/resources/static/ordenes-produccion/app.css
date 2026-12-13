@@ -10,6 +10,11 @@ header a { color: white; font-weight: 750; text-decoration: none; }
 main { max-width: 72rem; margin: 2.5rem auto; padding: 0 1rem; }
 h1 { margin: 0 0 1.25rem; font-size: clamp(1.6rem, 4vw, 2.4rem); }
 .panel { background: #fff; border: 1px solid #c9d9d6; border-radius: .75rem; }
+.tabla a, .volver { color: #16574d; text-underline-offset: .2em; }
+.volver { display: inline-block; margin-bottom: .6rem; }
+.datos-orden { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1rem; margin: 0; padding: 1rem; }
+.datos-orden dt { color: #405c58; font-size: .875rem; font-weight: 650; }
+.datos-orden dd { margin: .3rem 0 0; overflow-wrap: anywhere; }
 .filtros { margin-bottom: 1rem; padding: 1rem; }
 .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; margin-bottom: .9rem; }
 .campos label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 650; }
