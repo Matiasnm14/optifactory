@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
@@ -19,6 +20,7 @@ import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -48,8 +50,9 @@ public class OrdenProduccionController {
     }
 
     @GetMapping
-    public PagedModel<OrdenProduccionResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        return new PagedModel<>(service.findAll(pageable));
+    public PagedModel<OrdenProduccionResponseDto> findAll(@ModelAttribute ConsultaOrdenProduccionRequestDto consulta,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.findAll(consulta, pageable));
     }
 
     @GetMapping("/{id}")

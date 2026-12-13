@@ -41,6 +41,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -3936,6 +3937,83 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
 		mvc.perform(get("/api/v1/lineas/{id}", libre).with(responsable))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+	}
+
+	@Test
+	void buscaUnaOrdenPorCodigoExactoOUuidDentroDelArea() throws Exception {
+		String area = altaArea("Área de búsqueda de órdenes");
+		String otraArea = altaArea("Área fuera de la búsqueda de órdenes");
+		var supervisor = usuarioDeArea("supervisor-busqueda-ordenes", area, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-busqueda-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		var orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		String codigo = orden.path("codigo").asText();
+		String id = orden.path("id").asText();
+		String ruta = "/api/v1/ordenes-produccion";
+		for (String identificador : List.of(" " + codigo.toLowerCase(Locale.ROOT) + " ", id)) {
+			mvc.perform(get(ruta).with(supervisor).param("identificador", identificador))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(1))
+					.andExpect(jsonPath("$.content[0].id").value(id));
+			mvc.perform(get(ruta).with(ajeno).param("identificador", identificador))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.content").isEmpty())
+					.andExpect(jsonPath("$.page.totalElements").value(0));
+		}
+		for (String identificador : List.of(codigo.substring(0, codigo.length() - 1), UUID.randomUUID().toString())) {
+			mvc.perform(get(ruta).with(supervisor).param("identificador", identificador))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		}
+	}
+
+	@Test
+	void combinaLosFiltrosAntesDePaginarYAplicaLosLimitesDeFecha() throws Exception {
+		String area = altaArea("Área de filtros de órdenes");
+		String otraArea = altaArea("Área ajena de filtros de órdenes");
+		var supervisor = usuarioDeArea("supervisor-filtros-ordenes", area, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-filtros-ordenes", area, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea para filtros","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		String otraVersion = altaVersionParaOrden(true);
+		UUID producto = jdbc.queryForObject("SELECT producto_id FROM versiones_producto WHERE id = ?",
+				UUID.class, UUID.fromString(version));
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, version_id, linea_id, estado, prioridad, fecha_objetivo)
+				VALUES (?, ?, ?::uuid, ?::uuid, ?::uuid, ?, ?, ?::date)
+				""";
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-01", area, version, linea, "BORRADOR", "Urgente", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-02", area, version, linea, "BORRADOR", "URGENTE", "2026-12-16");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-03", area, version, linea, "BORRADOR", "URGENTE", "2026-12-14");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-04", area, version, linea, "BORRADOR", "URGENTE", "2026-12-17");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-05", area, version, linea, "PROGRAMADA", "URGENTE", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-06", area, version, null, "BORRADOR", "URGENTE", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-07", area, otraVersion, linea, "BORRADOR", "URGENTE", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-08", area, version, linea, "BORRADOR", "Normal", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-09", otraArea, version, null, "BORRADOR", "URGENTE", "2026-12-15");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		for (int pagina = 0; pagina < 2; pagina++) {
+			mvc.perform(get(ruta).with(supervisor).param("estado", "borrador")
+						.param("productoId", producto.toString()).param("lineaId", linea).param("prioridad", " urgente ")
+						.param("fechaObjetivoDesde", "2026-12-15").param("fechaObjetivoHasta", "2026-12-16")
+						.param("sort", "codigo").param("page", Integer.toString(pagina)).param("size", "1"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(2))
+					.andExpect(jsonPath("$.page.totalPages").value(2))
+					.andExpect(jsonPath("$.content[0].codigo").value("FILTRO-0" + (pagina + 1)));
+		}
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "FILTRO-01")
+					.param("fechaObjetivoHasta", "2026-12-14"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("fechaObjetivoDesde", "2026-12-16")
+					.param("fechaObjetivoHasta", "2026-12-15"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").isNotEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("fechaObjetivoDesde", "2026-02-30"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta).with(supervisor).param("productoId", "sin-uuid"))
+				.andExpect(status().isBadRequest());
 	}
 
 	@Test

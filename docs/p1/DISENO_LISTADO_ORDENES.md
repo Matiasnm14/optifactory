@@ -11,7 +11,7 @@ El supervisor usa el listado para reconocer cada orden, revisar su situación y 
 
 El código visible funciona como enlace al detalle cuando se implemente la #195. La navegación usa el UUID de la orden. En pantallas estrechas, la tabla admite desplazamiento horizontal y conserva encabezados para cada columna. Los estados siempre tienen una etiqueta de texto.
 
-La paginación usa los metadatos de la API y se mantiene visible cuando hay resultados. Durante la carga se indica que la consulta está en curso. Una página sin órdenes autorizadas muestra «No hay órdenes para mostrar». Un error de consulta muestra un mensaje y permite reintentar. Cuando se añadan búsqueda y filtros, una consulta válida sin coincidencias ofrece modificar o limpiar los criterios.
+La paginación usa los metadatos de la API. Durante la carga se indica que la consulta está en curso. Un listado vacío muestra «No hay órdenes para mostrar». Una búsqueda válida sin coincidencias ofrece modificar o limpiar los criterios. Ante un fallo de conexión o del servidor, se puede reintentar la última página solicitada.
 
 ## Datos para implementar la vista
 
@@ -27,8 +27,10 @@ La paginación usa los metadatos de la API y se mantiene visible cuando hay resu
 
 `GET /api/v1/ordenes-produccion` devuelve una página de órdenes acotada a las áreas del usuario. Cada fila incluye `productoNombre` y `lineaNombre` junto con los identificadores existentes. La consulta paginada carga el catálogo y la línea en el servidor. La vista provisional está disponible en `/ordenes-produccion/`.
 
-## Continuación
+## Búsqueda y filtros
 
-- [#193](https://github.com/Matiasnm14/optifactory/issues/193) incorpora la búsqueda por identificador.
-- [#194](https://github.com/Matiasnm14/optifactory/issues/194) incorpora los filtros combinables y la acción para limpiarlos.
-- [#195](https://github.com/Matiasnm14/optifactory/issues/195) incorpora la navegación al detalle y verifica que listado y detalle respeten el alcance por área.
+- `identificador` busca un UUID completo de orden o un código exacto. Ignora espacios en los extremos y diferencias de mayúsculas. La respuesta paginada queda vacía cuando la orden no existe o el usuario carece de acceso. [#193](https://github.com/Matiasnm14/optifactory/issues/193)
+- `estado`, `productoId`, `lineaId` y `prioridad` filtran por coincidencia exacta. El producto abarca todas sus versiones. El rango `fechaObjetivoDesde` y `fechaObjetivoHasta` usa fechas `AAAA-MM-DD` con límites inclusivos y admite cualquiera de los dos límites por separado. Todos los filtros se combinan con `AND`. [#194](https://github.com/Matiasnm14/optifactory/issues/194)
+- La vista ordena por código con desempate por UUID. Buscar o limpiar vuelve a la primera página. Cambiar de página conserva la consulta aplicada, incluso si el usuario cambió alguna entrada del formulario antes de presionar **Buscar**.
+
+La navegación al detalle y sus comprobaciones específicas corresponden a la [#195](https://github.com/Matiasnm14/optifactory/issues/195).

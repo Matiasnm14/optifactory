@@ -7,9 +7,12 @@ const paginacion = porId('paginacion');
 const anterior = porId('anterior');
 const siguiente = porId('siguiente');
 const reintentar = porId('reintentar');
+const formulario = porId('consulta');
 const numero = new Intl.NumberFormat('es-BO', {maximumFractionDigits: 20});
 let paginaActual = null;
 let paginaSolicitada = 0;
+let criteriosActivos = new URLSearchParams();
+let solicitudActiva;
 
 function etiqueta(valor, respaldo) {
   if (!valor) return respaldo;
@@ -53,7 +56,17 @@ function mostrarAviso(mensaje, error = false) {
   aviso.dataset.error = String(error);
 }
 
+function descartarResultados() {
+  paginaActual = null;
+  filas.replaceChildren();
+  tabla.hidden = true;
+  paginacion.hidden = true;
+}
+
 async function cargar(pagina) {
+  solicitudActiva?.abort();
+  const solicitud = new AbortController();
+  solicitudActiva = solicitud;
   paginaSolicitada = pagina;
   listado.setAttribute('aria-busy', 'true');
   mostrarAviso('Cargando órdenes…');
@@ -61,34 +74,114 @@ async function cargar(pagina) {
   anterior.disabled = true;
   siguiente.disabled = true;
 
+  const parametros = new URLSearchParams(criteriosActivos);
+  parametros.append('sort', 'codigo');
+  parametros.set('page', pagina);
   try {
-    const respuesta = await fetch(`/api/v1/ordenes-produccion?sort=codigo&sort=id&page=${pagina}`, {
+    const respuesta = await fetch(`/api/v1/ordenes-produccion?${parametros}`, {
       headers: {Accept: 'application/json'},
+      signal: solicitud.signal,
     });
-    if (respuesta.status === 401) throw new Error('Iniciá sesión para consultar las órdenes.');
-    if (respuesta.status === 403) throw new Error('Tu cuenta no tiene permiso para consultar las órdenes.');
-    if (!respuesta.ok) throw new Error('No se pudieron cargar las órdenes.');
+    if (solicitud.signal.aborted) return;
+    if (respuesta.status === 401 || respuesta.status === 403) descartarResultados();
+    if (!respuesta.ok) {
+      const problema = respuesta.status === 400 ? await respuesta.json().catch(() => null) : null;
+      const mensaje = {
+        400: problema?.detail || 'Revisá los criterios de búsqueda.',
+        401: 'Iniciá sesión para consultar las órdenes.',
+        403: 'Tu cuenta no tiene permiso para consultar las órdenes.',
+      }[respuesta.status];
+      if (!solicitud.signal.aborted) {
+        mostrarAviso(mensaje || 'No se pudieron cargar las órdenes.', true);
+        reintentar.hidden = respuesta.status < 500;
+      }
+      return;
+    }
     const resultado = await respuesta.json();
+    if (solicitud.signal.aborted) return;
     paginaActual = resultado.page;
     filas.replaceChildren(...resultado.content.map(fila));
     const vacia = resultado.content.length === 0;
     tabla.hidden = vacia;
-    mostrarAviso(vacia ? (paginaActual.totalElements ? 'Esta página ya no tiene órdenes.' : 'No hay órdenes para mostrar.') : '');
+    if (vacia && paginaActual.totalElements === 0) {
+      mostrarAviso(criteriosActivos.size ? 'No se encontraron órdenes. Podés modificar o limpiar la búsqueda.' : 'No hay órdenes para mostrar.');
+    } else {
+      mostrarAviso(vacia ? 'Esta página ya no tiene órdenes.' : '');
+    }
     paginacion.hidden = paginaActual.number === 0 && paginaActual.totalPages <= 1;
     porId('pagina').textContent = paginaActual.number < paginaActual.totalPages
       ? `Página ${paginaActual.number + 1} de ${paginaActual.totalPages}`
       : 'Página sin resultados';
-  } catch (error) {
-    mostrarAviso(error.message, true);
-    reintentar.hidden = false;
+  } catch {
+    if (!solicitud.signal.aborted) {
+      mostrarAviso('No se pudieron cargar las órdenes.', true);
+      reintentar.hidden = false;
+    }
   } finally {
-    listado.setAttribute('aria-busy', 'false');
-    anterior.disabled = !paginaActual || paginaActual.number === 0;
-    siguiente.disabled = !paginaActual || paginaActual.number + 1 >= paginaActual.totalPages;
+    if (solicitudActiva === solicitud) {
+      listado.setAttribute('aria-busy', 'false');
+      anterior.disabled = !paginaActual || paginaActual.number === 0;
+      siguiente.disabled = !paginaActual || paginaActual.number + 1 >= paginaActual.totalPages;
+    }
   }
 }
 
+function aplicarCriterios() {
+  criteriosActivos = new URLSearchParams();
+  for (const [nombre, valor] of new FormData(formulario)) {
+    if (valor.trim()) criteriosActivos.set(nombre, valor.trim());
+  }
+  descartarResultados();
+  cargar(0);
+}
+
+function prepararCatalogo(recurso, etiquetaPlural) {
+  const selector = porId(recurso);
+  const boton = porId(`mas-${recurso}`);
+  const estado = porId(`estado-${recurso}`);
+  let pagina = 0;
+
+  async function cargarOpciones() {
+    boton.disabled = true;
+    estado.hidden = false;
+    estado.textContent = `Cargando ${etiquetaPlural}…`;
+    try {
+      const respuesta = await fetch(`/api/v1/${recurso}?sort=nombre&sort=id&size=50&page=${pagina}`, {
+        headers: {Accept: 'application/json'},
+      });
+      if (!respuesta.ok) throw new Error();
+      const resultado = await respuesta.json();
+      for (const item of resultado.content) {
+        selector.add(new Option(item.codigo ? `${item.nombre} · ${item.codigo}` : item.nombre, item.id));
+      }
+      pagina = resultado.page.number + 1;
+      estado.hidden = true;
+      boton.textContent = `Cargar más ${etiquetaPlural}`;
+      boton.hidden = pagina >= resultado.page.totalPages;
+    } catch {
+      estado.textContent = `No se pudieron cargar ${etiquetaPlural}.`;
+      boton.textContent = `Reintentar carga de ${etiquetaPlural}`;
+      boton.hidden = false;
+    } finally {
+      boton.disabled = false;
+    }
+  }
+
+  boton.addEventListener('click', cargarOpciones);
+  cargarOpciones();
+}
+
+formulario.addEventListener('submit', evento => {
+  evento.preventDefault();
+  aplicarCriterios();
+});
+porId('limpiar').addEventListener('click', () => {
+  formulario.reset();
+  aplicarCriterios();
+});
 anterior.addEventListener('click', () => cargar(paginaActual.number - 1));
 siguiente.addEventListener('click', () => cargar(paginaActual.number + 1));
 reintentar.addEventListener('click', () => cargar(paginaSolicitada));
+prepararCatalogo('productos', 'productos');
+prepararCatalogo('lineas', 'líneas');
 cargar(0);

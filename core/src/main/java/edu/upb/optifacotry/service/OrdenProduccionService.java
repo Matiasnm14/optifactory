@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto.CampoProgramacion;
@@ -33,7 +34,9 @@ import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -91,9 +94,16 @@ public class OrdenProduccionService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<OrdenProduccionResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                OrdenProduccionRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<OrdenProduccionResponseDto> findAll(ConsultaOrdenProduccionRequestDto consulta, Pageable pageable) {
+        if (consulta.fechaObjetivoDesde() != null && consulta.fechaObjetivoHasta() != null
+                && consulta.fechaObjetivoDesde().isAfter(consulta.fechaObjetivoHasta())) {
+            throw new InvalidRequestException("La fecha objetivo desde debe ser anterior o igual a la fecha hasta.");
+        }
+        if (pageable.getSort().getOrderFor("id") == null) {
+            pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort().and(Sort.by("id")));
+        }
+        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
+        return repository.findAll(visibles.and(OrdenProduccionRepository.coincidenCon(consulta)), pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
