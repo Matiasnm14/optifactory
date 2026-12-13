@@ -80,6 +80,7 @@ public class RecepcionService {
     }
 
     Recepcion bloquearVisible(UUID id) {
+        buscar(id);
         var recepcion = entidades.bloquear(Recepcion.class, id);
         entidades.refrescar(recepcion);
         UUID area = entidades.id(recepcion.getArea());
@@ -129,6 +130,9 @@ public class RecepcionService {
         var recepcion = entidades.bloquear(Recepcion.class, id);
         UUID areaActual = entidades.id(recepcion.getArea());
         if (!areas.existsById(areaId)) throw new ResourceNotFoundException(areaId);
+        if (!areaId.equals(areaActual) && recepcion.getReferenciaCompra() != null && recepcion.getProveedor() != null) {
+            entidades.bloquear(Proveedor.class, entidades.id(recepcion.getProveedor()));
+        }
         if (detalles.existenIntervencionesHistoricas(id)) {
             throw new ConflictException("La recepción incluye un movimiento asociado a una intervención que requiere revisión.");
         }
@@ -145,6 +149,10 @@ public class RecepcionService {
         }
         if (areaActual != null && detalles.existsByRecepcion_IdAndClaveOperacionIsNotNull(id)) {
             throw new ConflictException("El área de una recepción con detalles nuevos queda fija.");
+        }
+        if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT recepcion_historica_compra_coherente(?, ?)", Boolean.class, id, areaId))) {
+            throw new ConflictException("La recepción histórica contradice los artículos, cantidades o referencias de la compra.");
         }
         var anterior = respuesta(recepcion);
         recepcion.setArea(entidades.referencia(Area.class, areaId));

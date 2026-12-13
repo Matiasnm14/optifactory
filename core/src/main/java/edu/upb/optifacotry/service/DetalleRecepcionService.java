@@ -121,8 +121,7 @@ public class DetalleRecepcionService {
         }
         if (compra) {
             var entregas = entregasDeCompra(recepcion, referenciaLinea);
-            if (entregas.stream().anyMatch(item -> !articulo.getId().equals(entidades.id(item.getArticulo()))
-                    || item.getCantidadEsperada() == null || esperada.compareTo(item.getCantidadEsperada()) != 0)) {
+            if (!lineaCoherente(entregas, articulo.getId(), esperada)) {
                 throw new ConflictException("El artículo y la cantidad esperada deben coincidir con las entregas anteriores.");
             }
             if (totalRecibido(entregas).add(request.cantidad()).compareTo(esperada) > 0 && observaciones == null) {
@@ -155,8 +154,14 @@ public class DetalleRecepcionService {
         }
         if (!entradas.isEmpty()) {
             var movimiento = entradas.getFirst();
-            if (!"ENTRADA".equals(movimiento.getTipo())) {
-                throw new ConflictException("El detalle histórico está vinculado a otro tipo de movimiento.");
+            if (!"ENTRADA".equals(movimiento.getTipo())
+                    || !Objects.equals(entidades.id(movimiento.getArticulo()), entidades.id(detalle.getArticulo()))
+                    || !Objects.equals(entidades.id(movimiento.getLote()), entidades.id(detalle.getLote()))
+                    || detalle.getCantidad() == null || detalle.getCantidad().signum() <= 0
+                    || !mismaCantidad(movimiento.getCantidad(), detalle.getCantidad())
+                    || movimiento.getOperacionOrden() != null || movimiento.getIntervencion() != null
+                    || movimiento.getMovimientoOrigen() != null || movimiento.getReproceso() != null) {
+                throw new ConflictException("La entrada histórica no coincide con el artículo, lote, cantidad o contexto del detalle.");
             }
             if (!almacenId.equals(entidades.id(movimiento.getAlmacen()))) {
                 throw new ConflictException("El detalle ya se contabilizó en otro almacén.");
@@ -216,6 +221,13 @@ public class DetalleRecepcionService {
                 entidades.id(recepcion.getArea()), entidades.id(recepcion.getProveedor()), recepcion.getReferenciaCompra(), linea);
     }
 
+    private boolean lineaCoherente(List<DetalleRecepcion> entregas, UUID articuloId, BigDecimal esperada) {
+        return articuloId != null && esperada != null && esperada.signum() > 0
+                && entregas.stream().allMatch(item -> articuloId.equals(entidades.id(item.getArticulo()))
+                        && mismaCantidad(esperada, item.getCantidadEsperada())
+                        && item.getCantidad() != null && item.getCantidad().signum() > 0);
+    }
+
     private BigDecimal totalRecibido(List<DetalleRecepcion> entregas) {
         return entregas.stream().map(DetalleRecepcion::getCantidad).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
@@ -224,8 +236,13 @@ public class DetalleRecepcionService {
         var total = detalle.getCantidad();
         BigDecimal pendiente = null;
         if (detalle.getReferenciaLineaCompra() != null && detalle.getCantidadEsperada() != null) {
-            total = totalRecibido(entregasDeCompra(detalle.getRecepcion(), detalle.getReferenciaLineaCompra()));
-            pendiente = detalle.getCantidadEsperada().subtract(total).max(BigDecimal.ZERO);
+            var entregas = entregasDeCompra(detalle.getRecepcion(), detalle.getReferenciaLineaCompra());
+            if (lineaCoherente(entregas, entidades.id(detalle.getArticulo()), detalle.getCantidadEsperada())) {
+                total = totalRecibido(entregas);
+                pendiente = detalle.getCantidadEsperada().subtract(total).max(BigDecimal.ZERO);
+            } else {
+                total = null;
+            }
         }
         return new DetalleRecepcionResponseDto(detalle.getId(), entidades.id(detalle.getRecepcion()),
                 entidades.id(detalle.getArticulo()), entidades.id(detalle.getLote()), detalle.getCantidad(),

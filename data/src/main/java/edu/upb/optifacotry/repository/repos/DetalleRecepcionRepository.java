@@ -54,7 +54,9 @@ public interface DetalleRecepcionRepository
     @Query(value = """
             SELECT d.* FROM detalles_recepcion d JOIN recepciones r ON r.id = d.recepcion_id
             WHERE r.area_id = :area AND r.proveedor_id = :proveedor
+              AND md5(clave_referencia_recepcion(r.referencia_compra)) = md5(clave_referencia_recepcion(:compra))
               AND clave_referencia_recepcion(r.referencia_compra) = clave_referencia_recepcion(:compra)
+              AND md5(clave_referencia_recepcion(d.referencia_linea_compra)) = md5(clave_referencia_recepcion(:linea))
               AND clave_referencia_recepcion(d.referencia_linea_compra) = clave_referencia_recepcion(:linea)
             """, nativeQuery = true)
     java.util.List<DetalleRecepcion> entregasDeCompra(UUID area, UUID proveedor, String compra, String linea);
