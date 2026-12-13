@@ -3,9 +3,12 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.RecepcionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.RecepcionResponseDto;
 import edu.upb.optifacotry.repository.entity.Area;
+import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.Proveedor;
 import edu.upb.optifacotry.repository.entity.Recepcion;
 import edu.upb.optifacotry.repository.entity.Usuario;
+import edu.upb.optifacotry.repository.repos.AreaRepository;
+import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
 import edu.upb.optifacotry.repository.repos.RecepcionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -18,6 +21,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.json.JsonMapper;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -26,11 +31,21 @@ public class RecepcionService {
     private final RecepcionRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final AreaRepository areas;
+    private final DetalleRecepcionRepository detalles;
+    private final AuditoriaCambioService auditoria;
+    private final JsonMapper json;
 
-    public RecepcionService(RecepcionRepository repository, PermisosService permisos, EntidadesJpa entidades) {
+    public RecepcionService(RecepcionRepository repository, PermisosService permisos, EntidadesJpa entidades,
+                            AreaRepository areas, DetalleRecepcionRepository detalles,
+                            AuditoriaCambioService auditoria, JsonMapper json) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.areas = areas;
+        this.detalles = detalles;
+        this.auditoria = auditoria;
+        this.json = json;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -72,6 +87,39 @@ public class RecepcionService {
         recepcion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         recepcion.setRecibidaEn(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         return respuesta(repository.saveAndFlush(recepcion));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN')")
+    @Transactional(readOnly = true)
+    public Page<RecepcionResponseDto> historicasSinArea(Pageable pageable) {
+        return repository.findAll((r, q, c) -> c.isNull(r.get("area")), pageable).map(this::respuesta);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN')")
+    @Transactional
+    public RecepcionResponseDto asignarAreaHistorica(UUID id, UUID areaId, String justificacion) {
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("ADMIN")) {
+            throw new ForbiddenOperationException("Se requiere el rol de Administración vigente.");
+        }
+        if (areaId == null) throw new InvalidRequestException("Indique el área histórica de la recepción.");
+        String motivo = TextoVisible.exigir(texto(justificacion), "justificación");
+        var recepcion = entidades.bloquear(Recepcion.class, id);
+        UUID areaActual = entidades.id(recepcion.getArea());
+        if (areaId.equals(areaActual)) return respuesta(recepcion);
+        if (areaActual != null) throw new ConflictException("La recepción ya tiene un área asignada.");
+        if (!areas.existsById(areaId)) throw new ResourceNotFoundException(areaId);
+        detalles.lotesDeRecepcion(id).forEach(loteId -> entidades.bloquear(Lote.class, loteId));
+        if (detalles.existeLoteConOtraArea(id, areaId)) {
+            throw new ConflictException("El área indicada contradice el ámbito de un lote de la recepción.");
+        }
+        var anterior = respuesta(recepcion);
+        recepcion.setArea(entidades.referencia(Area.class, areaId));
+        var resultado = respuesta(recepcion);
+        auditoria.agregarAuditoria("recepciones", id, "ASIGNAR_AREA_HISTORICA",
+                json.valueToTree(anterior), json.valueToTree(resultado), motivo,
+                entidades.referencia(Usuario.class, actor.usuarioId()));
+        return resultado;
     }
 
     static String texto(String valor) {

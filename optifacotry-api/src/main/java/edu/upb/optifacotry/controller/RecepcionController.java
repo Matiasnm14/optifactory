@@ -38,6 +38,19 @@ public class RecepcionController {
         return new PagedModel<>(service.findAll(pageable));
     }
 
+    @GetMapping("/historicas-sin-area")
+    public PagedModel<RecepcionResponseDto> historicasSinArea(
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.historicasSinArea(pageable));
+    }
+
+    @PutMapping("/{id}/area-historica")
+    public RecepcionResponseDto asignarAreaHistorica(@PathVariable UUID id, @RequestBody AreaHistorica datos) {
+        return service.asignarAreaHistorica(id, datos.areaId(), datos.justificacion());
+    }
+
+    public record AreaHistorica(UUID areaId, String justificacion) {}
+
     @GetMapping("/{id}")
     public RecepcionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);

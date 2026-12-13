@@ -4,15 +4,14 @@ import edu.upb.optifacotry.repository.dto.request.DetalleRecepcionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DetalleRecepcionResponseDto;
 import edu.upb.optifacotry.repository.entity.Almacen;
 import edu.upb.optifacotry.repository.entity.Articulo;
-import edu.upb.optifacotry.repository.entity.MovimientoInventario;
-import edu.upb.optifacotry.repository.entity.Usuario;
-import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.repository.entity.DetalleRecepcion;
 import edu.upb.optifacotry.repository.entity.Lote;
-import edu.upb.optifacotry.repository.entity.Recepcion;
-import java.util.Objects;
+import edu.upb.optifacotry.repository.entity.MovimientoInventario;
 import edu.upb.optifacotry.repository.entity.Proveedor;
+import edu.upb.optifacotry.repository.entity.Recepcion;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
+import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -25,6 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -93,6 +94,7 @@ public class DetalleRecepcionService {
             }
             return respuesta(detalle);
         }
+        if (observaciones != null) TextoVisible.exigir(observaciones, "observaciones");
         boolean compra = recepcion.getReferenciaCompra() != null;
         if (compra != (referenciaLinea != null) || compra != (esperada != null)) {
             throw new InvalidRequestException("Una compra requiere referencia de línea y cantidad esperada en cada detalle.");
@@ -202,13 +204,12 @@ public class DetalleRecepcionService {
         }
     }
 
-    private java.util.List<DetalleRecepcion> entregasDeCompra(edu.upb.optifacotry.repository.entity.Recepcion recepcion,
-                                                              String linea) {
+    private List<DetalleRecepcion> entregasDeCompra(Recepcion recepcion, String linea) {
         return repository.findByRecepcion_Area_IdAndRecepcion_Proveedor_IdAndRecepcion_ReferenciaCompraAndReferenciaLineaCompra(
                 entidades.id(recepcion.getArea()), entidades.id(recepcion.getProveedor()), recepcion.getReferenciaCompra(), linea);
     }
 
-    private BigDecimal totalRecibido(java.util.List<DetalleRecepcion> entregas) {
+    private BigDecimal totalRecibido(List<DetalleRecepcion> entregas) {
         return entregas.stream().map(DetalleRecepcion::getCantidad).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
