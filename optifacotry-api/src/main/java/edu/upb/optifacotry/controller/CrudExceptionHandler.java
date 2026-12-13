@@ -5,6 +5,7 @@ import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InspeccionNoAprobableException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.LineaCompartidaException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -41,6 +42,13 @@ public class CrudExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     ProblemDetail conflict(ConflictException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
+    @ExceptionHandler(LineaCompartidaException.class)
+    ProblemDetail lineaCompartida(LineaCompartidaException exception) {
+        var problema = conflict(exception);
+        problema.setProperty("codigo", "LINEA_COMPARTIDA_REQUIERE_CONFIRMACION");
+        return problema;
     }
 
     @ExceptionHandler(ForbiddenOperationException.class)

@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -4737,6 +4739,79 @@ class OptifacotryApplicationTests {
 		assertThat(eventos).extracting(e -> e.get("estado_nuevo")).containsExactly("EN_PRODUCCION", "PAUSADA", "EN_PRODUCCION");
 		assertThat(eventos).extracting(e -> e.get("motivo")).containsExactly(null, "Relevo y ajuste", null);
 		assertThat(eventos).allSatisfy(e -> assertThat(e.get("ocurrido_en")).isNotNull());
+	}
+
+	@Test
+	void solicitaConfirmacionAlIniciarOtraOrdenEnLaMismaLinea() throws Exception {
+		String linea = altaLineaPersonal("Línea compartida durante el inicio de órdenes");
+		String primera = guardarOrdenProgramada(linea);
+		String segunda = guardarOrdenProgramada(linea);
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		List<String> ordenes = List.of(primera, segunda);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var solicitudes = ordenes.stream().<Callable<MvcResult>>map(orden -> () -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarEjecucion(orden, "iniciar", 0, "", user("operador")).andReturn();
+			}).toList();
+			var resultados = ejecutor.invokeAll(solicitudes, 15, TimeUnit.SECONDS);
+			var respuestaPrimera = resultados.get(0).get().getResponse();
+			var respuestaSegunda = resultados.get(1).get().getResponse();
+			assertThat(List.of(respuestaPrimera.getStatus(), respuestaSegunda.getStatus())).containsExactlyInAnyOrder(200, 409);
+			boolean primeraInicio = respuestaPrimera.getStatus() == 200;
+			var respuestaAviso = primeraInicio ? respuestaSegunda : respuestaPrimera;
+			var problema = jsonMapper.readTree(respuestaAviso.getContentAsString(StandardCharsets.UTF_8));
+			assertThat(problema.path("codigo").asText()).isEqualTo("LINEA_COMPARTIDA_REQUIERE_CONFIRMACION");
+			assertThat(problema.path("detail").asText()).contains("Confirmá que la máquina que vas a usar esté libre.");
+			String esperando = primeraInicio ? segunda : primera;
+			String iniciada = primeraInicio ? primera : segunda;
+			mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion", esperando).with(user("operador")))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+					.andExpect(jsonPath("$.revisionEjecucion").value(0));
+			confirmarLineaCompartida(esperando, "iniciar", 0, user("operador")).andExpect(status().isOk())
+					.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+			String historial = "/api/v1/ordenes-produccion/{id}/ejecucion/historial";
+			mvc.perform(get(historial, esperando).with(user("operador"))).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(1))
+					.andExpect(jsonPath("$.content[0].detalle.lineaCompartidaConfirmada").value(true));
+			mvc.perform(get(historial, iniciada).with(user("operador"))).andExpect(status().isOk())
+					.andExpect(jsonPath("$.content[0].detalle").value(org.hamcrest.Matchers.nullValue()));
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE linea_id = ? AND estado = 'EN_PRODUCCION'",
+				Long.class, UUID.fromString(linea))).isEqualTo(2L);
+	}
+
+	@Test
+	void confirmaLineaCompartidaAlReanudarYRespetaLasSuspensiones() throws Exception {
+		String linea = altaLineaPersonal("Línea compartida durante una reanudación");
+		String enProduccion = guardarOrdenConLinea(linea, "EN_PRODUCCION");
+		String esperando = guardarOrdenConLinea(linea, "PAUSADA");
+		var operador = user("operador");
+		moverEjecucion(esperando, "reanudar", operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.codigo").value("LINEA_COMPARTIDA_REQUIERE_CONFIRMACION"));
+
+		var seguridad = usuarioDeArea("seguridad-linea-compartida", areaPruebas, "SEGURIDAD_INDUSTRIAL");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		String suspension = altaComo(ruta, datosSuspensionEjecucion("lineaId", linea), seguridad).path("id").asText();
+		confirmarLineaCompartida(esperando, "reanudar", 0, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("suspensión de seguridad")))
+				.andExpect(jsonPath("$.codigo").doesNotExist());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspension).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		confirmarLineaCompartida(esperando, "reanudar", 0, operador).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion/historial", esperando).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].detalle.lineaCompartidaConfirmada").value(true));
+
+		pausarEjecucion(enProduccion, "{\"motivo\":\"Máquina liberada\"}", operador).andExpect(status().isOk());
+		pausarEjecucion(esperando, "{\"motivo\":\"Fin del tramo\"}", operador).andExpect(status().isOk());
+		moverEjecucion(enProduccion, "reanudar", operador).andExpect(status().isOk());
+	}
+
+	private ResultActions confirmarLineaCompartida(String orden, String accion, long revision, RequestPostProcessor actor)
+			throws Exception {
+		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/" + accion, orden).with(actor).with(csrf())
+				.header("X-Revision-Ejecucion", Long.toString(revision)).header("X-Confirmar-Linea-Compartida", "true"));
 	}
 
 	@Test

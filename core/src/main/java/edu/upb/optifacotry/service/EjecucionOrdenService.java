@@ -10,10 +10,12 @@ import edu.upb.optifacotry.repository.repos.SuspensionActividadRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.LineaCompartidaException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -24,6 +26,7 @@ import java.util.UUID;
 @Service
 @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION')")
 public class EjecucionOrdenService {
+    private static final String EN_PRODUCCION = "EN_PRODUCCION";
     static final List<String> TIPOS_EVENTO = Arrays.stream(Accion.values()).map(Accion::name).toList();
 
     private final OrdenProduccionRepository ordenes;
@@ -47,8 +50,8 @@ public class EjecucionOrdenService {
     }
 
     @Transactional
-    public Transicion iniciar(UUID ordenId, long revisionEsperada) {
-        return ejecutar(ordenId, Accion.INICIAR, null, revisionEsperada);
+    public Transicion iniciar(UUID ordenId, long revisionEsperada, boolean confirmaLineaCompartida) {
+        return ejecutar(ordenId, Accion.INICIAR, null, revisionEsperada, confirmaLineaCompartida);
     }
 
     @Transactional
@@ -56,15 +59,16 @@ public class EjecucionOrdenService {
         if (motivo == null || motivo.isBlank()) {
             throw new InvalidRequestException("La pausa requiere un motivo.");
         }
-        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip(), revisionEsperada);
+        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip(), revisionEsperada, false);
     }
 
     @Transactional
-    public Transicion reanudar(UUID ordenId, long revisionEsperada) {
-        return ejecutar(ordenId, Accion.REANUDAR, null, revisionEsperada);
+    public Transicion reanudar(UUID ordenId, long revisionEsperada, boolean confirmaLineaCompartida) {
+        return ejecutar(ordenId, Accion.REANUDAR, null, revisionEsperada, confirmaLineaCompartida);
     }
 
-    private Transicion ejecutar(UUID ordenId, Accion accion, String motivo, long revisionEsperada) {
+    private Transicion ejecutar(UUID ordenId, Accion accion, String motivo, long revisionEsperada,
+                               boolean confirmaLineaCompartida) {
         if (revisionEsperada < 0) {
             throw new InvalidRequestException("La revisión de ejecución debe ser mayor o igual a cero.");
         }
@@ -102,8 +106,14 @@ public class EjecucionOrdenService {
         if (!accion.origen.equals(orden.getEstado())) {
             throw new ConflictException("La acción requiere una orden en estado " + accion.origen + ".");
         }
+        boolean lineaCompartida = false;
         if (entraEnProduccion) {
             verificarDisponibilidad(ordenId, areaId, linea);
+            // El bloqueo de línea serializa los inicios y reanudaciones de distintas órdenes.
+            lineaCompartida = ordenes.existsByLinea_IdAndEstadoAndIdNot(lineaId, EN_PRODUCCION, ordenId);
+            if (lineaCompartida && !confirmaLineaCompartida) {
+                throw new LineaCompartidaException();
+            }
         }
 
         orden.setEstado(accion.destino);
@@ -113,6 +123,9 @@ public class EjecucionOrdenService {
         evento.setEstadoAnterior(accion.origen);
         evento.setEstadoNuevo(accion.destino);
         evento.setMotivo(motivo);
+        if (lineaCompartida) {
+            evento.setDetalle(JsonNodeFactory.instance.objectNode().put("lineaCompartidaConfirmada", true));
+        }
         evento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         evento.setOcurridoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
         eventos.save(evento);
@@ -132,9 +145,9 @@ public class EjecucionOrdenService {
     }
 
     private enum Accion {
-        INICIAR("PROGRAMADA", "EN_PRODUCCION"),
-        PAUSAR("EN_PRODUCCION", "PAUSADA"),
-        REANUDAR("PAUSADA", "EN_PRODUCCION");
+        INICIAR("PROGRAMADA", EN_PRODUCCION),
+        PAUSAR(EN_PRODUCCION, "PAUSADA"),
+        REANUDAR("PAUSADA", EN_PRODUCCION);
 
         private final String origen;
         private final String destino;

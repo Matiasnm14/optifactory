@@ -55,6 +55,7 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 public class OrdenProduccionController {
 
     private static final String REVISION_EJECUCION = "X-Revision-Ejecucion";
+    private static final String CONFIRMAR_LINEA_COMPARTIDA = "X-Confirmar-Linea-Compartida";
 
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
@@ -112,8 +113,9 @@ public class OrdenProduccionController {
 
     @PostMapping("/{id}/iniciar")
     public ResponseEntity<OrdenProduccionResponseDto> iniciar(@PathVariable UUID id,
-            @RequestHeader(REVISION_EJECUCION) long revisionEsperada) {
-        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada));
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, defaultValue = "false") boolean confirmaLineaCompartida) {
+        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada, confirmaLineaCompartida));
     }
 
     @PostMapping("/{id}/pausar")
@@ -124,8 +126,9 @@ public class OrdenProduccionController {
 
     @PostMapping("/{id}/reanudar")
     public ResponseEntity<OrdenProduccionResponseDto> reanudar(@PathVariable UUID id,
-            @RequestHeader(REVISION_EJECUCION) long revisionEsperada) {
-        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada));
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, defaultValue = "false") boolean confirmaLineaCompartida) {
+        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada, confirmaLineaCompartida));
     }
 
     private ResponseEntity<OrdenProduccionResponseDto> respuestaEjecucion(EjecucionOrdenService.Transicion resultado) {
