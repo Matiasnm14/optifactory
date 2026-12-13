@@ -77,6 +77,8 @@ operaciones sobre una máquina indisponible. Las ventanas de revisiones completa
 para programación, pero permanecen en el histórico. El rango requiere `desde` y `hasta`, con `hasta`
 posterior a `desde`.
 
+Al registrar una ventana de una máquina activa, el servidor vuelve a consultar las órdenes vigentes de su línea. Si hay un solapamiento o una orden cuyo período impide descartarlo, responde `409` para coordinar antes de guardar. La confirmación de una orden y el registro de su ventana de mantenimiento comparten el bloqueo de la línea.
+
 ## Registrar una revisión realizada
 
 `POST /api/v1/revisiones-preventivas/{id}/completar` registra el resultado de una revisión abierta:

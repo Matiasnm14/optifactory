@@ -3,19 +3,26 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ProgramarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
-import edu.upb.optifacotry.service.OrdenProduccionService;
+import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
+import edu.upb.optifacotry.service.EventoOrdenService;
+import edu.upb.optifacotry.service.OrdenProduccionService;
+import edu.upb.optifacotry.service.ProgramacionOrdenService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,6 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.CREATED;
@@ -41,10 +50,18 @@ public class OrdenProduccionController {
 
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
+    private final ConflictosProgramacionService conflictos;
+    private final ProgramacionOrdenService programacion;
+    private final EventoOrdenService eventos;
 
-    public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad) {
+    public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
+                                     ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
+                                     EventoOrdenService eventos) {
         this.service = service;
         this.disponibilidad = disponibilidad;
+        this.conflictos = conflictos;
+        this.programacion = programacion;
+        this.eventos = eventos;
     }
 
     @GetMapping
@@ -67,6 +84,38 @@ public class OrdenProduccionController {
     public DisponibilidadProgramacionResponseDto consultarDisponibilidadProgramacion(@PathVariable UUID id,
             @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado) {
         return disponibilidad.consultar(id, lineaId, inicioProgramado, finProgramado);
+    }
+
+    @GetMapping("/{id}/conflictos-programacion")
+    public ConflictosProgramacionResponseDto consultarConflictosProgramacion(@PathVariable UUID id,
+            @RequestParam UUID lineaId, @RequestParam Instant inicioProgramado, @RequestParam Instant finProgramado,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return conflictos.consultar(id, lineaId, inicioProgramado, finProgramado, pageable);
+    }
+
+    @PutMapping("/{id}/programacion")
+    public OrdenProduccionResponseDto guardarProgramacion(@PathVariable UUID id,
+            @Valid @RequestBody ProgramarOrdenRequestDto request) {
+        return programacion.guardar(id, request);
+    }
+
+    @GetMapping("/programacion/zona-horaria")
+    public Map<String, String> zonaHorariaProgramacion() {
+        return Map.of("zonaHoraria", programacion.zonaHoraria());
+    }
+
+    @GetMapping("/programacion/periodo")
+    public ProgramacionOrdenService.PeriodoProgramacion resolverPeriodoProgramacion(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime inicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fin,
+            @RequestParam(required = false) Instant inicioInstante, @RequestParam(required = false) Instant finInstante) {
+        return programacion.resolverPeriodo(inicio, fin, inicioInstante, finInstante);
+    }
+
+    @GetMapping("/{id}/programacion/historial")
+    public PagedModel<EventoOrdenResponseDto> historialProgramacion(@PathVariable UUID id,
+            @PageableDefault(size = 20, sort = {"ocurridoEn", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
+        return new PagedModel<>(eventos.historialProgramacion(id, pageable));
     }
 
     @GetMapping("/{id}/avance")

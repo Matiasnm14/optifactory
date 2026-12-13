@@ -7,6 +7,9 @@ const fecha = value => value ? date.format(new Date(value)) : 'Sin verificar';
 const tipos = {ESPERAR_REPARACION: 'Esperar reparación', TRASLADAR_PRODUCCION: 'Trasladar producción'};
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let revision = 0;
+let comparacionVisible;
+const decisionForm = el('decision-form');
+const decisionButton = decisionForm.querySelector('button');
 
 function notice(message, error = false) {
   const node = el('notice');
@@ -24,13 +27,18 @@ async function request(url, data) {
     options.body = JSON.stringify(data);
   }
   const response = await fetch(url, options);
+  if (response.status === 204) return null;
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.detail || ({
-    400: 'Revisa los datos de los escenarios.',
-    401: 'Inicia sesión para consultar esta página.',
-    403: 'Se requiere el rol de supervisión de producción.',
-    404: 'El recurso solicitado no está disponible en el área de la orden.',
-  })[response.status] || 'No se completó la consulta (' + response.status + ').');
+  if (!response.ok) {
+    const error = new Error(result.detail || ({
+      400: 'Revisa los datos enviados.',
+      401: 'Inicia sesión para consultar esta página.',
+      403: 'Se requiere el rol de supervisión de producción.',
+      404: 'El recurso solicitado no está disponible en el área de la orden.',
+    })[response.status] || 'No se completó la consulta (' + response.status + ').');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -41,6 +49,29 @@ function datalist(id, rows, label) {
     choice.label = label(row);
     return choice;
   }));
+}
+
+function cambiarInterrupcion() {
+  ++revision;
+  comparacionVisible = null;
+  el('results').hidden = true;
+  el('result-options').replaceChildren();
+  el('affected').replaceChildren();
+  el('approved-decision').replaceChildren();
+  el('approved-decision').hidden = true;
+  el('decision-message').textContent = '';
+  decisionForm.hidden = true;
+  decisionForm.reset();
+  decisionForm.elements.namedItem('alternativaId').replaceChildren();
+  decisionButton.disabled = true;
+  el('compare').disabled = false;
+  const url = new URL(location.href);
+  if (url.searchParams.has('id')) {
+    url.searchParams.delete('id');
+    history.replaceState(null, '', url);
+  }
+  notice('');
+  return revision;
 }
 
 function validarId(value, campo) {
@@ -132,7 +163,32 @@ function list(parent, title, values) {
   parent.append(label, items);
 }
 
-function render(result) {
+function renderDecision(result) {
+  const decision = result.decision;
+  const summary = el('approved-decision');
+  summary.hidden = !decision;
+  decisionForm.hidden = Boolean(decision);
+  decisionButton.disabled = Boolean(decision);
+  if (decision) {
+    const elegida = result.alternativas.find(item => item.id === decision.alternativaId);
+    fields(summary, {
+      Aprobada: elegida?.nombre || decision.alternativaId,
+      Justificación: decision.justificacion,
+      Responsable: decision.nombreResponsable || decision.aprobadoPor,
+      Fecha: fecha(decision.aprobadoEn),
+    });
+    return;
+  }
+  decisionForm.reset();
+  const select = decisionForm.elements.namedItem('alternativaId');
+  select.replaceChildren(new Option('Selecciona una alternativa', ''), ...result.alternativas.map(
+    item => new Option(item.nombre, item.id),
+  ));
+}
+
+async function render(result, verificarDecision = false) {
+  comparacionVisible = result;
+  el('decision-message').textContent = '';
   renderContext(result.contexto);
   el('result-options').replaceChildren();
   for (const item of result.alternativas) {
@@ -161,11 +217,63 @@ function render(result) {
   }
   el('results').hidden = false;
   el('result-title').focus();
+  if (!verificarDecision || result.decision) {
+    renderDecision(result);
+    return;
+  }
+
+  try {
+    result.decision = await request(base + '/' + result.id + '/decision');
+    if (comparacionVisible === result) renderDecision(result);
+  } catch (error) {
+    if (comparacionVisible === result) el('decision-message').textContent = error.message;
+  }
 }
 
+decisionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const actual = comparacionVisible;
+  if (!actual || decisionForm.hidden || decisionButton.disabled) return;
+  const datos = Object.fromEntries(new FormData(decisionForm));
+  datos.justificacion = datos.justificacion.trim();
+  const message = el('decision-message');
+  if (!datos.justificacion) {
+    message.textContent = 'Escribe la justificación antes de aprobar.';
+    return;
+  }
+
+  const url = base + '/' + actual.id + '/decision';
+  decisionButton.disabled = true;
+  message.textContent = '';
+  try {
+    actual.decision = await request(url, datos);
+    if (comparacionVisible === actual) {
+      renderDecision(actual);
+      message.textContent = 'Decisión registrada. Queda disponible para su aplicación posterior.';
+    }
+  } catch (error) {
+    if (comparacionVisible !== actual) return;
+    message.textContent = error.message;
+    if (error.status === 409) {
+      try {
+        actual.decision = await request(url);
+        if (comparacionVisible === actual && actual.decision) renderDecision(actual);
+      } catch (consultaError) {
+        if (comparacionVisible === actual && consultaError.status === 409) {
+          decisionForm.hidden = true;
+          message.textContent = consultaError.message;
+        }
+      }
+    }
+  } finally {
+    if (comparacionVisible === actual) decisionButton.disabled = decisionForm.hidden;
+  }
+});
+
+for (const name of ['orden', 'parada']) input(name).addEventListener('input', cambiarInterrupcion);
+
 el('context').addEventListener('click', async () => {
-  const version = ++revision;
-  notice('');
+  const version = cambiarInterrupcion();
   try {
     const ids = contexto();
     const [item, lines] = await Promise.all([
@@ -183,20 +291,22 @@ el('context').addEventListener('click', async () => {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (el('compare').disabled) return;
-  ++revision;
+  const version = cambiarInterrupcion();
   el('compare').disabled = true;
-  notice('');
   try {
     const result = await request(base + '/comparaciones', {
       ...contexto(), alternativas: escenarios().map(readOption),
     });
-    history.replaceState(null, '', '?id=' + result.id);
-    render(result);
-    notice('Comparación guardada.');
+    if (version !== revision) return;
+    const url = new URL(location.href);
+    url.searchParams.set('id', result.id);
+    history.replaceState(null, '', url);
+    await render(result);
+    if (version === revision) notice('Comparación guardada.');
   } catch (error) {
-    notice(error.message, true);
+    if (version === revision) notice(error.message, true);
   } finally {
-    el('compare').disabled = false;
+    if (version === revision) el('compare').disabled = false;
   }
 });
 
@@ -204,11 +314,17 @@ el('add').addEventListener('click', () => add('TRASLADAR_PRODUCCION'));
 add('ESPERAR_REPARACION');
 add('TRASLADAR_PRODUCCION');
 const id = new URLSearchParams(location.search).get('id');
-if (id && uuid.test(id)) request(base + '/' + id + '/comparacion').then(result => {
-  input('orden').value = result.contexto.ordenId;
-  input('parada').value = result.contexto.paradaId;
-  render(result);
-}).catch(error => notice(error.message, true));
+if (id && uuid.test(id)) {
+  const version = revision;
+  request(base + '/' + id + '/comparacion').then(result => {
+    if (version !== revision) return;
+    input('orden').value = result.contexto.ordenId;
+    input('parada').value = result.contexto.paradaId;
+    return render(result, true);
+  }).catch(error => {
+    if (version === revision) notice(error.message, true);
+  });
+}
 Promise.all([
   request('/api/v1/ordenes-produccion?size=100').then(result => datalist('orders', result.content, item => item.codigo)),
   request('/api/v1/paradas?size=100&sort=inicio,desc').then(result => datalist('stops', result.content, item => item.descripcion)),
