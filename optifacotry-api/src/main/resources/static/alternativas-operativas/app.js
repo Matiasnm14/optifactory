@@ -1,0 +1,215 @@
+const el = id => document.getElementById(id);
+const base = '/api/v1/evaluaciones-interrupcion';
+const form = el('comparison');
+const input = name => form.elements.namedItem(name);
+const date = new Intl.DateTimeFormat('es-BO', {dateStyle: 'medium', timeStyle: 'short'});
+const fecha = value => value ? date.format(new Date(value)) : 'Sin verificar';
+const tipos = {ESPERAR_REPARACION: 'Esperar reparación', TRASLADAR_PRODUCCION: 'Trasladar producción'};
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+let revision = 0;
+
+function notice(message, error = false) {
+  const node = el('notice');
+  node.textContent = message;
+  node.className = message ? (error ? 'notice error' : 'notice') : '';
+}
+
+async function request(url, data) {
+  const options = {headers: {Accept: 'application/json'}};
+  if (data) {
+    const csrf = await request('/api/v1/csrf');
+    options.method = 'POST';
+    options.headers[csrf.headerName] = csrf.token;
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(url, options);
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.detail || ({
+    400: 'Revisa los datos de los escenarios.',
+    401: 'Inicia sesión para consultar esta página.',
+    403: 'Se requiere el rol de supervisión de producción.',
+    404: 'El recurso solicitado no está disponible en el área de la orden.',
+  })[response.status] || 'No se completó la consulta (' + response.status + ').');
+  return result;
+}
+
+function datalist(id, rows, label) {
+  el(id).replaceChildren(...rows.map(row => {
+    const choice = document.createElement('option');
+    choice.value = row.id;
+    choice.label = label(row);
+    return choice;
+  }));
+}
+
+function validarId(value, campo) {
+  if (!uuid.test(value)) throw new Error('Selecciona o pega un ID válido para ' + campo + '.');
+  return value;
+}
+
+function contexto() {
+  return {
+    ordenId: validarId(input('orden').value.trim(), 'la orden'),
+    paradaId: validarId(input('parada').value.trim(), 'la parada'),
+  };
+}
+
+function fields(parent, fields) {
+  parent.replaceChildren();
+  for (const [label, value] of Object.entries(fields)) {
+    const name = document.createElement('dt');
+    name.textContent = label;
+    const detail = document.createElement('dd');
+    detail.textContent = value ?? 'Sin verificar';
+    parent.append(name, detail);
+  }
+}
+
+function renderContext(item) {
+  fields(el('affected'), {
+    Orden: item.ordenCodigo || item.ordenId,
+    Parada: item.descripcionParada || item.paradaId,
+    'Inicio de parada': fecha(item.inicioParada),
+    'Línea afectada': item.lineaAfectada || item.lineaAfectadaId,
+    Máquina: item.maquinaAfectada || item.maquinaAfectadaId,
+    Pendiente: item.cantidadPendiente == null ? null : item.cantidadPendiente + ' ' + (item.unidad || ''),
+    'Revisión de avance': item.revisionAvance,
+  });
+}
+
+function escenarios() {
+  return Array.from(el('options').querySelectorAll('fieldset'));
+}
+
+function actualizarOpciones() {
+  const rows = escenarios();
+  el('add').disabled = rows.length >= 10;
+  for (const row of rows) row.querySelector('.remove').disabled = rows.length <= 2;
+}
+
+function add(tipo) {
+  const row = el('option').content.firstElementChild.cloneNode(true);
+  const tipoInput = row.querySelector('[name=tipo]');
+  tipoInput.value = tipo;
+  const linea = row.querySelector('[name=lineaId]');
+  const update = () => {
+    const traslado = tipoInput.value === 'TRASLADAR_PRODUCCION';
+    linea.closest('label').hidden = !traslado;
+    linea.required = traslado;
+  };
+  tipoInput.addEventListener('change', update);
+  row.querySelector('.remove').addEventListener('click', () => {
+    row.remove();
+    actualizarOpciones();
+  });
+  update();
+  el('options').append(row);
+  actualizarOpciones();
+}
+
+function readOption(row) {
+  const value = name => row.querySelector('[name=' + name + ']').value.trim();
+  const tipo = value('tipo');
+  const inicio = value('disponibleDesde');
+  return {
+    nombre: value('nombre'), tipo,
+    lineaId: tipo === 'TRASLADAR_PRODUCCION' ? validarId(value('lineaId'), 'la línea de destino') : null,
+    disponibleDesde: inicio ? new Date(inicio).toISOString() : null,
+    supuestos: value('supuestos'),
+  };
+}
+
+function list(parent, title, values) {
+  const label = document.createElement('h4');
+  label.textContent = title;
+  const items = document.createElement('ul');
+  for (const value of values.length ? values : ['Sin registros']) {
+    const item = document.createElement('li');
+    item.textContent = value;
+    items.append(item);
+  }
+  parent.append(label, items);
+}
+
+function render(result) {
+  renderContext(result.contexto);
+  el('result-options').replaceChildren();
+  for (const item of result.alternativas) {
+    const card = document.createElement('article');
+    card.className = 'scenario';
+    const title = document.createElement('h3');
+    title.textContent = item.nombre;
+    const details = document.createElement('dl');
+    fields(details, {
+      Tipo: tipos[item.tipo], Línea: item.linea || item.lineaId, Supuestos: item.supuestos,
+      Pendiente: item.cantidadPendiente == null ? null : item.cantidadPendiente + ' ' + (result.contexto.unidad || ''),
+      'Evaluada en': fecha(item.evaluadaEn), Inicio: fecha(item.inicioEstimado),
+      'Finalización nominal': fecha(item.finalizacionEstimada),
+      Retraso: item.retrasoSegundos == null ? null : Math.ceil(item.retrasoSegundos / 60) + ' min',
+    });
+    card.append(title, details);
+    const recursos = item.recursosRequeridos;
+    const requeridos = recursos.materiales.map(m => m.nombre + ' · ' + m.cantidadRequerida + ' ' + m.unidad);
+    if (recursos.personal?.dotacionMinima != null) requeridos.push('Dotación mínima: ' + recursos.personal.dotacionMinima);
+    if (recursos.maquinasPorOperacion.length) requeridos.push('Operaciones con cobertura a revisar: ' + recursos.maquinasPorOperacion.length);
+    if (recursos.controlesCalidadObligatorios.length) requeridos.push('Controles de calidad obligatorios: ' + recursos.controlesCalidadObligatorios.length);
+    list(card, 'Recursos requeridos', requeridos);
+    list(card, 'Restricciones incumplidas', Object.values(item.restricciones));
+    list(card, 'Datos sin verificar', Object.values(item.datosNoVerificables));
+    el('result-options').append(card);
+  }
+  el('results').hidden = false;
+  el('result-title').focus();
+}
+
+el('context').addEventListener('click', async () => {
+  const version = ++revision;
+  notice('');
+  try {
+    const ids = contexto();
+    const [item, lines] = await Promise.all([
+      request(base + '/contexto?' + new URLSearchParams(ids)),
+      request('/api/v1/ordenes-produccion/' + ids.ordenId + '/lineas-compatibles?size=100'),
+    ]);
+    if (version !== revision) return;
+    renderContext(item);
+    datalist('lines', lines.lineas.filter(line => line.id !== item.lineaAfectadaId), line => line.nombre || line.id);
+  } catch (error) {
+    if (version === revision) notice(error.message, true);
+  }
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (el('compare').disabled) return;
+  ++revision;
+  el('compare').disabled = true;
+  notice('');
+  try {
+    const result = await request(base + '/comparaciones', {
+      ...contexto(), alternativas: escenarios().map(readOption),
+    });
+    history.replaceState(null, '', '?id=' + result.id);
+    render(result);
+    notice('Comparación guardada.');
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    el('compare').disabled = false;
+  }
+});
+
+el('add').addEventListener('click', () => add('TRASLADAR_PRODUCCION'));
+add('ESPERAR_REPARACION');
+add('TRASLADAR_PRODUCCION');
+const id = new URLSearchParams(location.search).get('id');
+if (id && uuid.test(id)) request(base + '/' + id + '/comparacion').then(result => {
+  input('orden').value = result.contexto.ordenId;
+  input('parada').value = result.contexto.paradaId;
+  render(result);
+}).catch(error => notice(error.message, true));
+Promise.all([
+  request('/api/v1/ordenes-produccion?size=100').then(result => datalist('orders', result.content, item => item.codigo)),
+  request('/api/v1/paradas?size=100&sort=inicio,desc').then(result => datalist('stops', result.content, item => item.descripcion)),
+]).catch(error => notice(error.message, true));
