@@ -258,8 +258,9 @@ public class DisposicionLoteService {
 
     private void verificarTransicion(DisposicionLote disposicion, DisposicionLoteRequestDto request, Articulo articulo) {
         var bloqueo = disposicion.getBloqueo();
+        var almacen = bloqueo.getAlmacen();
         boolean requiereStock = request.decision().requiereSalida() || request.decision() == DecisionLote.REPROCESO;
-        if (requiereStock && bloqueo.getAlmacen() == null) {
+        if (requiereStock && almacen == null) {
             throw new ConflictException("La ejecución requiere un bloqueo con almacén identificado.");
         }
         if (request.decision() == DecisionLote.REPROCESO) {
@@ -285,6 +286,8 @@ public class DisposicionLoteService {
             throw new ConflictException("La cantidad supera el saldo pendiente de la decisión.");
         }
         if (requiereStock) {
+            entidades.refrescarParaLectura(almacen);
+            ContextoCalidadLote.exigirAlmacenActivo(almacen);
             // Una disposición hija reutiliza el saldo físico ya comprometido para el reproceso.
             BigDecimal cantidadAdicional = request.reprocesoOrigenId() == null ? request.cantidad() : BigDecimal.ZERO;
             verificarSaldoFisico(bloqueo, cantidadAdicional);
@@ -297,15 +300,15 @@ public class DisposicionLoteService {
         UUID loteId = entidades.id(bloqueo.getLote());
         var saldo = jdbc.query("""
                 SELECT s.existentes - (
-                    SELECT coalesce(sum(b.pendiente_ejecucion + b.reproceso), 0)
-                    FROM saldos_bloqueo_lote b WHERE b.lote_id = ? AND b.almacen_id = ?
+                    SELECT coalesce(sum(least(b.vigente, b.cantidad_asignada)), 0)
+                    FROM saldos_bloqueo_lote b WHERE b.lote_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
                 ) AS pendientes_cubiertas
                 FROM saldo_inventario_calidad(?, ?, ?, 'CALIDAD', NULL, NULL, 0) s
                 WHERE s.lote_id = ?
                 """, rs -> rs.next() ? rs.getBigDecimal("pendientes_cubiertas") : null,
                 loteId, almacenId, articuloId, almacenId, loteId, loteId);
         if (saldo == null || cantidad.compareTo(saldo) > 0) {
-            throw new ConflictException("El saldo físico del lote no cubre las cantidades pendientes de salida y reproceso.");
+            throw new ConflictException("El saldo físico del lote no cubre las cantidades pendientes de salida, reproceso y conciliación.");
         }
     }
 

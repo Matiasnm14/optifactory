@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.entity.Almacen;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.BloqueoLote;
 import edu.upb.optifacotry.repository.entity.DisposicionLote;
@@ -64,6 +65,12 @@ class ContextoCalidadLote {
     static void exigirArticuloActivo(Articulo articulo) {
         if (!Boolean.TRUE.equals(articulo.getActivo())) {
             throw new ConflictException("El artículo debe estar activo.");
+        }
+    }
+
+    static void exigirAlmacenActivo(Almacen almacen) {
+        if (!Boolean.TRUE.equals(almacen.getActivo())) {
+            throw new ConflictException("El almacén debe estar activo.");
         }
     }
 

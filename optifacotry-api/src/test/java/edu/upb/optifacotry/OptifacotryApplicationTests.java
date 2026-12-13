@@ -5920,6 +5920,57 @@ class OptifacotryApplicationTests {
 				JOIN disposicion_calidad_test.disposiciones_lote d ON d.bloqueo_id = b.id
 				WHERE b.id = ? AND d.id = ?
 				""", Boolean.class, bloqueoSinTipo, decisionSinTipo)).isTrue();
+
+		var proteccion = migraciones.target(MigrationVersion.fromVersion("38")).load();
+		assertThat(proteccion.info().current().getVersion()).isEqualTo(MigrationVersion.fromVersion("37"));
+		assertThat(proteccion.migrate().migrationsExecuted).isEqualTo(1);
+		proteccion.validate();
+		assertThat(jdbc.queryForObject("""
+				SELECT cantidad_asignada = 30 AND pendiente_conciliacion = 30 AND vigente = 30
+				FROM disposicion_calidad_test.saldos_bloqueo_lote WHERE id = ?
+				""", Boolean.class, bloqueoSinTipo)).isTrue();
+	}
+
+	@Test
+	void elReprocesoHistoricoRestringeLaSalidaGeneralHastaConciliarlo() throws Exception {
+		var caso = prepararCalidadLote("reproceso-historico-protegido", false);
+		UUID bloqueo = UUID.randomUUID(), reproceso = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO bloqueos_lote (id, lote_id, almacen_id, cantidad, usos_restringidos)
+				VALUES (?, ?, ?, 20, 'RESERVA')
+				""", bloqueo, caso.lote(), caso.almacen());
+		jdbc.update("""
+				INSERT INTO disposiciones_lote (id, bloqueo_id, decision, cantidad, justificacion)
+				VALUES (?, ?, 'REPROCESO', 10, 'Resultado anterior a la migración')
+				""", reproceso, bloqueo);
+
+		String rutaSaldo = "/api/v1/existencias-inventario";
+		mvc.perform(get(rutaSaldo).param("loteId", caso.lote().toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].existentes").value(100))
+				.andExpect(jsonPath("$.content[0].disponibles").value(90));
+		enviarAlta("movimientos-inventario", datosMovimiento("SALIDA", caso.articulo(), caso.almacen(), caso.lote(),
+				100, UUID.randomUUID()), caso.inventario()).andExpect(status().isConflict());
+		altaComo("movimientos-inventario", datosMovimiento("SALIDA", caso.articulo(), caso.almacen(), caso.lote(),
+				90, UUID.randomUUID()), caso.inventario());
+		mvc.perform(get(rutaSaldo).param("loteId", caso.lote().toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].existentes").value(10))
+				.andExpect(jsonPath("$.content[0].disponibles").value(0));
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", bloqueo).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendienteConciliacion").value(10))
+				.andExpect(jsonPath("$.asignadaReproceso").value(0));
+		String nuevoReproceso = agregarCampo(datosDisposicionCalidad(bloqueo.toString(), "REPROCESO", 10),
+				"operacionOrdenId", caso.operacion().toString());
+		enviarAlta("disposiciones-lote", nuevoReproceso, caso.calidad()).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("saldo físico")));
+
+		enviarAlta("disposiciones-lote/" + reproceso + "/conciliar", datosAjusteCalidad(), caso.calidad())
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("CONCILIADA_SIN_SALIDA"));
+		mvc.perform(get(rutaSaldo).param("loteId", caso.lote().toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].disponibles").value(10));
+		comprobarSaldoCalidad(caso, 10, 20, 0);
 	}
 
 	@Test
@@ -6065,6 +6116,33 @@ class OptifacotryApplicationTests {
 		mvc.perform(put(rutaArticulo, caso.articulo()).with(caso.inventario()).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(articulo.formatted(caso.articulo(), true)))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		String reproceso = altaComo("disposiciones-lote", autorizacion, caso.calidad()).path("id").asText();
+		enviarAlta("movimientos-inventario", agregarCampo(salidaCalidad(caso, 10), "reprocesoId", reproceso),
+				caso.inventario()).andExpect(status().isCreated());
+	}
+
+	@Test
+	void unAlmacenInactivoNoAdmiteDisposicionesQueComprometenStock() throws Exception {
+		var caso = prepararCalidadLote("reproceso-almacen-inactivo", false);
+		String bloqueo = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 30, UUID.randomUUID(), "\"RESERVA\""),
+				caso.calidad()).path("id").asText();
+		jdbc.update("UPDATE almacenes SET activo = false WHERE id = ?", caso.almacen());
+		String autorizacion = agregarCampo(datosDisposicionCalidad(bloqueo, "REPROCESO", 10),
+				"operacionOrdenId", caso.operacion().toString());
+		for (String datos : List.of(autorizacion, datosDisposicionCalidad(bloqueo, "DESCARTE", 5),
+				datosDisposicionCalidad(bloqueo, "DEVOLUCION", 5))) {
+			enviarAlta("disposiciones-lote", datos, caso.calidad()).andExpect(status().isConflict())
+					.andExpect(jsonPath("$.detail").value(containsString("almacén debe estar activo")));
+		}
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", bloqueo).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendienteDecision").value(30))
+				.andExpect(jsonPath("$.asignadaReproceso").value(0))
+				.andExpect(jsonPath("$.pendienteEjecucion").value(0));
+		mvc.perform(get("/api/v1/disposiciones-lote").param("bloqueoId", bloqueo).with(caso.calidad()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "LIBERACION", 5), caso.calidad());
+
+		jdbc.update("UPDATE almacenes SET activo = true WHERE id = ?", caso.almacen());
 		String reproceso = altaComo("disposiciones-lote", autorizacion, caso.calidad()).path("id").asText();
 		enviarAlta("movimientos-inventario", agregarCampo(salidaCalidad(caso, 10), "reprocesoId", reproceso),
 				caso.inventario()).andExpect(status().isCreated());

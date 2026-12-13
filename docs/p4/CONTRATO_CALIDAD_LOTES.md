@@ -20,7 +20,7 @@ Para consumir material en reproceso se registra una `SALIDA` con `reprocesoId` y
 
 La orden y la operación del catálogo quedan fijas al autorizar el reproceso, incluso después de consumir la cantidad autorizada. Los cambios de secuencia y estado de la operación de orden siguen disponibles.
 
-Calidad puede autorizar un reproceso cuando la orden está `EN_PRODUCCION` y el artículo está activo y forma parte de los materiales requeridos de la operación. El saldo físico del lote y almacén debe cubrir la nueva autorización o disposición de descarte o devolución y las cantidades que ya tienen un compromiso de salida o reproceso. Una disposición sobre un reproceso existente reutiliza el saldo comprometido.
+Calidad puede autorizar un reproceso cuando la orden está `EN_PRODUCCION` y el artículo está activo y forma parte de los materiales requeridos de la operación. Al registrar un reproceso, descarte o devolución, el almacén debe estar activo y el saldo físico debe cubrir la nueva decisión y los compromisos existentes de salida o reproceso. Una disposición sobre un reproceso existente reutiliza el saldo comprometido.
 
 El catálogo devuelve `409` al eliminar o sustituir la última entrada para un artículo y una operación mientras un reproceso tiene saldo autorizado para consumir. La protección también cubre el consumo que una devolución puede reponer en una orden en producción o pausada. Se puede corregir la cantidad por unidad de una entrada y retirar un duplicado cuando la receta conserva el artículo.
 
@@ -29,6 +29,8 @@ Si una salida pendiente no puede ejecutarse, Calidad puede anularla con justific
 ### Decisiones anteriores a V35
 
 Una disposición histórica sin clave operativa que retiene una cantidad positiva se identifica con `PENDIENTE_CONCILIACION`, incluso si su tipo es nulo o desconocido. Su cantidad permanece restringida y se informa en `pendienteConciliacion` del bloqueo. V36 y V37 conservan el tipo y la cantidad originales. Una liberación histórica ya aplicada conserva su efecto.
+
+Desde V38, las cantidades pendientes de conciliación se excluyen de todos los usos de inventario, incluida la salida general. También se descuentan del saldo físico que Calidad puede comprometer en nuevas decisiones. Después de conciliar una decisión sin salida física, el bloqueo vuelve a restringir esas unidades según sus usos originales y Calidad puede decidir sobre ellas.
 
 - Si se acredita una salida física, Inventario vincula una `SALIDA` existente del mismo artículo, lote, almacén y cantidad, registrada desde la fecha del bloqueo cuando consta. El movimiento debe estar sin reversión ni otra disposición asociada. Para un reproceso, la evidencia debe incluir su operación de orden. La conciliación reduce la restricción y conserva el saldo físico registrado.
 - Si se verifica que no hubo salida, Calidad registra esa constatación con su justificación. La cantidad vuelve al saldo pendiente de decisión y sigue restringida hasta una nueva decisión. La consulta del historial devuelve `CONCILIADA_SIN_SALIDA` o `CONCILIADA_CON_SALIDA` y el ajuste con su responsable y fecha.

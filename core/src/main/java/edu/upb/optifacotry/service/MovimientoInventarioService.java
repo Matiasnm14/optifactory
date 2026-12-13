@@ -167,9 +167,7 @@ public class MovimientoInventarioService {
                                      DisposicionLote salidaCalidad) {
         var articulo = movimiento.getArticulo();
         var lote = movimiento.getLote();
-        if (!Boolean.TRUE.equals(movimiento.getAlmacen().getActivo())) {
-            throw new ConflictException("El almacén debe estar activo.");
-        }
+        ContextoCalidadLote.exigirAlmacenActivo(movimiento.getAlmacen());
         if (tipo != TipoMovimientoInventario.DEVOLUCION) {
             ContextoCalidadLote.exigirArticuloActivo(articulo);
         }
