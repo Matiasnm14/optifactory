@@ -1,0 +1,39 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #173330;
+  background: #f2f6f5;
+}
+
+body { margin: 0; }
+header { padding: 1rem max(1rem, calc((100% - 72rem) / 2)); background: #163b36; }
+header a { color: white; font-weight: 750; text-decoration: none; }
+main { max-width: 72rem; margin: 2.5rem auto; padding: 0 1rem; }
+h1 { margin: 0 0 1.25rem; font-size: clamp(1.6rem, 4vw, 2.4rem); }
+.panel { background: #fff; border: 1px solid #c9d9d6; border-radius: .75rem; }
+.tabla a, .volver { color: #16574d; text-underline-offset: .2em; }
+.volver { display: inline-block; margin-bottom: .6rem; }
+.datos-orden { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1rem; margin: 0; padding: 1rem; }
+.datos-orden dt { color: #405c58; font-size: .875rem; font-weight: 650; }
+.datos-orden dd { margin: .3rem 0 0; overflow-wrap: anywhere; }
+.filtros { margin-bottom: 1rem; padding: 1rem; }
+.campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; margin-bottom: .9rem; }
+.campos label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 650; }
+.campos input, .campos select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 2.3rem; padding: .35rem .5rem; font: inherit; font-weight: 400; color: inherit; background: #fff; border: 1px solid #8caeaa; border-radius: .35rem; }
+.filtros button[type="submit"] { background: #195b50; color: #fff; border-color: #195b50; }
+.estado-catalogo { margin: .35rem 0 0; font-size: .875rem; }
+.mas-opciones { margin-top: .35rem; font-size: .875rem; }
+.tabla { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: .85rem 1rem; border-bottom: 1px solid #e1ebe9; text-align: left; }
+thead th { background: #e8f1ef; font-size: .875rem; }
+tbody th { font-weight: 650; }
+.cantidad { text-align: right; font-variant-numeric: tabular-nums; }
+.aviso { margin: 0; padding: 1rem; }
+.aviso[data-error="true"] { color: #8b3128; }
+.reintento { margin: 0 1rem 1rem; }
+nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: .85rem 1rem; }
+.controles { display: flex; gap: .5rem; }
+button { padding: .45rem .7rem; font: inherit; color: #16574d; background: #fff; border: 1px solid #8caeaa; border-radius: .35rem; cursor: pointer; }
+button:disabled { color: #5e716e; background: #f4f7f6; cursor: default; }
+:focus-visible { outline: 3px solid #24796a; outline-offset: 2px; }
+[hidden] { display: none; }

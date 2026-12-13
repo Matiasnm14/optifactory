@@ -41,6 +41,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -53,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -62,6 +64,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -4314,6 +4317,238 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
 		mvc.perform(get("/api/v1/lineas/{id}", libre).with(responsable))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+	}
+
+	@Test
+	void permiteAbrirElDetalleSoloConUnRolYUnAreaAutorizados() throws Exception {
+		String area = altaArea("Área del detalle de órdenes");
+		String otraArea = altaArea("Área ajena al detalle de órdenes");
+		var supervisor = usuarioDeArea("supervisor-detalle-ordenes", area, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-detalle-ordenes", area, "OPERACION");
+		var ajeno = usuarioDeArea("operador-detalle-ajeno", otraArea, "OPERACION");
+		var personal = usuarioDeArea("personal-detalle-ordenes", area, "PERSONAL");
+		var orden = altaComo("ordenes-produccion", datosAltaOrden(area, altaVersionParaOrden(true)), supervisor);
+		String id = orden.path("id").asText();
+		String detalle = "/api/v1/ordenes-produccion/{id}";
+		String listado = "/api/v1/ordenes-produccion";
+
+		for (var autorizado : List.of(supervisor, operador)) {
+			mvc.perform(get(listado).with(autorizado))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(id));
+			mvc.perform(get(detalle, id).with(autorizado))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.codigo").value(orden.path("codigo").asText()))
+					.andExpect(jsonPath("$.productoNombre").value("Producto de orden de prueba"));
+		}
+		mvc.perform(get(listado).with(ajeno))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(detalle, id).with(ajeno))
+				.andExpect(status().isNotFound());
+		mvc.perform(get(detalle, UUID.randomUUID()).with(supervisor))
+				.andExpect(status().isNotFound());
+		mvc.perform(get(detalle, id).with(personal)).andExpect(status().isForbidden());
+		mvc.perform(get(detalle, id)).andExpect(status().isUnauthorized());
+
+		mvc.perform(get("/ordenes-produccion/{id}", id).with(operador))
+				.andExpect(status().isOk()).andExpect(forwardedUrl("/ordenes-produccion/detalle.html"));
+		mvc.perform(get("/ordenes-produccion/detalle.js").with(operador))
+				.andExpect(status().isOk()).andExpect(content().string(containsString("function mostrarOrden")));
+	}
+
+	@Test
+	void buscaUnaOrdenPorCodigoExactoOUuidDentroDelArea() throws Exception {
+		String area = altaArea("Área de búsqueda de órdenes");
+		String otraArea = altaArea("Área fuera de la búsqueda de órdenes");
+		var supervisor = usuarioDeArea("supervisor-busqueda-ordenes", area, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-busqueda-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		var orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		String codigo = orden.path("codigo").asText();
+		String id = orden.path("id").asText();
+		String ruta = "/api/v1/ordenes-produccion";
+		for (String identificador : List.of(" " + codigo.toLowerCase(Locale.ROOT) + " ", id)) {
+			mvc.perform(get(ruta).with(supervisor).param("identificador", identificador))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(1))
+					.andExpect(jsonPath("$.content[0].id").value(id));
+			mvc.perform(get(ruta).with(ajeno).param("identificador", identificador))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.content").isEmpty())
+					.andExpect(jsonPath("$.page.totalElements").value(0));
+		}
+		for (String identificador : List.of(codigo.substring(0, codigo.length() - 1), UUID.randomUUID().toString())) {
+			mvc.perform(get(ruta).with(supervisor).param("identificador", identificador))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		}
+	}
+
+	@Test
+	void buscaCodigosHistoricosConFormatoUuidRespetandoLaPrioridadYElArea() throws Exception {
+		String area = altaArea("Área con códigos de orden en formato UUID");
+		String otraArea = altaArea("Área con un UUID coincidente");
+		var supervisor = usuarioDeArea("supervisor-codigo-uuid", area, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-codigo-uuid-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		UUID codigoSinOrden = UUID.randomUUID();
+		UUID codigoConOrdenAjena = UUID.randomUUID();
+		UUID legadoSinColision = UUID.randomUUID();
+		UUID legadoConColision = UUID.randomUUID();
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, estado)
+				VALUES (?, ?, ?::uuid, ?)
+				""";
+		jdbc.update(insertar, legadoSinColision, codigoSinOrden.toString(), area, "PROGRAMADA");
+		jdbc.update(insertar, legadoConColision, codigoConOrdenAjena.toString(), area, "PROGRAMADA");
+		jdbc.update(insertar, codigoConOrdenAjena, "OP-UUID-DE-OTRA-AREA", otraArea, "BORRADOR");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString().toUpperCase(Locale.ROOT)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(legadoSinColision.toString()));
+		mvc.perform(get(ruta).with(ajeno).param("identificador", codigoSinOrden.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoConOrdenAjena.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(legadoConColision.toString()));
+		mvc.perform(get(ruta).with(ajeno).param("identificador", codigoConOrdenAjena.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(codigoConOrdenAjena.toString()));
+
+		jdbc.update(insertar, codigoSinOrden, "OP-UUID-DE-LA-MISMA-AREA", area, "BORRADOR");
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(codigoSinOrden.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString())
+						.param("estado", "PROGRAMADA"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+	}
+
+	@Test
+	void prefiereElCodigoLiteralYDetectaAmbiguedadesSoloEntreOrdenesVisibles() throws Exception {
+		String area = altaArea("Área de códigos históricos");
+		String otraArea = altaArea("Área ajena de códigos históricos");
+		var supervisor = usuarioDeArea("supervisor-codigos-historicos", area, "SUPERVISION_PRODUCCION");
+		UUID mayusculas = UUID.randomUUID();
+		UUID minusculas = UUID.randomUUID();
+		UUID varianteVisible = UUID.randomUUID();
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, estado)
+				VALUES (?, ?, ?::uuid, ?)
+				""";
+		jdbc.update(insertar, mayusculas, "QA-LEGADO", area, "BORRADOR");
+		jdbc.update(insertar, minusculas, "qa-legado", area, "PROGRAMADA");
+		jdbc.update(insertar, varianteVisible, "legado-regional", area, "BORRADOR");
+		jdbc.update(insertar, UUID.randomUUID(), "LEGADO-REGIONAL", otraArea, "BORRADOR");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "QA-LEGADO"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(mayusculas.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "qa-legado"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(minusculas.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "Qa-LeGaDo"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("mayúsculas y minúsculas exactas")));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "QA-LEGADO").param("estado", "PROGRAMADA"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "LEGADO-REGIONAL"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(varianteVisible.toString()));
+	}
+
+	@Test
+	void combinaLosFiltrosAntesDePaginarYAplicaLosLimitesDeFecha() throws Exception {
+		String area = altaArea("Área de filtros de órdenes");
+		String otraArea = altaArea("Área ajena de filtros de órdenes");
+		var supervisor = usuarioDeArea("supervisor-filtros-ordenes", area, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-filtros-ordenes", area, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea para filtros","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		String otraVersion = altaVersionParaOrden(true);
+		UUID producto = jdbc.queryForObject("SELECT producto_id FROM versiones_producto WHERE id = ?",
+				UUID.class, UUID.fromString(version));
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, version_id, linea_id, estado, prioridad, fecha_objetivo)
+				VALUES (?, ?, ?::uuid, ?::uuid, ?::uuid, ?, ?, ?::date)
+				""";
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-01", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-02", area, version, linea, "BORRADOR", "MUY  ALTA", "2026-12-16");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-03", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-14");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-04", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-17");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-05", area, version, linea, "PROGRAMADA", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-06", area, version, null, "BORRADOR", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-07", area, otraVersion, linea, "BORRADOR", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-08", area, version, linea, "BORRADOR", "Normal", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-09", otraArea, version, null, "BORRADOR", "MUY_ALTA", "2026-12-15");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		for (int pagina = 0; pagina < 2; pagina++) {
+			mvc.perform(get(ruta).with(supervisor).param("estado", "borrador")
+						.param("productoId", producto.toString()).param("lineaId", linea).param("prioridad", " Muy alta ")
+						.param("fechaObjetivoDesde", "2026-12-15").param("fechaObjetivoHasta", "2026-12-16")
+						.param("sort", "codigo").param("page", Integer.toString(pagina)).param("size", "1"))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(2))
+					.andExpect(jsonPath("$.page.totalPages").value(2))
+					.andExpect(jsonPath("$.content[0].codigo").value("FILTRO-0" + (pagina + 1)));
+		}
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "FILTRO-01")
+					.param("prioridad", "muy_alta").param("page", Integer.toString(Integer.MAX_VALUE)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.page.totalPages").value(1));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "FILTRO-01")
+					.param("fechaObjetivoHasta", "2026-12-14"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("fechaObjetivoDesde", "2026-12-16")
+					.param("fechaObjetivoHasta", "2026-12-15"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").isNotEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("fechaObjetivoDesde", "2026-02-30"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta).with(supervisor).param("productoId", "sin-uuid"))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void listaNombresDeCatalogoYPaginaSoloLasOrdenesDelArea() throws Exception {
+		String area = altaArea("Área del listado de órdenes");
+		String otraArea = altaArea("Área fuera del listado de órdenes");
+		var supervisor = usuarioDeArea("supervisor-listado-ordenes", area, "SUPERVISION_PRODUCCION");
+		var supervisorAjeno = usuarioDeArea("supervisor-listado-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-listado-ordenes", area, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea del listado","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		var conLinea = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		var sinLinea = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		var ajena = altaComo("ordenes-produccion", datosAltaOrden(otraArea, version), supervisorAjeno);
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", conLinea.path("id").asText()).with(supervisor).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(linea)))
+				.andExpect(status().isOk());
+
+		String listado = "/api/v1/ordenes-produccion";
+		mvc.perform(get(listado).param("sort", "codigo", "id").param("size", "1").with(supervisor))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2))
+				.andExpect(jsonPath("$.content[0].id").value(conLinea.path("id").asText()))
+				.andExpect(jsonPath("$.content[0].codigo").value(conLinea.path("codigo").asText()))
+				.andExpect(jsonPath("$.content[0].versionId").value(version))
+				.andExpect(jsonPath("$.content[0].productoNombre").value("Producto de orden de prueba"))
+				.andExpect(jsonPath("$.content[0].lineaId").value(linea))
+				.andExpect(jsonPath("$.content[0].lineaNombre").value("Línea del listado"))
+				.andExpect(jsonPath("$.content[0].cantidadObjetivo").value(12.5))
+				.andExpect(jsonPath("$.content[0].fechaObjetivo").value("2026-12-15"));
+		mvc.perform(get(listado).param("sort", "codigo", "id").param("size", "1").param("page", "1").with(supervisor))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.content[0].id").value(sinLinea.path("id").asText()))
+				.andExpect(jsonPath("$.content[0].lineaNombre").value(nullValue()));
+		mvc.perform(get(listado).with(supervisorAjeno))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(ajena.path("id").asText()));
 	}
 
 	@Test
