@@ -112,6 +112,7 @@ public class ProgramacionOrdenService {
         }
         UUID versionId = entidades.id(orden.getVersion());
         seleccion.lineaCompatible(areaId, versionId, request.lineaId());
+        // versionActiva toma el mismo bloqueo que usa el catálogo al editar las operaciones requeridas.
         consultas.versionActiva(versionId);
         // La fila de la línea serializa confirmaciones de distintas órdenes sobre el mismo recurso.
         var linea = entidades.bloquear(Linea.class, request.lineaId());

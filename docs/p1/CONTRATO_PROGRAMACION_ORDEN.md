@@ -67,6 +67,10 @@ Programación y Mantenimiento toman el mismo bloqueo de línea. Si se confirma p
 
 La edición o eliminación de un recurso compatible comparte ese bloqueo con la programación. Si el cambio deja sin cobertura una orden vigente que la línea podía producir, se rechaza con `409`. Si hay otro recurso que cubre las operaciones afectadas, el cambio se puede guardar.
 
+La desactivación de una máquina o línea también conserva la cobertura de las órdenes vigentes. Al trasladar una máquina activa, se bloquean las líneas de origen y destino en un orden común. Se verifica la cobertura del origen y el mantenimiento del destino antes de aceptar el cambio.
+
+La confirmación también comparte el bloqueo de la versión con el catálogo. Si agregar, trasladar o quitar una operación de producto deja sin cobertura una orden vigente, el cambio devuelve `409`. Los cambios de nombre o secuencia de una operación conservan su flujo habitual.
+
 Al reprogramar, la vista conserva el instante original de cada extremo del período que el usuario deja intacto, incluidos sus microsegundos. Para validar el intervalo, el servidor recibe para cada extremo la hora local editada o el instante original.
 
 Reactivar una máquina o mover una máquina activa toma ese bloqueo en la línea de destino. Si una ventana confirmada pendiente de la máquina cruza una orden vigente o impide confirmar que el período está libre, el cambio devuelve `409` y conserva la asignación y el estado de la máquina.

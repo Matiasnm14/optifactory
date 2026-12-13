@@ -20,6 +20,7 @@ import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.repository.repos.EstadoOperativoRepository;
 import edu.upb.optifacotry.repository.repos.ParadaRepository;
 import edu.upb.optifacotry.repository.repos.IntervencionRepository;
+import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RevisionPreventivaRepository;
 import jakarta.persistence.criteria.JoinType;
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.List;
 import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
@@ -54,13 +56,16 @@ public class MaquinaService {
     private final ParadaRepository paradas;
     private final IntervencionRepository intervenciones;
     private final RevisionPreventivaRepository revisionesPreventivas;
+    private final CoberturaOrdenesVigentes cobertura;
+    private final LineaRepository lineas;
 
     public MaquinaService(MaquinaRepository repository, PermisosService permisos, EntidadesJpa entidades,
                          AuditoriaCambioService auditoria, JsonMapper json,
                          DocumentoMaquinaRepository documentos, RecursoCompatibleRepository recursos,
                          EstadoOperativoRepository estados, ParadaRepository paradas,
                          IntervencionRepository intervenciones,
-                         RevisionPreventivaRepository revisionesPreventivas) {
+                         RevisionPreventivaRepository revisionesPreventivas,
+                         CoberturaOrdenesVigentes cobertura, LineaRepository lineas) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -72,6 +77,8 @@ public class MaquinaService {
         this.paradas = paradas;
         this.intervenciones = intervenciones;
         this.revisionesPreventivas = revisionesPreventivas;
+        this.cobertura = cobertura;
+        this.lineas = lineas;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -205,39 +212,44 @@ public class MaquinaService {
         Maquina entidad = entidades.bloquear(Maquina.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
+        UUID origen = anterior.lineaId();
         UUID destino = request.lineaId();
-        boolean cambiaLinea = !Objects.equals(anterior.lineaId(), destino);
+        boolean cambiaLinea = !Objects.equals(origen, destino);
         Boolean activo = request.activo() == null ? anterior.activo() : request.activo();
+        boolean retiraCobertura = origen != null && Boolean.TRUE.equals(anterior.activo())
+                && (cambiaLinea || !Boolean.TRUE.equals(activo));
         boolean incorporaMaquinaActiva = Boolean.TRUE.equals(activo)
                 && (cambiaLinea || !Boolean.TRUE.equals(anterior.activo()));
-        if (destino != null && (cambiaLinea || incorporaMaquinaActiva)) {
-            // La programación usa el mismo bloqueo antes de comprobar las ventanas de la línea.
-            Linea linea;
-            try {
-                linea = entidades.bloquear(Linea.class, destino);
-            } catch (ResourceNotFoundException exception) {
-                throw new ConflictException("La operación requiere una referencia existente.");
-            }
-            entidades.refrescar(linea);
+        boolean validaDestino = destino != null && (cambiaLinea || incorporaMaquinaActiva);
+        List<CoberturaOrdenesVigentes.Asignacion> asignaciones = List.of();
+        if (retiraCobertura || validaDestino) {
+            var bloqueadas = cobertura.bloquearLineas(retiraCobertura ? origen : null, validaDestino ? destino : null);
             actor = permisos.actorActualParaEscritura();
             if (!actor.roles().contains("RESPONSABLE_MANTENIMIENTO")) {
                 throw new ForbiddenOperationException("Se requiere el rol vigente de Responsable de Mantenimiento.");
             }
             verificarAreas(entidad, actor.areas());
-            UUID areaDestino = entidades.id(linea.getArea());
-            AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(areaDestino));
-            if (Boolean.FALSE.equals(activo)) {
-                throw new ConflictException("No se puede asignar una máquina desactivada a una línea.");
+            if (validaDestino) {
+                Linea linea = bloqueadas.get(destino);
+                UUID areaDestino = entidades.id(linea.getArea());
+                AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(areaDestino));
+                if (Boolean.FALSE.equals(activo)) {
+                    throw new ConflictException("No se puede asignar una máquina desactivada a una línea.");
+                }
+                RecursosActivos.verificarLineaActiva(linea);
+                if (incorporaMaquinaActiva && revisionesPreventivas.interfiereConOrdenVigente(id, destino, areaDestino,
+                        OrdenProduccionRepository.ESTADOS_OCUPACION)) {
+                    throw new ConflictException("La máquina tiene una ventana de mantenimiento que interfiere con una orden vigente de la línea.");
+                }
             }
-            RecursosActivos.verificarLineaActiva(linea);
-            if (incorporaMaquinaActiva && revisionesPreventivas.interfiereConOrdenVigente(id, destino, areaDestino,
-                    OrdenProduccionRepository.ESTADOS_OCUPACION)) {
-                throw new ConflictException("La máquina tiene una ventana de mantenimiento que interfiere con una orden vigente de la línea.");
+            if (retiraCobertura) {
+                asignaciones = cobertura.enLinea(bloqueadas.get(origen));
             }
         }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         repository.flush();
+        cobertura.verificar(asignaciones);
         entidades.refrescar(entidad);
         var respuesta = toResponse(entidad);
         auditoria.agregarAuditoria("maquinas", id, "ACTUALIZAR", json.valueToTree(anterior),
@@ -277,13 +289,8 @@ public class MaquinaService {
         }
         verificarAreas(actual, permisos.actorActual().areas());
         UUID lineaId = entidades.id(actual.getLinea());
-        if (request.idLine() != null) {
-            try {
-                entidades.bloquear(Linea.class, request.idLine());
-                lineaId = request.idLine();
-            } catch (ResourceNotFoundException ignored) {
-                // Se conserva la línea anterior si la solicitada no existe.
-            }
+        if (request.idLine() != null && lineas.existsById(request.idLine())) {
+            lineaId = request.idLine();
         }
         update(request.id(), datosActualizados(actual, lineaId, request.ubicacion()));
         return ResponseEntity.ok().build();

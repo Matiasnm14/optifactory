@@ -6027,6 +6027,114 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void conservaCoberturaAlDesactivarOTrasladarLaUnicaMaquinaDeUnaOrdenVigente() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("maquina-unica-orden-vigente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String origen = altaLineaPersonal("Línea con una sola máquina compatible");
+		String destino = altaLineaPersonal("Destino del equipo compatible");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación cubierta por una máquina", 1);
+		UUID maquina = maquinaDeProgramacion(origen, "Única máquina compatible de origen");
+		altaRecursoParaCompatibilidad(operacion, null, maquina.toString(), supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno con una sola máquina","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(origen, turno, "2026-12-23T10:00:00Z", "2026-12-23T14:00:00Z"), supervisor)
+				.andExpect(status().isOk());
+
+		enviarCambioMaquina(maquina, origen, false, mantenimiento).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		enviarCambioMaquina(maquina, destino, null, mantenimiento).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		mvc.perform(get("/api/v1/maquinas/{id}", maquina).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true))
+				.andExpect(jsonPath("$.lineaId").value(origen));
+
+		altaRecursoParaCompatibilidad(operacion, origen, null, supervisor);
+		enviarCambioMaquina(maquina, origen, false, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(maquina, origen, true, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(maquina, destino, null, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+		mvc.perform(put("/api/v1/lineas/{id}", origen).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"areaId":"%s","nombre":"Línea de origen","activo":false}
+						""".formatted(areaPruebas))).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		mvc.perform(get("/api/v1/lineas/{id}", origen).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		String operacionNueva = """
+				{"versionId":"%s","nombre":"Operación adicional sin cobertura","secuencia":2}
+				""".formatted(version);
+		enviarAlta("operaciones-producto", operacionNueva, supervisor).andExpect(status().isConflict());
+		String otraVersion = altaVersionParaOrden(true);
+		String operacionTrasladable = altaOperacionProducto(otraVersion, "Operación en una versión sin órdenes", 1);
+		mvc.perform(put("/api/v1/operaciones-producto/{id}", operacionTrasladable).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(operacionNueva)).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/operaciones-producto/{id}", operacionTrasladable).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.versionId").value(otraVersion));
+	}
+
+	@Test
+	void serializaLaConfirmacionYLaDesactivacionDeLaUnicaMaquinaCompatible() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("desactivacion-cobertura-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de desactivación concurrente");
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina de desactivación concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de desactivación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, null, maquina.toString(), supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de desactivación concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-24T10:00:00Z", "2026-12-24T14:00:00Z");
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var desactivacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarCambioMaquina(maquina, linea, false, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), desactivacion.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	@Test
+	void serializaLaConfirmacionYElAltaDeUnaOperacionRequeridaPorLaVersion() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea de catálogo concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación cubierta antes de confirmar", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de catálogo concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-26T10:00:00Z", "2026-12-26T14:00:00Z");
+		String datosOperacion = """
+				{"versionId":"%s","nombre":"Operación sin cobertura durante la confirmación","secuencia":2}
+				""".formatted(version);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var altaOperacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarAlta("operaciones-producto", datosOperacion, supervisor).andReturn().getResponse().getStatus();
+			});
+			assertThat(List.of(programacion.get(15, TimeUnit.SECONDS), altaOperacion.get(15, TimeUnit.SECONDS)))
+					.isIn(List.of(200, 409), List.of(409, 201));
+		}
+	}
+
+	@Test
 	void protegeElUltimoRecursoCompatiblePorMaquinaDeUnaOrdenConfirmada() throws Exception {
 		var supervisor = user("operador");
 		String linea = altaLineaPersonal("Línea con cobertura que se debe proteger");

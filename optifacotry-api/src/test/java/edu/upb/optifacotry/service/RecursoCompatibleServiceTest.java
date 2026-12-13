@@ -2,8 +2,6 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.RecursoCompatibleRequestDto;
 import edu.upb.optifacotry.repository.entity.RecursoCompatible;
-import edu.upb.optifacotry.repository.repos.LineaRepository;
-import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import org.junit.jupiter.api.Test;
@@ -51,7 +49,7 @@ class RecursoCompatibleServiceTest {
     private static class ServicioProbado extends RecursoCompatibleService {
         ServicioProbado() {
             super(mock(RecursoCompatibleRepository.class), mock(PermisosService.class), mock(EntidadesJpa.class),
-                    mock(AuditoriaCambioService.class), mock(LineaRepository.class), mock(OrdenProduccionRepository.class));
+                    mock(AuditoriaCambioService.class), mock(CoberturaOrdenesVigentes.class));
         }
 
         void aplicar(RecursoCompatibleRequestDto request, RecursoCompatible entity) {
