@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.ReservaMaterial;
 import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
+import edu.upb.optifacotry.repository.repos.BloqueoLoteRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -30,14 +31,19 @@ public class ReservaMaterialService {
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final MovimientoInventarioService inventario;
+    private final BloqueoLoteRepository bloqueos;
+    private final ContextoCalidadLote contextoCalidad;
 
     public ReservaMaterialService(ReservaMaterialRepository repository,
                                   PermisosService permisos,
-                                  EntidadesJpa entidades, MovimientoInventarioService inventario) {
+                                  EntidadesJpa entidades, MovimientoInventarioService inventario,
+                                  BloqueoLoteRepository bloqueos, ContextoCalidadLote contextoCalidad) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.inventario = inventario;
+        this.bloqueos = bloqueos;
+        this.contextoCalidad = contextoCalidad;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -78,6 +84,8 @@ public class ReservaMaterialService {
         if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId())) {
             throw new InvalidRequestException("La reserva conserva su artículo de origen.");
         }
+        if (request.articuloId() != null) entidades.bloquear(Articulo.class, request.articuloId());
+        protegerCruceConfirmado(entidad, request);
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
         verificarSaldo(entidad);
@@ -100,17 +108,23 @@ public class ReservaMaterialService {
     private void verificarAreas(ReservaMaterial entidad, Set<UUID> areas) {
         AmbitoAreas.verificar(areas, () -> {
             var orden = entidad.getOrden();
-            var lineaOrden = orden == null ? null : orden.getLinea();
-            var areaLineaOrden = lineaOrden == null ? null : lineaOrden.getArea();
             var lote = entidad.getLote();
-            var operacionOrigenLote = lote == null ? null : lote.getOperacionOrigen();
-            var ordenOperacionOrigenLote = operacionOrigenLote == null ? null : operacionOrigenLote.getOrden();
-            var lineaOrdenOperacionOrigenLote = ordenOperacionOrigenLote == null
-                    ? null : ordenOperacionOrigenLote.getLinea();
-            var areaLineaOrdenOperacionOrigenLote = lineaOrdenOperacionOrigenLote == null
-                    ? null : lineaOrdenOperacionOrigenLote.getArea();
-            return AmbitoAreas.presentes(entidades.id(areaLineaOrden), entidades.id(areaLineaOrdenOperacionOrigenLote));
+            return AmbitoAreas.presentes(orden == null ? null : entidades.id(orden.getArea()),
+                    lote == null ? null : contextoCalidad.area(lote));
         });
+    }
+
+    private void protegerCruceConfirmado(ReservaMaterial reserva, ReservaMaterialRequestDto request) {
+        if (bloqueos.existsByReserva_Id(reserva.getId())
+                && (!Objects.equals(entidades.id(reserva.getAlmacen()), request.almacenId())
+                    || !Objects.equals(entidades.id(reserva.getLote()), request.loteId())
+                    || !Objects.equals(entidades.id(reserva.getOrden()), request.ordenId())
+                    || request.cantidad() == null || reserva.getCantidad() == null
+                    || reserva.getCantidad().compareTo(request.cantidad()) != 0
+                    || (!ContextoCalidadLote.reservaVigente(reserva) && request.estado() != null
+                        && "ACTIVA".equalsIgnoreCase(request.estado().strip())))) {
+            throw new ConflictException("Una reserva con cruce confirmado conserva sus referencias y cantidad y solo puede cerrarse.");
+        }
     }
 
     private void applyRequest(ReservaMaterialRequestDto request, ReservaMaterial entity) {

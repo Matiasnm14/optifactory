@@ -12,12 +12,20 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.UUID;
 
 @Getter
 @Setter
 @Entity
 @Table(name = "bloqueos_lote")
 public class BloqueoLote extends BaseEntity {
+
+    @Column(name = "clave_operacion", unique = true)
+    private UUID claveOperacion;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reserva_id")
+    private ReservaMaterial reserva;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "lote_id", foreignKey = @ForeignKey(name = "fk_bloqueos_lote_lote_id"))

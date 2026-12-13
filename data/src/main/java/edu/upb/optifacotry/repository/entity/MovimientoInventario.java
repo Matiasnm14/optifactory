@@ -20,6 +20,10 @@ import java.util.UUID;
 @Table(name = "movimientos_inventario")
 public class MovimientoInventario extends BaseEntity {
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reproceso_id")
+    private DisposicionLote reproceso;
+
     @Column(name = "tipo", columnDefinition = "text")
     private String tipo;
 

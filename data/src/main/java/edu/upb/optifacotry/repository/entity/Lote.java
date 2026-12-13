@@ -19,6 +19,10 @@ import java.time.LocalDate;
 public class Lote extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "area_id")
+    private Area area;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "articulo_id", foreignKey = @ForeignKey(name = "fk_lotes_articulo_id"))
     private Articulo articulo;
 

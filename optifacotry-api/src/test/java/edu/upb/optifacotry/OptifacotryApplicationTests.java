@@ -4929,6 +4929,279 @@ class OptifacotryApplicationTests {
 				.findFirst().orElseThrow();
 	}
 
+	@Test
+	void controlaElLoteDesdeProduccionHastaSuDisposicionFisicaConHistorial() throws Exception {
+		var caso = prepararCalidadLote("flujo", true);
+		var usos = "\"RESERVA\",\"CONSUMO_PRODUCCION\"";
+		String datos = datosBloqueoCalidad(caso, 30, UUID.randomUUID(), usos);
+		var bloqueo = altaComo("bloqueos-lote", datos, caso.calidad());
+		String id = bloqueo.path("id").asText();
+		assertThat(altaComo("bloqueos-lote", datos, caso.calidad())).isEqualTo(bloqueo);
+		assertThat(bloqueo.path("responsableId").asText()).isEqualTo(caso.calidadId());
+		assertThat(bloqueo.path("bloqueadoEn").asText()).isNotBlank();
+		enviarAlta("bloqueos-lote", datos.replace("\"cantidad\":30", "\"cantidad\":31"), caso.calidad())
+				.andExpect(status().isConflict());
+		comprobarSaldoCalidad(caso, 100, 30, 70);
+		mvc.perform(get("/api/v1/existencias-inventario").param("loteId", caso.lote().toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk()).andExpect(jsonPath("$.content[0].disponibles").value(100));
+		String vista = "/api/v1/operaciones-orden/{id}/disponibilidad-materiales";
+		mvc.perform(get(vista, caso.operacion()).with(caso.produccion())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].disponibles").value(70));
+		mvc.perform(get(vista, caso.operacion()).with(caso.externo())).andExpect(status().isNotFound());
+		enviarAlta("movimientos-inventario", salidaCalidad(caso, 71), caso.inventario()).andExpect(status().isConflict());
+		enviarAlta("reservas-materiales", datosReservaCalidad(caso, 71), caso.inventario()).andExpect(status().isConflict());
+		enviarAlta("disposiciones-lote", datosDisposicionCalidad(id, "LIBERACION", 10), caso.inventario())
+				.andExpect(status().isForbidden());
+		String liberar = datosDisposicionCalidad(id, "LIBERACION", 10);
+		var liberada = altaComo("disposiciones-lote", liberar, caso.calidad());
+		assertThat(altaComo("disposiciones-lote", liberar, caso.calidad())).isEqualTo(liberada);
+		assertThat(liberada.path("responsableId").asText()).isEqualTo(caso.calidadId());
+		assertThat(liberada.path("justificacion").asText()).isEqualTo("Decisión documentada");
+		assertThat(liberada.path("decididaEn").asText()).isNotBlank();
+		enviarAlta("disposiciones-lote", liberar.replace("\"cantidad\":10", "\"cantidad\":1"), caso.calidad())
+				.andExpect(status().isConflict());
+		comprobarSaldoCalidad(caso, 100, 20, 80);
+
+		String reproceso = altaComo("disposiciones-lote", agregarCampo(datosDisposicionCalidad(id, "REPROCESO", 8),
+				"operacionOrdenId", caso.operacion().toString()), caso.calidad()).path("id").asText();
+		comprobarSaldoCalidad(caso, 100, 20, 80);
+		enviarAlta("movimientos-inventario", salidaCalidad(caso, 81), caso.inventario()).andExpect(status().isConflict());
+		enviarAlta("movimientos-inventario", agregarCampo(salidaCalidad(caso, 9), "reprocesoId", reproceso),
+				caso.inventario()).andExpect(status().isConflict());
+		enviarAlta("movimientos-inventario", agregarCampo(datosMovimiento("SALIDA", caso.articulo(), caso.almacen(),
+				caso.lote(), 1, UUID.randomUUID()), "reprocesoId", reproceso), caso.inventario()).andExpect(status().isBadRequest());
+		UUID otraOperacion = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO operaciones_orden (id, orden_id, operacion_producto_id)
+				SELECT ?, orden_id, operacion_producto_id FROM operaciones_orden WHERE id = ?
+				""", otraOperacion, caso.operacion());
+		enviarAlta("movimientos-inventario", agregarCampo(salidaCalidad(caso, 1)
+				.replace(caso.operacion().toString(), otraOperacion.toString()), "reprocesoId", reproceso), caso.inventario())
+				.andExpect(status().isBadRequest());
+
+		String descarte = altaComo("disposiciones-lote", datosDisposicionCalidad(id, "DESCARTE", 5), caso.calidad())
+				.path("id").asText();
+		comprobarSaldoCalidad(caso, 100, 20, 80);
+		mvc.perform(get("/api/v1/existencias-inventario").param("loteId", caso.lote().toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk()).andExpect(jsonPath("$.content[0].disponibles").value(87));
+		String comando = claveConfirmacionCalidad();
+		enviarAlta("disposiciones-lote/" + descarte + "/confirmar", comando, caso.calidad()).andExpect(status().isForbidden());
+		var salida = confirmarCalidad(descarte, comando, caso.inventario());
+		assertThat(salida.path("estado").asText()).isEqualTo("EJECUTADA");
+		assertThat(salida.path("movimientoId").asText()).isNotBlank();
+		assertThat(confirmarCalidad(descarte, comando, caso.inventario())).isEqualTo(salida);
+		enviarAlta("disposiciones-lote/" + descarte + "/confirmar", claveConfirmacionCalidad(), caso.inventario())
+				.andExpect(status().isConflict());
+		comprobarSaldoCalidad(caso, 95, 15, 80);
+
+		String devolucion = altaComo("disposiciones-lote", datosDisposicionCalidad(id, "DEVOLUCION", 3), caso.calidad())
+				.path("id").asText();
+		String confirmarDevolucion = claveConfirmacionCalidad();
+		jdbc.execute("""
+				ALTER TABLE disposiciones_lote ADD CONSTRAINT prueba_rechaza_vinculo_hu18
+				CHECK (id <> '%s'::uuid OR movimiento_id IS NULL) NOT VALID
+				""".formatted(UUID.fromString(devolucion)));
+		try {
+			enviarAlta("disposiciones-lote/" + devolucion + "/confirmar", confirmarDevolucion, caso.inventario())
+					.andExpect(status().isBadRequest());
+			comprobarSaldoCalidad(caso, 95, 15, 80);
+			mvc.perform(get("/api/v1/disposiciones-lote/{id}", devolucion).with(caso.inventario()))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PENDIENTE_EJECUCION"));
+		} finally {
+			jdbc.execute("ALTER TABLE disposiciones_lote DROP CONSTRAINT prueba_rechaza_vinculo_hu18");
+		}
+		var salidaProveedor = confirmarCalidad(devolucion, confirmarDevolucion, caso.inventario());
+		mvc.perform(get("/api/v1/movimientos-inventario/{id}", salidaProveedor.path("movimientoId").asText())
+				.with(caso.inventario())).andExpect(status().isOk()).andExpect(jsonPath("$.tipo").value("SALIDA"));
+		comprobarSaldoCalidad(caso, 92, 12, 80);
+
+		var resultadoReproceso = altaComo("disposiciones-lote", agregarCampo(datosDisposicionCalidad(id, "LIBERACION", 3),
+				"reprocesoOrigenId", reproceso), caso.calidad());
+		assertThat(resultadoReproceso.path("reprocesoOrigenId").asText()).isEqualTo(reproceso);
+		var consumo = altaComo("movimientos-inventario", agregarCampo(salidaCalidad(caso, 2), "reprocesoId", reproceso),
+				caso.inventario());
+		assertThat(consumo.path("reprocesoId").asText()).isEqualTo(reproceso);
+		comprobarSaldoCalidad(caso, 90, 7, 83);
+		mvc.perform(get(vista, caso.operacion()).with(caso.produccion())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].disponibles").value(83));
+		mvc.perform(get("/api/v1/disposiciones-lote/{id}", reproceso).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.disponibleReproceso").value(3));
+		mvc.perform(get("/api/v1/disposiciones-lote").param("bloqueoId", id).with(caso.inventario()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(5));
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", id).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendienteDecision").value(4)).andExpect(jsonPath("$.cantidadRestringida").value(7));
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", id).with(caso.externo())).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/bloqueos-lote").with(caso.externo())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get("/api/v1/disposiciones-lote/{id}", reproceso).with(caso.externo())).andExpect(status().isNotFound());
+		mvc.perform(put("/api/v1/bloqueos-lote/{id}", id).with(caso.calidad()).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isForbidden());
+		mvc.perform(delete("/api/v1/disposiciones-lote/{id}", reproceso).with(caso.calidad()).with(csrf()))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void distingueUnCruceVerificadoYUnLoteSinAreaEnCalidad() throws Exception {
+		var caso = prepararCalidadLote("cruce", false);
+		String reserva = altaComo("reservas-materiales", datosReservaCalidad(caso, 30), caso.inventario()).path("id").asText();
+		String usos = "\"RESERVA\"";
+		String sinCruce = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad())
+				.path("id").asText();
+		var desconocido = saldoCalidad(caso);
+		assertThat(desconocido.path("estado").asText()).isEqualTo("NO_VERIFICADO");
+		assertThat(desconocido.path("disponibles").isNull()).isTrue();
+		assertThat(desconocido.path("minimoGarantizado").asInt()).isEqualTo(50);
+		altaComo("disposiciones-lote", datosDisposicionCalidad(sinCruce, "LIBERACION", 20), caso.calidad());
+		String conCruce = altaComo("bloqueos-lote", agregarCampo(datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos),
+				"reservaId", reserva), caso.calidad()).path("id").asText();
+		var confirmado = saldoCalidad(caso);
+		assertThat(confirmado.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(confirmado.path("reservadasBloqueadas").asInt()).isEqualTo(20);
+		assertThat(confirmado.path("disponibles").asInt()).isEqualTo(70);
+		enviarAlta("bloqueos-lote", agregarCampo(datosBloqueoCalidad(caso, 11, UUID.randomUUID(), usos), "reservaId", reserva),
+				caso.calidad()).andExpect(status().isConflict());
+		String pendiente = altaComo("disposiciones-lote", datosDisposicionCalidad(conCruce, "DESCARTE", 5), caso.calidad())
+				.path("id").asText();
+		enviarAlta("disposiciones-lote/" + pendiente + "/confirmar", claveConfirmacionCalidad(), caso.inventario())
+				.andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/reservas-materiales/{id}", reserva).with(caso.inventario()).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosReservaCalidad(caso, 25))).andExpect(status().isConflict());
+		mvc.perform(put("/api/v1/reservas-materiales/{id}", reserva).with(caso.inventario()).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosReservaCalidad(caso, 30).replace("ACTIVA", "LIBERADA")))
+				.andExpect(status().isOk());
+		confirmarCalidad(pendiente, claveConfirmacionCalidad(), caso.inventario());
+		comprobarSaldoCalidad(caso, 95, 15, 80);
+
+		UUID sinArea = UUID.randomUUID();
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", sinArea, caso.articulo());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", caso.articulo(), caso.almacen(), sinArea,
+				10, UUID.randomUUID()), caso.inventario());
+		UUID historico = UUID.randomUUID();
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad, usos_restringidos) VALUES (?, ?, 4, 'LEGADO')",
+				historico, sinArea);
+		enviarAlta("bloqueos-lote", datosBloqueoCalidad(caso, 1, UUID.randomUUID(), usos)
+				.replace(caso.lote().toString(), sinArea.toString()), caso.calidad()).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", historico).with(caso.calidad())).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/existencias-inventario").param("loteId", sinArea.toString()).param("uso", "SALIDA_GENERAL")
+				.with(caso.inventario())).andExpect(status().isOk()).andExpect(jsonPath("$.content[0].bloqueoGlobalAplicable").value(4));
+	}
+
+	@Test
+	void comparteElBloqueoDeArticuloEntreSalidasYDecisionesDeCalidad() throws Exception {
+		var caso = prepararCalidadLote("carrera", false);
+		String usos = "\"SALIDA_GENERAL\"";
+		CyclicBarrier partida = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var bloquear = ejecutor.submit(() -> {
+				partida.await(10, TimeUnit.SECONDS);
+				return enviarAlta("bloqueos-lote", datosBloqueoCalidad(caso, 60, UUID.randomUUID(), usos), caso.calidad())
+						.andReturn().getResponse().getStatus();
+			});
+			var sacar = ejecutor.submit(() -> {
+				partida.await(10, TimeUnit.SECONDS);
+				return enviarAlta("movimientos-inventario", datosMovimiento("SALIDA", caso.articulo(), caso.almacen(),
+						caso.lote(), 60, UUID.randomUUID()), caso.inventario()).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{bloquear.get(15, TimeUnit.SECONDS), sacar.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(201, 409);
+		}
+		String id = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 30, UUID.randomUUID(), usos), caso.calidad())
+				.path("id").asText();
+		CyclicBarrier decidir = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			java.util.concurrent.Callable<Integer> peticion = () -> {
+				decidir.await(10, TimeUnit.SECONDS);
+				return enviarAlta("disposiciones-lote", datosDisposicionCalidad(id, "LIBERACION", 20), caso.calidad())
+						.andReturn().getResponse().getStatus();
+			};
+			var primera = ejecutor.submit(peticion);
+			var segunda = ejecutor.submit(peticion);
+			assertThat(new int[]{primera.get(15, TimeUnit.SECONDS), segunda.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(201, 409);
+		}
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", id).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendienteDecision").value(10));
+	}
+
+	private LoteCalidadPrueba prepararCalidadLote(String caso, boolean producido) throws Exception {
+		String area = altaArea("Calidad de lotes " + caso);
+		var inventario = usuarioDeArea("inventario-calidad-" + caso, area, "INVENTARIO");
+		var produccion = usuarioDeArea("produccion-calidad-" + caso, area, "OPERACION");
+		String cuentaExterna = altaUsuario("area-ajena-calidad-" + caso, altaArea("Área ajena de lotes " + caso), true);
+		asignarRol(cuentaExterna, "CALIDAD");
+		asignarRol(cuentaExterna, "OPERACION");
+		var externo = user("area-ajena-calidad-" + caso);
+		String calidadId = altaUsuario("calidad-lote-" + caso, area, true);
+		asignarRol(calidadId, "CALIDAD");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), orden = UUID.randomUUID();
+		UUID operacion = UUID.randomUUID(), operacionProducto = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, unidad, requiere_lote, activo) VALUES (?, 'ud', true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO ordenes_produccion (id, area_id, estado) VALUES (?, ?, 'EN_PRODUCCION')", orden, UUID.fromString(area));
+		jdbc.update("INSERT INTO operaciones_producto (id, nombre) VALUES (?, 'Operación de prueba')", operacionProducto);
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id, operacion_producto_id) VALUES (?, ?, ?)", operacion, orden,
+				operacionProducto);
+		jdbc.update("INSERT INTO materiales_requeridos (id, operacion_id, articulo_id, cantidad_por_unidad) VALUES (?, ?, ?, 1)",
+				UUID.randomUUID(), operacionProducto, articulo);
+		String datosLote = "{\"articuloId\":\"%s\",\"codigo\":\"%s\"}".formatted(articulo, caso);
+		datosLote = producido ? agregarCampo(datosLote, "operacionOrigenId", operacion.toString())
+				: agregarCampo(datosLote, "areaId", area);
+		UUID lote = UUID.fromString(altaComo("lotes", datosLote, inventario).path("id").asText());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID()), inventario);
+		return new LoteCalidadPrueba(articulo, almacen, lote, orden, operacion, calidadId, user("calidad-lote-" + caso),
+				inventario, produccion, externo);
+	}
+
+	private record LoteCalidadPrueba(UUID articulo, UUID almacen, UUID lote, UUID orden, UUID operacion, String calidadId,
+			RequestPostProcessor calidad, RequestPostProcessor inventario, RequestPostProcessor produccion,
+			RequestPostProcessor externo) {
+	}
+
+	private static String datosBloqueoCalidad(LoteCalidadPrueba caso, int cantidad, UUID clave, String usos) {
+		return """
+				{"loteId":"%s","almacenId":"%s","cantidad":%d,"usosRestringidos":[%s],
+				 "motivo":"Control de calidad","claveOperacion":"%s"}
+				""".formatted(caso.lote(), caso.almacen(), cantidad, usos, clave);
+	}
+
+	private static String datosDisposicionCalidad(String bloqueo, String decision, int cantidad) {
+		return """
+				{"bloqueoId":"%s","decision":"%s","cantidad":%d,
+				 "justificacion":"Decisión documentada","claveOperacion":"%s"}
+				""".formatted(bloqueo, decision, cantidad, UUID.randomUUID());
+	}
+
+	private static String datosReservaCalidad(LoteCalidadPrueba caso, int cantidad) {
+		return """
+				{"articuloId":"%s","almacenId":"%s","loteId":"%s","ordenId":"%s","cantidad":%d,"estado":"ACTIVA"}
+				""".formatted(caso.articulo(), caso.almacen(), caso.lote(), caso.orden(), cantidad);
+	}
+
+	private static String salidaCalidad(LoteCalidadPrueba caso, int cantidad) {
+		return agregarCampo(datosMovimiento("SALIDA", caso.articulo(), caso.almacen(), caso.lote(), cantidad, UUID.randomUUID()),
+				"operacionOrdenId", caso.operacion().toString());
+	}
+
+	private static String claveConfirmacionCalidad() {
+		return "{\"claveOperacion\":\"%s\"}".formatted(UUID.randomUUID());
+	}
+
+	private JsonNode confirmarCalidad(String disposicion, String datos, RequestPostProcessor actor) throws Exception {
+		return deserializar(enviarAlta("disposiciones-lote/" + disposicion + "/confirmar", datos, actor).andExpect(status().isOk()));
+	}
+
+	private JsonNode saldoCalidad(LoteCalidadPrueba caso) throws Exception {
+		return saldoDe(consultarExistencias("/api/v1/existencias-inventario?loteId=" + caso.lote(), caso.inventario()),
+				caso.articulo(), "LOTE");
+	}
+
+	private void comprobarSaldoCalidad(LoteCalidadPrueba caso, int fisico, int bloqueado, int disponible) throws Exception {
+		var saldo = saldoCalidad(caso);
+		assertThat(saldo.path("existentes").asInt()).isEqualTo(fisico);
+		assertThat(saldo.path("bloqueadas").asInt()).isEqualTo(bloqueado);
+		assertThat(saldo.path("disponibles").asInt()).isEqualTo(disponible);
+	}
+
 	private static String datosMovimiento(String tipo, UUID articulo, UUID almacen, UUID lote,
 	                                     int cantidad, UUID clave) {
 		return """
