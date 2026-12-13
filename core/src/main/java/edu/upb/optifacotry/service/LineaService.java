@@ -15,10 +15,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,10 +35,12 @@ public class LineaService {
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
     private final JsonMapper json;
+    private final CoberturaOrdenesVigentes cobertura;
 
     public LineaService(LineaRepository repository, OrdenProduccionRepository ordenes,
                          RegistroProduccionRepository registros, ReporteAvanceOrdenRepository reportes, PermisosService permisos,
-                         EntidadesJpa entidades, AuditoriaCambioService auditoria, JsonMapper json) {
+                         EntidadesJpa entidades, AuditoriaCambioService auditoria, JsonMapper json,
+                         CoberturaOrdenesVigentes cobertura) {
         this.repository = repository;
         this.ordenes = ordenes;
         this.registros = registros;
@@ -45,6 +49,7 @@ public class LineaService {
         this.entidades = entidades;
         this.auditoria = auditoria;
         this.json = json;
+        this.cobertura = cobertura;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO', 'PERSONAL', 'CALIDAD')")
@@ -79,7 +84,7 @@ public class LineaService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('RESPONSABLE_MANTENIMIENTO')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LineaResponseDto update(UUID id, LineaRequestDto request) {
         var actor = permisos.actorActual();
         Linea entidad = entidades.bloquear(Linea.class, id);
@@ -91,8 +96,11 @@ public class LineaService {
                 && (ordenes.existsByLinea_Id(id) || registros.existsByLinea_Id(id) || reportes.existsByLineaId(id))) {
             throw new ConflictException("No se puede cambiar el área de una línea con órdenes o avances registrados.");
         }
+        var asignaciones = Boolean.TRUE.equals(anterior.activo()) && Boolean.FALSE.equals(request.activo())
+                ? cobertura.enLinea(entidad) : List.<CoberturaOrdenesVigentes.Asignacion>of();
         applyRequest(request, entidad);
         repository.flush();
+        cobertura.verificar(asignaciones);
         entidades.refrescar(entidad);
         var respuesta = toResponse(entidad);
         auditoria.agregarAuditoria("lineas", id, "ACTUALIZAR", json.valueToTree(anterior),

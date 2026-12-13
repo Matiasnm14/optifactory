@@ -7,14 +7,17 @@ import edu.upb.optifacotry.repository.dto.response.PlanPreventivoNoVerificableDt
 import edu.upb.optifacotry.repository.dto.response.RevisionPreventivaResponseDto;
 import edu.upb.optifacotry.repository.dto.response.VentanaMantenimientoDto;
 import edu.upb.optifacotry.repository.entity.Intervencion;
+import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.PlanPreventivo;
 import edu.upb.optifacotry.repository.entity.RevisionPreventiva;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LecturaContadorRepository;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.PlanPreventivoRepository;
 import edu.upb.optifacotry.repository.repos.RevisionPreventivaRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -29,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -45,17 +49,20 @@ public class RevisionPreventivaService {
     private final RevisionPreventivaRepository repository;
     private final PlanPreventivoRepository planes;
     private final LecturaContadorRepository lecturas;
+    private final OrdenProduccionRepository ordenes;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public RevisionPreventivaService(RevisionPreventivaRepository repository,
                                      PlanPreventivoRepository planes,
                                      LecturaContadorRepository lecturas,
+                                     OrdenProduccionRepository ordenes,
                                      PermisosService permisos,
                                      EntidadesJpa entidades) {
         this.repository = repository;
         this.planes = planes;
         this.lecturas = lecturas;
+        this.ordenes = ordenes;
         this.permisos = permisos;
         this.entidades = entidades;
     }
@@ -201,10 +208,44 @@ public class RevisionPreventivaService {
         if (COMPLETADA.equals(revision.getEstado())) {
             throw new ConflictException("La revisión ya fue completada.");
         }
-        Instant inicio = request == null ? null : request.inicioIndisponibilidad();
-        Instant fin = request == null ? null : request.finIndisponibilidad();
-        if (inicio == null || fin == null || !fin.isAfter(inicio)) {
+        if (request == null || request.inicioIndisponibilidad() == null || request.finIndisponibilidad() == null) {
             throw new InvalidRequestException("La ventana requiere inicio y fin, con el fin posterior al inicio.");
+        }
+        Instant inicio = request.inicioIndisponibilidad().truncatedTo(ChronoUnit.MICROS);
+        Instant fin = request.finIndisponibilidad().truncatedTo(ChronoUnit.MICROS);
+        var intervalo = new IntervaloConsulta(inicio, fin);
+        UUID maquinaId = entidades.id(maquinaDe(revision));
+        if (maquinaId == null) {
+            throw new ConflictException("La revisión requiere una máquina para registrar la ventana.");
+        }
+        var maquina = entidades.bloquear(Maquina.class, maquinaId);
+        entidades.refrescar(maquina);
+        UUID lineaId = entidades.id(maquina.getLinea());
+        if (lineaId == null) {
+            throw new ConflictException("La máquina debe estar asignada a una línea para registrar la ventana.");
+        }
+        // Producción toma el mismo bloqueo antes de comprobar ventanas y confirmar una orden.
+        var linea = entidades.bloquear(Linea.class, lineaId);
+        entidades.refrescar(linea);
+        var vigente = permisos.actorActualParaEscritura();
+        if (!vigente.roles().contains("MANTENIMIENTO") && !vigente.roles().contains("RESPONSABLE_MANTENIMIENTO")) {
+            throw new ForbiddenOperationException("Se requiere un rol de Mantenimiento vigente.");
+        }
+        verificarAreas(revision, vigente.areas());
+        if (!vigente.areas().contains(entidades.id(linea.getArea()))) {
+            throw new ResourceNotFoundException(id);
+        }
+        if (Boolean.TRUE.equals(revision.getVentanaConfirmada()) && inicio.equals(revision.getInicioIndisponibilidad())
+                && fin.equals(revision.getFinIndisponibilidad())) {
+            return toResponse(revision);
+        }
+        if (Boolean.TRUE.equals(maquina.getActivo())) {
+            var ocupanLinea = OrdenProduccionRepository.ocupanLinea(entidades.id(linea.getArea()), lineaId);
+            var conflictos = OrdenProduccionRepository.solapanProgramacion(intervalo.desde(), intervalo.hasta())
+                    .or(OrdenProduccionRepository.tienenProgramacionIncierta(intervalo.desde(), intervalo.hasta()));
+            if (ordenes.exists(ocupanLinea.and(conflictos))) {
+                throw new ConflictException("La ventana interfiere con una orden vigente o con un período sin verificar. Coordiná la reprogramación antes de guardar.");
+            }
         }
         revision.setInicioIndisponibilidad(inicio);
         revision.setFinIndisponibilidad(fin);

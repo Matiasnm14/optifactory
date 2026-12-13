@@ -1304,7 +1304,7 @@ class OptifacotryApplicationTests {
 		mvc.perform(put("/api/v1/lineas/{id}", linea).with(user("operador")).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(lineaDatos.replace("true", "false")))
 				.andExpect(status().isOk());
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea de origen para la orden"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea de origen para la orden"), "BORRADOR");
 		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(user("operador")).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(linea)))
 				.andExpect(status().isConflict());
@@ -2077,7 +2077,7 @@ class OptifacotryApplicationTests {
 							""".formatted(requisitoCapacitacion(capacitacion, 1))))
 					.andExpect(status().isOk());
 		}
-		String orden = guardarOrdenProgramada(origen);
+		String orden = guardarOrdenConLinea(origen, "BORRADOR");
 		String tarea = altaComo("operaciones-orden", """
 				{"ordenId":"%s","secuencia":1}
 				""".formatted(orden), operador).path("id").asText();
@@ -3853,7 +3853,7 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
-	void conservaLaProgramacionAlCambiarSoloLaLineaDeUnaOrden() throws Exception {
+	void protegeLaProgramacionEnElPutGeneralYPreservaLosDatosAlEditarPrioridad() throws Exception {
 		String origen = altaLineaPersonal("Línea de origen de la orden programada");
 		String destino = altaLineaPersonal("Línea de destino de la orden programada");
 		String orden = guardarOrdenProgramada(origen);
@@ -3874,10 +3874,12 @@ class OptifacotryApplicationTests {
 
 		String ruta = "/api/v1/ordenes-produccion/" + orden;
 		var operador = user("operador");
-		var trasladada = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
+		mvc.perform(put(ruta).with(operador).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isConflict());
+		var conservada = deserializar(mvc.perform(get(ruta).with(operador))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.lineaId").value(destino))
+				.andExpect(jsonPath("$.lineaId").value(origen))
 				.andExpect(jsonPath("$.areaId").value(areaPruebas))
 				.andExpect(jsonPath("$.estado").value("PROGRAMADA"))
 				.andExpect(jsonPath("$.prioridad").value("ALTA"))
@@ -3886,16 +3888,13 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.finProgramado").value(fin))
 				.andExpect(jsonPath("$.programadoPor").value(programador))
 				.andExpect(jsonPath("$.programadoEn").value(programadoEn)));
-		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
-				.isEqualTo(trasladada);
-
 		var sinPrioridad = deserializar(mvc.perform(put(ruta).with(operador).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content("{\"prioridad\":null}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.prioridad").isEmpty()));
 		for (String campo : List.of("lineaId", "turnoId", "inicioProgramado", "finProgramado",
 				"programadoPor", "programadoEn")) {
-			assertThat(sinPrioridad.path(campo)).isEqualTo(trasladada.path(campo));
+			assertThat(sinPrioridad.path(campo)).isEqualTo(conservada.path(campo));
 		}
 		assertThat(deserializar(mvc.perform(get(ruta).with(operador)).andExpect(status().isOk())))
 				.isEqualTo(sinPrioridad);
@@ -4153,7 +4152,7 @@ class OptifacotryApplicationTests {
 		String lineaAjena = altaComo("lineas", """
 				{"nombre":"Línea ajena","areaId":"%s"}
 				""".formatted(otraArea), supervisorAjeno).path("id").asText();
-		String propia = guardarOrdenProgramada(lineaPropia);
+		String propia = guardarOrdenConLinea(lineaPropia, "BORRADOR");
 		String ajena = guardarOrdenProgramada(lineaAjena);
 		String version = altaVersionParaOrden(true);
 		mvc.perform(get("/api/v1/ordenes-produccion").accept(MediaType.APPLICATION_JSON))
@@ -4364,7 +4363,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void protegeLaVersionConAvancesYRechazaNuevasAltasAlTerminar() throws Exception {
 		String linea = altaLineaPersonal("Línea para proteger avances");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
 		String version = altaVersionParaOrden(true);
 		String otraVersion = altaVersionParaOrden(true);
 		var supervisor = usuarioDeArea("supervisor-proteccion-avance", areaPruebas, "SUPERVISION_PRODUCCION");
@@ -4403,7 +4402,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void validaVersionDeOperacionYConservaSuIdentidadConAvances() throws Exception {
 		String linea = altaLineaPersonal("Línea para validar operaciones con avances");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
 		String version = altaVersionParaOrden(true);
 		String otraVersion = altaVersionParaOrden(true);
 		String corte = altaOperacionProducto(version, "Corte", 1);
@@ -5834,6 +5833,7 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.dotacion[1].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.dotacion[2].inicio").value(ocupado))
 				.andExpect(jsonPath("$.personal.dotacion[2].faltantesConfirmados").value(1))
+				.andExpect(jsonPath("$.personal.capacitaciones[0].capacitacionNombre").value("Capacitación de prueba"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
 		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));
@@ -5842,6 +5842,690 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada.length()").value(1))
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
 				.andExpect(jsonPath("$.materiales.requeridos").isEmpty());
+	}
+
+	@Test
+	void detectaSolapamientosDeProgramacionSinConfundirLimitesONivelesDeVerificacion() throws Exception {
+		var supervisor = usuarioDeArea("supervisor-conflictos-programacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-conflictos-programacion", areaPruebas, "OPERACION");
+		var ajeno = usuarioDeArea("ajeno-conflictos-programacion", altaArea("Área ajena de conflictos"),
+				"SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para comparar períodos");
+		String otraLinea = altaLineaPersonal("Otra línea para comparar períodos");
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para comparar períodos", 1);
+		altaRecursoParaCompatibilidad(corte, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String inicio = "2026-12-10T18:00:00Z";
+		String fin = "2026-12-10T22:00:00Z";
+		jdbc.update("""
+				UPDATE ordenes_produccion SET estado = 'PROGRAMADA', linea_id = ?,
+					inicio_programado = CAST(? AS timestamptz), fin_programado = CAST(? AS timestamptz) WHERE id = ?
+				""", UUID.fromString(linea), inicio, fin, UUID.fromString(orden));
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", "2026-12-10T10:00:00Z", inicio);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", fin, "2026-12-11T02:00:00Z");
+		guardarPeriodoDeOrden(linea, "CANCELADA", inicio, fin);
+		guardarPeriodoDeOrden(linea, "FINALIZADA", inicio, fin);
+		guardarPeriodoDeOrden(linea, "BORRADOR", inicio, fin);
+		guardarPeriodoDeOrden(otraLinea, "EN_PRODUCCION", inicio, fin);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", null, inicio);
+		guardarPeriodoDeOrden(linea, "PROGRAMADA", fin, null);
+
+		String ruta = "/api/v1/ordenes-produccion/{id}/conflictos-programacion";
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("SIN_CONFLICTOS"))
+				.andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(0));
+		guardarPeriodoDeOrden(linea, "PAUSADA", "2026-12-10T17:00:00Z", null);
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.ordenesSinPeriodoVerificado").value(1));
+
+		String previo = guardarPeriodoDeOrden(linea, "PROGRAMADA", "2026-12-10T17:30:00Z", "2026-12-10T18:30:00Z");
+		String siguiente = guardarPeriodoDeOrden(linea, "EN_PRODUCCION", "2026-12-10T20:00:00Z", "2026-12-10T23:00:00Z");
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin).param("size", "1")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrdenes").value("CONFLICTOS"))
+				.andExpect(jsonPath("$.ordenesSinPeriodoVerificado").value(1))
+				.andExpect(jsonPath("$.pagina.totalElementos").value(2))
+				.andExpect(jsonPath("$.conflictos[0].ordenId").value(previo))
+				.andExpect(jsonPath("$.conflictos[0].inicioSolapamiento").value(inicio))
+				.andExpect(jsonPath("$.conflictos[0].finSolapamiento").value("2026-12-10T18:30:00Z"));
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin).param("size", "1").param("page", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.conflictos[0].ordenId").value(siguiente))
+				.andExpect(jsonPath("$.conflictos[0].finSolapamiento").value(fin));
+		mvc.perform(get(ruta, orden).with(ajeno).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(operador).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", fin).param("finProgramado", inicio)).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void bloqueaMantenimientoAunqueHayaAlternativasYRegistraCuandoSeResuelve() throws Exception {
+		var supervisor = user("operador");
+		var ajeno = usuarioDeArea("supervisor-ajeno-confirmar-programacion", altaArea("Área ajena de confirmación"),
+				"SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para confirmar programación");
+		String destino = altaLineaPersonal("Línea para reprogramar");
+		String version = altaVersionParaOrden(true);
+		String corte = altaOperacionProducto(version, "Corte para confirmación de programación", 1);
+		altaRecursoParaCompatibilidad(corte, linea, null, supervisor);
+		altaRecursoParaCompatibilidad(corte, destino, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno nocturno de programación","inicio":"22:00","fin":"06:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-15T06:00:00Z";
+		String fin = "2026-12-15T11:00:00Z";
+		String historial = "/api/v1/ordenes-produccion/{id}/programacion/historial";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		UUID maquina = maquinaDeProgramacion(linea, "Cortadora principal");
+		UUID alternativa = maquinaDeProgramacion(linea, "Cortadora alternativa");
+		UUID ocupada = maquinaDeProgramacion(linea, "Cortadora en mantenimiento");
+		maquinaDeProgramacion(linea, "Equipo sin compatibilidad con la operación");
+		UUID inactiva = maquinaDeProgramacion(linea, "Cortadora inactiva");
+		UUID otraLinea = maquinaDeProgramacion(destino, "Cortadora de otra línea");
+		for (UUID equipo : List.of(maquina, alternativa, ocupada, inactiva, otraLinea)) {
+			altaRecursoParaCompatibilidad(corte, null, equipo.toString(), supervisor);
+		}
+		jdbc.update("UPDATE maquinas SET activo = false WHERE id = ?", inactiva);
+		guardarVentanaProgramacion(inactiva, inicio, fin, true, "PROGRAMADA");
+		guardarVentanaProgramacion(otraLinea, inicio, fin, true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, "2026-12-15T04:00:00Z", inicio, true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, fin, "2026-12-15T12:00:00Z", true, "PROGRAMADA");
+		guardarVentanaProgramacion(alternativa, inicio, fin, false, "PENDIENTE");
+		String ruta = "/api/v1/ordenes-produccion/{id}/conflictos-programacion";
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"));
+		enviarProgramacion(orden, propuesta, ajeno).andExpect(status().isNotFound());
+		enviarProgramacion(orden, propuesta.deepCopy().put("inicioProgramado", "2026-12-15T10:00:00Z"), supervisor)
+				.andExpect(status().isBadRequest());
+		UUID incompleta = guardarVentanaProgramacion(maquina, inicio, null, true, "PROGRAMADA");
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("Las ventanas de mantenimiento no se pudieron verificar."));
+		jdbc.update("""
+				UPDATE revisiones_preventivas SET inicio_indisponibilidad = '2026-12-15T05:00:00Z',
+					fin_indisponibilidad = '2026-12-15T07:00:00Z' WHERE id = ?
+				""", incompleta);
+		UUID ventanaOcupada = guardarVentanaProgramacion(ocupada, inicio, fin, true, "PROGRAMADA");
+		mvc.perform(get(ruta, orden).with(supervisor).param("lineaId", linea)
+				.param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("CONFLICTOS"))
+				.andExpect(jsonPath("$.conflictosMantenimiento.length()").value(2))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].maquinaId").value(maquina.toString()))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].inicioSolapamiento").value(inicio))
+				.andExpect(jsonPath("$.conflictosMantenimiento[0].finSolapamiento").value("2026-12-15T07:00:00Z"))
+				.andExpect(jsonPath("$.alternativasMantenimiento.length()").value(1))
+				.andExpect(jsonPath("$.alternativasMantenimiento[0].operacionId").value(corte))
+				.andExpect(jsonPath("$.alternativasMantenimiento[0].maquinaId").value(alternativa.toString()));
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("El período se solapa con una ventana de mantenimiento."));
+		mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(historial, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("BORRADOR"))
+				.andExpect(jsonPath("$.programadoPor").isEmpty());
+
+		jdbc.update("""
+				UPDATE revisiones_preventivas SET estado = 'COMPLETADA', resultado = 'Conforme',
+					completada_en = now() WHERE id IN (?, ?)
+				""", incompleta, ventanaOcupada);
+		jdbc.update("UPDATE revisiones_preventivas SET ventana_confirmada = false WHERE maquina_id = ?", otraLinea);
+		String producto = deserializar(mvc.perform(get("/api/v1/versiones-producto/{id}", version).with(supervisor))
+				.andExpect(status().isOk())).path("productoId").asText();
+		jdbc.update("UPDATE productos SET activo = false WHERE id = ?", UUID.fromString(producto));
+		enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("La versión debe pertenecer a un producto activo."));
+		jdbc.update("UPDATE productos SET activo = true WHERE id = ?", UUID.fromString(producto));
+		String autor = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId().toString();
+		var confirmada = deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PROGRAMADA")).andExpect(jsonPath("$.lineaId").value(linea))
+				.andExpect(jsonPath("$.inicioProgramado").value(inicio))
+				.andExpect(jsonPath("$.programadoPor").value(autor)).andExpect(jsonPath("$.programadoEn").isNotEmpty()));
+		assertThat(deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())))
+				.isEqualTo(confirmada);
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destino)))
+				.andExpect(status().isConflict());
+		var cambio = propuesta.deepCopy().put("lineaId", destino)
+				.put("programadoEnEsperado", confirmada.path("programadoEn").asText());
+		enviarProgramacion(orden, cambio, supervisor).andExpect(status().isBadRequest());
+		enviarProgramacion(orden, cambio.put("motivo", "Reorganización de la línea"), supervisor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.lineaId").value(destino));
+		var desactualizada = propuesta.deepCopy().put("programadoEnEsperado", confirmada.path("programadoEn").asText())
+				.put("motivo", "Cambio enviado desde una sesión desactualizada");
+		enviarProgramacion(orden, desactualizada, supervisor).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("La programación cambió. Consulte la orden antes de volver a guardar."));
+		mvc.perform(get(historial, orden).with(supervisor).param("sort", "ocurridoEn,desc"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.content[0].tipo").value("ORDEN_REPROGRAMADA"))
+				.andExpect(jsonPath("$.content[0].motivo").value("Reorganización de la línea"))
+				.andExpect(jsonPath("$.content[0].detalle.anterior.lineaId").value(linea))
+				.andExpect(jsonPath("$.content[0].detalle.nuevo.lineaId").value(destino))
+				.andExpect(jsonPath("$.content[1].tipo").value("PROGRAMACION_CONFIRMADA"))
+				.andExpect(jsonPath("$.content[1].estadoAnterior").value("BORRADOR"))
+				.andExpect(jsonPath("$.content[1].responsableNombre").isNotEmpty())
+				.andExpect(jsonPath("$.content[1].responsableId").value(autor));
+	}
+
+	@Test
+	void serializaDosConfirmacionesEnLaMismaLineaYRevierteSiFallaElHistorial() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea para confirmar en paralelo");
+		String version = altaVersionParaOrden(true);
+		String otraVersion = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación para confirmar en paralelo", 1);
+		String otraOperacion = altaOperacionProducto(otraVersion, "Otra operación para confirmar en paralelo", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		altaRecursoParaCompatibilidad(otraOperacion, linea, null, supervisor);
+		String primera = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String segunda = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, otraVersion), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de confirmación en paralelo","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var datos = datosProgramacion(linea, turno, "2026-12-16T10:00:00Z", "2026-12-16T18:00:00Z");
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var solicitudes = ejecutor.invokeAll(List.of(primera, segunda).stream()
+					.<java.util.concurrent.Callable<Integer>>map(orden -> () -> {
+						barrera.await(10, TimeUnit.SECONDS);
+						return enviarProgramacion(orden, datos, user("operador")).andReturn().getResponse().getStatus();
+					}).toList(), 15, TimeUnit.SECONDS);
+			assertThat(List.of(solicitudes.get(0).get(), solicitudes.get(1).get())).containsExactlyInAnyOrder(200, 409);
+		}
+		assertThat(jdbc.queryForObject("""
+				SELECT count(*) FROM eventos_orden WHERE orden_id IN (?, ?)
+				AND tipo = 'PROGRAMACION_CONFIRMADA'
+				""", Long.class, UUID.fromString(primera), UUID.fromString(segunda))).isEqualTo(1);
+
+		String fallida = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		jdbc.execute("""
+				ALTER TABLE eventos_orden ADD CONSTRAINT prueba_rechazar_programacion
+				CHECK (orden_id IS DISTINCT FROM '%s'::uuid) NOT VALID
+				""".formatted(fallida));
+		try {
+			var siguiente = datosProgramacion(linea, turno, "2026-12-17T10:00:00Z", "2026-12-17T18:00:00Z");
+			enviarProgramacion(fallida, siguiente, supervisor).andExpect(status().isBadRequest());
+			mvc.perform(get("/api/v1/ordenes-produccion/{id}", fallida).with(supervisor))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("BORRADOR"))
+					.andExpect(jsonPath("$.lineaId").isEmpty());
+		} finally {
+			jdbc.execute("ALTER TABLE eventos_orden DROP CONSTRAINT prueba_rechazar_programacion");
+		}
+	}
+
+	@Test
+	void protegeLaOrdenVigenteAnteCambiosDeTurnoYVentanasPreventivas() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("qa-hu03-mantenimiento", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		var encargadoPersonal = usuarioDeArea("qa-hu03-personal", areaPruebas, "PERSONAL");
+		String linea = altaLineaPersonal("Línea de programación protegida");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación programación protegida", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno protegido","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-18T10:00:00Z";
+		String fin = "2026-12-18T14:00:00Z";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var guardada = deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk()));
+
+		mvc.perform(put("/api/v1/turnos/{id}", turno).with(encargadoPersonal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"nombre":"Turno editado","inicio":"08:00","fin":"16:00"}
+						""")).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/turnos/{id}", turno).with(encargadoPersonal)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicio").value("06:00:00"));
+		mvc.perform(put("/api/v1/turnos/{id}", turno).with(encargadoPersonal).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"nombre":"Turno extendido","inicio":"06:00","fin":"16:00"}
+						""")).andExpect(status().isOk());
+		assertThat(deserializar(enviarProgramacion(orden, propuesta, supervisor).andExpect(status().isOk())))
+				.isEqualTo(guardada);
+
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo preventivo de la línea protegida");
+		UUID revision = guardarVentanaProgramacion(maquina, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revision, inicio, fin, mantenimiento).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT ventana_confirmada FROM revisiones_preventivas WHERE id = ?",
+				Boolean.class, revision)).isFalse();
+		enviarVentanaProgramacion(revision, fin, "2026-12-18T15:00:00Z", mantenimiento).andExpect(status().isOk());
+	}
+
+	@Test
+	void serializaConfirmacionDeOrdenYVentanaPreventivaDeLaMismaLinea() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("qa-hu03-mantenimiento-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de programación y mantenimiento concurrentes");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación para programación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno mantenimiento concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo para programación concurrente");
+		UUID revision = guardarVentanaProgramacion(maquina, null, null, false, "PENDIENTE");
+		String inicio = "2026-12-19T10:00:00Z";
+		String fin = "2026-12-19T14:00:00Z";
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var ventana = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarVentanaProgramacion(revision, inicio, fin, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), ventana.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	@Test
+	void impideReactivarOTrasladarUnaMaquinaCuandoLaVentanaCruzaUnaOrdenConfirmada() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("maquinas-orden-confirmada", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String destino = altaLineaPersonal("Línea con la orden confirmada");
+		String origen = altaLineaPersonal("Línea de origen de la máquina");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de la orden confirmada", 1);
+		altaRecursoParaCompatibilidad(operacion, destino, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de la orden confirmada","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-18T10:00:00Z";
+		String fin = "2026-12-18T14:00:00Z";
+		enviarProgramacion(orden, datosProgramacion(destino, turno, inicio, fin), supervisor).andExpect(status().isOk());
+
+		UUID inactiva = maquinaDeProgramacion(destino, "Equipo que se quiere reactivar");
+		enviarCambioMaquina(inactiva, destino, false, mantenimiento).andExpect(status().isOk());
+		UUID revisionInactiva = guardarVentanaProgramacion(inactiva, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revisionInactiva, inicio, fin, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(inactiva, destino, true, mantenimiento).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/maquinas/{id}", inactiva).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(false));
+
+		UUID activa = maquinaDeProgramacion(origen, "Equipo que se quiere trasladar");
+		UUID revisionActiva = guardarVentanaProgramacion(activa, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revisionActiva, inicio, fin, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(activa, destino, null, mantenimiento).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/maquinas/{id}", activa).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(origen));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/conflictos-programacion", orden).with(supervisor)
+				.param("lineaId", destino).param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"));
+
+		enviarVentanaProgramacion(revisionInactiva, fin, "2026-12-18T15:00:00Z", mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(inactiva, destino, true, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		mvc.perform(post("/api/v1/revisiones-preventivas/{id}/completar", revisionActiva).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"resultado":"Mantenimiento completado"}
+						""")).andExpect(status().isOk());
+		enviarCambioMaquina(activa, destino, null, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+	}
+
+	@Test
+	void serializaConfirmacionDeOrdenYReactivacionDeMaquinaConMantenimiento() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("reactivacion-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de reactivación concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de reactivación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de reactivación concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-19T10:00:00Z";
+		String fin = "2026-12-19T14:00:00Z";
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo para reactivación concurrente");
+		enviarCambioMaquina(maquina, linea, false, mantenimiento).andExpect(status().isOk());
+		guardarVentanaProgramacion(maquina, inicio, fin, true, "PROGRAMADA");
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var reactivacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarCambioMaquina(maquina, linea, true, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), reactivacion.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	private ResultActions enviarCambioMaquina(UUID maquina, String linea, Boolean activo,
+			RequestPostProcessor mantenimiento) throws Exception {
+		var datos = jsonMapper.createObjectNode().put("codigo", "PROG-" + maquina).put("lineaId", linea);
+		if (activo != null) {
+			datos.put("activo", activo);
+		}
+		return mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.toString()));
+	}
+
+	@Test
+	void conservaCoberturaAlDesactivarOTrasladarLaUnicaMaquinaDeUnaOrdenVigente() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("maquina-unica-orden-vigente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String origen = altaLineaPersonal("Línea con una sola máquina compatible");
+		String destino = altaLineaPersonal("Destino del equipo compatible");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación cubierta por una máquina", 1);
+		UUID maquina = maquinaDeProgramacion(origen, "Única máquina compatible de origen");
+		altaRecursoParaCompatibilidad(operacion, null, maquina.toString(), supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno con una sola máquina","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(origen, turno, "2026-12-23T10:00:00Z", "2026-12-23T14:00:00Z"), supervisor)
+				.andExpect(status().isOk());
+
+		enviarCambioMaquina(maquina, origen, false, mantenimiento).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		enviarCambioMaquina(maquina, destino, null, mantenimiento).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		mvc.perform(get("/api/v1/maquinas/{id}", maquina).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true))
+				.andExpect(jsonPath("$.lineaId").value(origen));
+
+		altaRecursoParaCompatibilidad(operacion, origen, null, supervisor);
+		enviarCambioMaquina(maquina, origen, false, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(maquina, origen, true, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(maquina, destino, null, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+		mvc.perform(put("/api/v1/lineas/{id}", origen).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"areaId":"%s","nombre":"Línea de origen","activo":false}
+						""".formatted(areaPruebas))).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("sin cobertura")));
+		mvc.perform(get("/api/v1/lineas/{id}", origen).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		String operacionNueva = """
+				{"versionId":"%s","nombre":"Operación adicional sin cobertura","secuencia":2}
+				""".formatted(version);
+		enviarAlta("operaciones-producto", operacionNueva, supervisor).andExpect(status().isConflict());
+		String otraVersion = altaVersionParaOrden(true);
+		String operacionTrasladable = altaOperacionProducto(otraVersion, "Operación en una versión sin órdenes", 1);
+		mvc.perform(put("/api/v1/operaciones-producto/{id}", operacionTrasladable).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(operacionNueva)).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/operaciones-producto/{id}", operacionTrasladable).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.versionId").value(otraVersion));
+	}
+
+	@Test
+	void serializaLaConfirmacionYLaDesactivacionDeLaUnicaMaquinaCompatible() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("desactivacion-cobertura-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de desactivación concurrente");
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina de desactivación concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de desactivación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, null, maquina.toString(), supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de desactivación concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-24T10:00:00Z", "2026-12-24T14:00:00Z");
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var desactivacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarCambioMaquina(maquina, linea, false, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), desactivacion.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	@Test
+	void editaLaVersionYCreaUnRecursoConElMismoOrdenDeBloqueos() throws Exception {
+		var catalogo = user("operador");
+		var recursos = usuarioDeArea("supervisor-recurso-en-edicion-de-catalogo", areaPruebas, "SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para verificar el orden de los bloqueos");
+		String versionOrigen = altaVersionParaOrden(true);
+		String versionDestino = altaVersionParaOrden(true);
+		String operacionEstable = altaOperacionProducto(versionOrigen, "Operación que conserva la cobertura", 1);
+		String operacionMovida = altaOperacionProducto(versionOrigen, "Operación que cambia de versión", 2);
+		altaRecursoParaCompatibilidad(operacionEstable, linea, null, catalogo);
+		altaRecursoParaCompatibilidad(operacionMovida, linea, null, catalogo);
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina para el recurso nuevo");
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, versionOrigen), catalogo).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para verificar el orden de bloqueos","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(linea, turno, "2026-12-27T10:00:00Z", "2026-12-27T14:00:00Z"), catalogo)
+				.andExpect(status().isOk());
+
+		try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = jdbc.getDataSource().getConnection()) {
+			conexion.setAutoCommit(false);
+			int bloqueador;
+			try (var sentencia = conexion.prepareStatement("SELECT pg_backend_pid() FROM lineas WHERE id = ? FOR UPDATE")) {
+				sentencia.setObject(1, UUID.fromString(linea));
+				try (var filas = sentencia.executeQuery()) {
+					assertThat(filas.next()).isTrue();
+					bloqueador = filas.getInt(1);
+				}
+			}
+			try {
+				var edicion = ejecutor.submit(() -> mvc.perform(put("/api/v1/operaciones-producto/{id}", operacionMovida)
+						.with(catalogo).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("""
+								{"versionId":"%s","nombre":"Operación trasladada","secuencia":1}
+								""".formatted(versionDestino))).andReturn().getResponse().getStatus());
+				int pidEdicion = esperarBloqueoPostgresql(bloqueador, "lineas");
+				var alta = ejecutor.submit(() -> enviarAlta("recursos-compatibles", """
+						{"operacionId":"%s","maquinaId":"%s"}
+						""".formatted(operacionMovida, maquina), recursos).andReturn().getResponse().getStatus());
+				// Mientras el catálogo espera la línea, el alta debe esperar la operación que ya tiene bloqueada.
+				esperarBloqueoPostgresql(pidEdicion, "operaciones_producto");
+				conexion.rollback();
+				assertThat(edicion.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+				assertThat(alta.get(10, TimeUnit.SECONDS)).isEqualTo(201);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(catalogo))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+				.andExpect(jsonPath("$.lineaId").value(linea));
+	}
+
+	private int esperarBloqueoPostgresql(int bloqueador, String tabla) throws InterruptedException {
+		long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (System.nanoTime() < limite) {
+			var procesos = jdbc.queryForList("""
+					SELECT pid FROM pg_stat_activity
+					WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)) AND query ILIKE ?
+					""", Integer.class, bloqueador, "%" + tabla + "%");
+			if (!procesos.isEmpty()) return procesos.getFirst();
+			Thread.sleep(25);
+		}
+		throw new AssertionError("No apareció la espera de bloqueo esperada sobre " + tabla);
+	}
+
+	@Test
+	void serializaLaConfirmacionYElAltaDeUnaOperacionRequeridaPorLaVersion() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea de catálogo concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación cubierta antes de confirmar", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de catálogo concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-26T10:00:00Z", "2026-12-26T14:00:00Z");
+		String datosOperacion = """
+				{"versionId":"%s","nombre":"Operación sin cobertura durante la confirmación","secuencia":2}
+				""".formatted(version);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var altaOperacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarAlta("operaciones-producto", datosOperacion, supervisor).andReturn().getResponse().getStatus();
+			});
+			assertThat(List.of(programacion.get(15, TimeUnit.SECONDS), altaOperacion.get(15, TimeUnit.SECONDS)))
+					.isIn(List.of(200, 409), List.of(409, 201));
+		}
+	}
+
+	@Test
+	void protegeElUltimoRecursoCompatiblePorMaquinaDeUnaOrdenConfirmada() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea con cobertura que se debe proteger");
+		String destino = altaLineaPersonal("Línea alternativa para trasladar cobertura");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación con cobertura redundante", 1);
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina con cobertura de respaldo");
+		String directo = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","lineaId":"%s"}
+				""".formatted(operacion, linea), supervisor).path("id").asText();
+		String porMaquina = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","maquinaId":"%s"}
+				""".formatted(operacion, maquina), supervisor).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno con cobertura protegida","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(linea, turno, "2026-12-21T10:00:00Z", "2026-12-21T14:00:00Z"), supervisor)
+				.andExpect(status().isOk());
+
+		String ruta = "/api/v1/recursos-compatibles/{id}";
+		mvc.perform(delete(ruta, directo).with(supervisor).with(csrf())).andExpect(status().isNoContent());
+		mvc.perform(delete(ruta, porMaquina).with(supervisor).with(csrf())).andExpect(status().isConflict());
+		mvc.perform(put(ruta, porMaquina).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"lineaId":"%s"}
+						""".formatted(destino))).andExpect(status().isConflict());
+		mvc.perform(get(ruta, porMaquina).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.maquinaId").value(maquina.toString()));
+	}
+
+	@Test
+	void serializaLaConfirmacionYLaEliminacionDelUltimoRecursoCompatible() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea de cobertura concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de cobertura concurrente", 1);
+		String recurso = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","lineaId":"%s"}
+				""".formatted(operacion, linea), supervisor).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de cobertura concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-21T10:00:00Z", "2026-12-21T14:00:00Z");
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var eliminacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return mvc.perform(delete("/api/v1/recursos-compatibles/{id}", recurso).with(supervisor).with(csrf()))
+						.andReturn().getResponse().getStatus();
+			});
+			assertThat(List.of(programacion.get(15, TimeUnit.SECONDS), eliminacion.get(15, TimeUnit.SECONDS)))
+					.isIn(List.of(200, 409), List.of(409, 204));
+		}
+	}
+
+	@Test
+	void resuelveLasHorasLocalesConLaZonaConfiguradaParaProgramacion() throws Exception {
+		var supervisor = user("operador");
+		String ruta = "/api/v1/ordenes-produccion/programacion";
+		mvc.perform(get(ruta + "/zona-horaria").with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.zonaHoraria").value("America/La_Paz"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:00").param("fin", "2026-12-20T06:00"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:00:00Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:00").param("fin", "2026-12-19T21:00"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicioInstante", "2026-12-20T02:00:00.123456Z").param("finInstante", "2026-12-20T10:00:00.654321Z"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:00:00.123456Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00.654321Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:01").param("finInstante", "2026-12-20T10:00:00.654321Z"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:01:00Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00.654321Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:01").param("inicioInstante", "2026-12-20T02:00:00.123456Z")
+				.param("fin", "2026-12-20T06:00"))
+				.andExpect(status().isBadRequest());
+	}
+
+	private ResultActions enviarVentanaProgramacion(UUID revision, String inicio, String fin,
+			RequestPostProcessor mantenimiento) throws Exception {
+		return mvc.perform(put("/api/v1/revisiones-preventivas/{id}/ventana", revision).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(jsonMapper.createObjectNode()
+						.put("inicioIndisponibilidad", inicio).put("finIndisponibilidad", fin).toString()));
+	}
+
+	private ObjectNode datosProgramacion(String linea, String turno, String inicio, String fin) {
+		return jsonMapper.createObjectNode().put("lineaId", linea).put("turnoId", turno)
+				.put("inicioProgramado", inicio).put("finProgramado", fin);
+	}
+
+	private UUID maquinaDeProgramacion(String linea, String nombre) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("INSERT INTO maquinas (id, codigo, nombre, linea_id, activo) VALUES (?, ?, ?, ?, true)",
+				id, "PROG-" + id, nombre, UUID.fromString(linea));
+		return id;
+	}
+
+	private UUID guardarVentanaProgramacion(UUID maquina, String inicio, String fin, boolean confirmada, String estado) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO revisiones_preventivas (id, maquina_id, inicio_indisponibilidad,
+					fin_indisponibilidad, ventana_confirmada, estado)
+				VALUES (?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), ?, ?)
+				""", id, maquina, inicio, fin, confirmada, estado);
+		return id;
+	}
+
+	private ResultActions enviarProgramacion(String orden, ObjectNode datos, RequestPostProcessor supervisor) throws Exception {
+		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/programacion", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.toString()));
+	}
+
+	private String guardarPeriodoDeOrden(String linea, String estado, String inicio, String fin) {
+		String orden = guardarOrdenProgramada(linea);
+		jdbc.update("""
+				UPDATE ordenes_produccion SET estado = ?, inicio_programado = CAST(? AS timestamptz),
+					fin_programado = CAST(? AS timestamptz) WHERE id = ?
+				""", estado, inicio, fin, UUID.fromString(orden));
+		return orden;
 	}
 
 	@Test
@@ -6246,11 +6930,15 @@ class OptifacotryApplicationTests {
 	}
 
 	private String guardarOrdenProgramada(String linea) {
+		return guardarOrdenConLinea(linea, "PROGRAMADA");
+	}
+
+	private String guardarOrdenConLinea(String linea, String estado) {
 		UUID id = UUID.randomUUID();
 		int filas = jdbc.update("""
 				INSERT INTO ordenes_produccion (id, codigo, area_id, linea_id, estado)
-				SELECT ?, ?, area_id, id, 'PROGRAMADA' FROM lineas WHERE id = ?
-				""", id, "PRUEBA-" + id, UUID.fromString(linea));
+				SELECT ?, ?, area_id, id, ? FROM lineas WHERE id = ?
+				""", id, "PRUEBA-" + id, estado, UUID.fromString(linea));
 		assertThat(filas).isEqualTo(1);
 		return id.toString();
 	}

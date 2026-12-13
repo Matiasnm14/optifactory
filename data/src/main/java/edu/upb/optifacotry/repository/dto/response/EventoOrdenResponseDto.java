@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.repository.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ public record EventoOrdenResponseDto(
     String motivo,
     JsonNode detalle,
     UUID responsableId,
-    Instant ocurridoEn
+    Instant ocurridoEn,
+    @JsonInclude(JsonInclude.Include.NON_NULL) String responsableNombre
 ) {
 }

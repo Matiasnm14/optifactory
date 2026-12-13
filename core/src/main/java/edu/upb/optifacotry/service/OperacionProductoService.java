@@ -14,8 +14,11 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
@@ -25,14 +28,16 @@ public class OperacionProductoService {
     private final OperacionOrdenRepository operacionesOrden;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
+    private final CoberturaOrdenesVigentes cobertura;
 
     public OperacionProductoService(OperacionProductoRepository repository, OperacionOrdenRepository operacionesOrden,
                                 EntidadesJpa entidades,
-                                AuditoriaCambioService auditoria) {
+                                AuditoriaCambioService auditoria, CoberturaOrdenesVigentes cobertura) {
         this.repository = repository;
         this.operacionesOrden = operacionesOrden;
         this.entidades = entidades;
         this.auditoria = auditoria;
+        this.cobertura = cobertura;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'CALIDAD', 'INVENTARIO')")
@@ -55,11 +60,13 @@ public class OperacionProductoService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OperacionProductoResponseDto create(OperacionProductoRequestDto request) {
+        var asignaciones = protegerCobertura(request.versionId());
         OperacionProducto entidad = new OperacionProducto();
         applyRequest(request, entidad);
         var guardada = repository.saveAndFlush(entidad);
+        cobertura.verificar(asignaciones);
         entidades.refrescar(guardada);
         var respuesta = toResponse(guardada);
         auditoria.auditarCambioDeCatalogo("operaciones_producto", respuesta.id(), "CREAR", null, respuesta);
@@ -67,15 +74,19 @@ public class OperacionProductoService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OperacionProductoResponseDto update(UUID id, OperacionProductoRequestDto request) {
         OperacionProducto entidad = entidades.bloquear(OperacionProducto.class, id);
         var anterior = toResponse(entidad);
-        if (!request.versionId().equals(anterior.versionId()) && operacionesOrden.existsByOperacionProducto_Id(id)) {
+        boolean cambiaVersion = !request.versionId().equals(anterior.versionId());
+        if (cambiaVersion && operacionesOrden.existsByOperacionProducto_Id(id)) {
             throw new ConflictException("No se puede cambiar la versión de una operación de producto asignada a una orden.");
         }
+        var asignaciones = cambiaVersion ? protegerCobertura(anterior.versionId(), request.versionId())
+                : List.<CoberturaOrdenesVigentes.Asignacion>of();
         applyRequest(request, entidad);
         repository.flush();
+        cobertura.verificar(asignaciones);
         entidades.refrescar(entidad);
         var respuesta = toResponse(entidad);
         auditoria.auditarCambioDeCatalogo("operaciones_producto", id, "ACTUALIZAR", anterior, respuesta);
@@ -83,18 +94,26 @@ public class OperacionProductoService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(UUID id) {
         OperacionProducto entidad = entidades.bloquear(OperacionProducto.class, id);
         var anterior = toResponse(entidad);
+        var asignaciones = protegerCobertura(anterior.versionId());
         repository.delete(entidad);
         repository.flush();
+        cobertura.verificar(asignaciones);
         auditoria.auditarCambioDeCatalogo("operaciones_producto", id, "ELIMINAR", anterior, null);
+    }
+
+    private List<CoberturaOrdenesVigentes.Asignacion> protegerCobertura(UUID... ids) {
+        var versiones = new TreeSet<>(AmbitoAreas.presentes(ids));
+        for (UUID id : versiones) entidades.bloquear(VersionProducto.class, id);
+        return cobertura.enVersiones(versiones);
     }
 
     private void applyRequest(OperacionProductoRequestDto request, OperacionProducto entity) {
         if (!request.versionId().equals(entidades.id(entity.getVersion()))) {
-            entity.setVersion(entidades.bloquear(VersionProducto.class, request.versionId()));
+            entity.setVersion(entidades.referencia(VersionProducto.class, request.versionId()));
         }
         entity.setNombre(request.nombre());
         entity.setSecuencia(request.secuencia());
