@@ -3,6 +3,7 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadRetornoResponseDto;
 import edu.upb.optifacotry.repository.dto.response.HistorialDisponibilidadRetornoResponseDto;
 import edu.upb.optifacotry.repository.entity.HistorialDisponibilidadRetorno;
+import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.RetornoServicio;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.HistorialDisponibilidadRetornoRepository;
@@ -44,7 +45,17 @@ public class DisponibilidadRetornoService {
         cambio.setMaquina(evaluacion.getMaquina());
         cambio.setEvaluacion(evaluacion);
         cambio.setEvento(evento);
-        cambio.setEstado("RETORNO_APROBADO".equals(evento) ? "DISPONIBLE" : "NO_DISPONIBLE");
+        String motivo = evento;
+        if ("RETORNO_APROBADO".equals(evento)) {
+            Maquina maquina = evaluacion.getMaquina();
+            UUID maquinaId = entidades.id(maquina);
+            var restricciones = historial.restricciones(List.of(maquinaId), permisos.actorActual().areas(), fecha)
+                    .stream().findFirst().orElseThrow(() -> new ResourceNotFoundException(maquinaId));
+            String bloqueo = motivoRestriccion(maquina, restricciones);
+            if (bloqueo != null) motivo = bloqueo;
+        }
+        cambio.setEstado("RETORNO_APROBADO".equals(motivo) ? "DISPONIBLE" : "NO_DISPONIBLE");
+        cambio.setMotivo(motivo);
         cambio.setResponsable(usuario);
         cambio.setOcurridoEn(fecha);
         historial.saveAndFlush(cambio);
@@ -60,27 +71,28 @@ public class DisponibilidadRetornoService {
         if (ids.isEmpty()) return pagina.map(m -> new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), "SIN_REGISTRO", "SIN_REGISTRO", null));
         Map<UUID, HistorialDisponibilidadRetorno> ultimos = historial.ultimos(ids).stream()
                 .collect(Collectors.toMap(h -> entidades.id(h.getMaquina()), h -> h));
-        Map<UUID, HistorialDisponibilidadRetornoRepository.Restricciones> restricciones = historial.restricciones(ids, areas).stream()
+        Map<UUID, HistorialDisponibilidadRetornoRepository.Restricciones> restricciones = historial.restricciones(ids, areas, null).stream()
                 .collect(Collectors.toMap(HistorialDisponibilidadRetornoRepository.Restricciones::getMaquinaId, r -> r));
         return pagina.map(m -> {
             var h = ultimos.get(m.getId());
             var r = restricciones.get(m.getId());
             if (r == null) return new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), "SIN_REGISTRO", "SIN_REGISTRO", null);
-            String motivo = Boolean.FALSE.equals(m.getActivo()) ? "MAQUINA_INACTIVA"
-                    : m.getActivo() == null ? "ESTADO_MAQUINA_DESCONOCIDO"
-                    : Boolean.TRUE.equals(r.getSuspension()) ? "SUSPENSION_SEGURIDAD"
-                    : Boolean.TRUE.equals(r.getParada()) ? "PARADA"
-                    : Boolean.TRUE.equals(r.getIntervencion()) ? "INTERVENCION"
-                    : Boolean.TRUE.equals(r.getEvaluacionPendiente()) ? "EVALUACION_PENDIENTE"
-                    : h == null ? "SIN_REGISTRO" : h.getEvento();
-            String estado = switch (motivo) {
-                case "MAQUINA_INACTIVA", "ESTADO_MAQUINA_DESCONOCIDO", "SUSPENSION_SEGURIDAD", "PARADA", "INTERVENCION", "EVALUACION_PENDIENTE" -> "NO_DISPONIBLE";
-                case "SIN_REGISTRO" -> "SIN_REGISTRO";
-                default -> h.getEstado();
-            };
+            String bloqueo = motivoRestriccion(m, r);
+            String estado = bloqueo != null ? "NO_DISPONIBLE" : h == null ? "SIN_REGISTRO" : h.getEstado();
+            String motivo = bloqueo != null ? bloqueo : h == null ? "SIN_REGISTRO" : h.getMotivo();
             return new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), estado, motivo,
                     h == null ? null : h.getOcurridoEn());
         });
+    }
+
+    private String motivoRestriccion(Maquina maquina, HistorialDisponibilidadRetornoRepository.Restricciones restricciones) {
+        if (Boolean.FALSE.equals(maquina.getActivo())) return "MAQUINA_INACTIVA";
+        if (maquina.getActivo() == null) return "ESTADO_MAQUINA_DESCONOCIDO";
+        if (Boolean.TRUE.equals(restricciones.getSuspension())) return "SUSPENSION_SEGURIDAD";
+        if (Boolean.TRUE.equals(restricciones.getParada())) return "PARADA";
+        if (Boolean.TRUE.equals(restricciones.getIntervencion())) return "INTERVENCION";
+        if (Boolean.TRUE.equals(restricciones.getEvaluacionPendiente())) return "EVALUACION_PENDIENTE";
+        return null;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
@@ -93,6 +105,6 @@ public class DisponibilidadRetornoService {
         return historial.findAll(HistorialDisponibilidadRetornoRepository.visibles(areas)
                 .and((r, q, c) -> c.equal(r.get("maquina").get("id"), maquinaId)), ordenado)
                 .map(h -> new HistorialDisponibilidadRetornoResponseDto(h.getId(), maquinaId, entidades.id(h.getEvaluacion()),
-                        h.getEvento(), h.getEstado(), entidades.id(h.getResponsable()), h.getOcurridoEn()));
+                        h.getEvento(), h.getEstado(), h.getMotivo(), entidades.id(h.getResponsable()), h.getOcurridoEn()));
     }
 }

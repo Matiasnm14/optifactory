@@ -105,8 +105,8 @@ class RetornoServicioMigrationTests {
         jdbc.update("INSERT INTO usuarios (id) VALUES (?)", actor);
         jdbc.update("INSERT INTO maquinas (id) VALUES (?)", maquina);
         assertThatThrownBy(() -> jdbc.update("""
-                INSERT INTO historial_disponibilidad_retorno (id, maquina_id, evaluacion_id, evento, estado, responsable_id, ocurrido_en)
-                VALUES (?, ?, ?, 'RETORNO_RECHAZADO', 'DISPONIBLE', ?, now())
+                INSERT INTO historial_disponibilidad_retorno (id, maquina_id, evaluacion_id, evento, estado, motivo, responsable_id, ocurrido_en)
+                VALUES (?, ?, ?, 'RETORNO_RECHAZADO', 'DISPONIBLE', 'RETORNO_RECHAZADO', ?, now())
                 """, UUID.randomUUID(), maquina, antiguo, actor)).isInstanceOf(DataIntegrityViolationException.class);
     }
 

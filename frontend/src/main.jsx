@@ -133,7 +133,8 @@ function DisponibilidadRetorno({ refresh }) {
         : !history?.content?.length ? <p className="empty">No hay eventos visibles.</p>
         : <div className="table-wrap"><table><thead><tr><th>Evento</th><th>Estado registrado</th><th>Responsable</th><th>Fecha</th></tr></thead>
           <tbody>{history.content.map(item => <tr key={item.id}><td>{motivos[item.evento] || item.evento}</td>
-            <td>{item.estado === 'DISPONIBLE' ? 'Disponible' : 'No disponible'}</td><td>{item.responsableId}</td>
+            <td>{item.estado === 'DISPONIBLE' ? 'Disponible' : 'No disponible'}
+              {item.motivo !== item.evento && motivos[item.motivo] && <span className="muted">{motivos[item.motivo]}</span>}</td><td>{item.responsableId}</td>
             <td><time dateTime={item.ocurridoEn}>{formatDate(item.ocurridoEn)}</time></td></tr>)}</tbody></table></div>}
       <div className="panel-footer pagination"><button disabled={historyLoading || historyPage === 0} onClick={() => setHistoryPage(p => p - 1)}>Anterior</button>
         <span>Página {historyPage + 1} de {Math.max(1, history?.page.totalPages || 1)}</span>

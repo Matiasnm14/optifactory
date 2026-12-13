@@ -262,10 +262,32 @@ class OptifacotryApplicationTests {
         assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
         jdbc.update("UPDATE suspensiones_actividad SET reanudado_en = now(), reanudado_por = ? WHERE id = ?", UUID.fromString(responsableId), suspension);
         assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        String evalConParada = altaComo("retornos-servicio/evaluaciones", conforme, tecnico).path("id").asText();
+        var paradaActiva = altaComo("paradas", """
+                {"maquinaId":"%s","lineaId":"%s","inicio":"%s","descripcion":"Parada después de la evaluación"}
+                """.formatted(maquina, linea, Instant.now()), produccion).path("id").asText();
+        mvc.perform(post(decision, evalConParada).with(responsable).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(aprobar))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("APROBADA"));
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].evaluacionId").value(evalConParada))
+                .andExpect(jsonPath("$.content[0].evento").value("RETORNO_APROBADO"))
+                .andExpect(jsonPath("$.content[0].estado").value("NO_DISPONIBLE"))
+                .andExpect(jsonPath("$.content[0].motivo").value("PARADA"));
+        JsonNode duranteParada = disponibilidadDe(maquina, produccion);
+        assertThat(duranteParada.path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+        assertThat(duranteParada.path("motivo").asText()).isEqualTo("PARADA");
+        jdbc.update("UPDATE paradas SET fin = now() WHERE id = ?", UUID.fromString(paradaActiva));
+        assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
+
         String reevaluacion = jsonMapper.readTree(mvc.perform(post(ruta).with(tecnico).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(conforme))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
         mvc.perform(post(decision, reevaluacion).with(responsable).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(aprobar)).andExpect(status().isOk());
         assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("DISPONIBLE");
+        mvc.perform(get(historial).with(produccion)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].estado").value("DISPONIBLE"))
+                .andExpect(jsonPath("$.content[2].evaluacionId").value(evalConParada))
+                .andExpect(jsonPath("$.content[2].estado").value("NO_DISPONIBLE"));
         UUID parada = UUID.randomUUID();
         jdbc.update("INSERT INTO paradas (id, maquina_id, inicio, descripcion) VALUES (?, ?, now(), 'Parada posterior')", parada, UUID.fromString(maquina));
         assertThat(disponibilidadDe(maquina, produccion).path("estado").asText()).isEqualTo("NO_DISPONIBLE");
@@ -315,7 +337,7 @@ class OptifacotryApplicationTests {
         String historialFiltrado = mvc.perform(get(historial).param("size", "100").with(produccion)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(StreamSupport.stream(jsonMapper.readTree(historialFiltrado).path("content").spliterator(), false)
-                .map(e -> e.path("evaluacionId").asText()).toList()).doesNotContain(idPendiente, evaluacion, reevaluacion, nueva, otraAprobacion, evalPrimera);
+                .map(e -> e.path("evaluacionId").asText()).toList()).doesNotContain(idPendiente, evaluacion, evalConParada, reevaluacion, nueva, otraAprobacion, evalPrimera);
         assertThat(jdbc.queryForObject("SELECT activo FROM maquinas WHERE id = ?", Boolean.class, UUID.fromString(maquina))).isTrue();
         mvc.perform(get("/api/v1/maquinas/disponibilidad-retorno").with(ajeno)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.page.totalElements").value(0));

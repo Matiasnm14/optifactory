@@ -27,6 +27,8 @@ public class HistorialDisponibilidadRetorno extends BaseEntity {
     private String evento;
     @Column(name = "estado", nullable = false, columnDefinition = "text")
     private String estado;
+    @Column(name = "motivo", nullable = false, columnDefinition = "text")
+    private String motivo;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "responsable_id", nullable = false)
     private Usuario responsable;
