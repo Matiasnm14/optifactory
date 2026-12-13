@@ -2,6 +2,8 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.EventoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto.Pausa;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
@@ -16,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class EventoOrdenService {
@@ -52,15 +56,34 @@ public class EventoOrdenService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public Page<EventoOrdenResponseDto> historialProgramacion(UUID ordenId, Pageable pageable) {
-        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        if (!ordenes.exists(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))) {
-            throw new ResourceNotFoundException(ordenId);
-        }
+        verificarOrdenVisible(ordenId);
         var ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
                 Sort.by(Sort.Direction.DESC, "ocurridoEn", "id"));
         return repository.findByOrden_IdAndTipoIn(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, ordenado)
                 .map(evento -> toResponse(evento, evento.getResponsable() == null
                         ? null : evento.getResponsable().getNombre()));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true)
+    public FechasEjecucionOrdenResponseDto fechasEjecucion(UUID ordenId) {
+        verificarOrdenVisible(ordenId);
+        var fechas = repository.fechasDeEjecucion(ordenId).stream()
+                .collect(Collectors.toMap(EventoOrden::getTipo, Function.identity()));
+        var inicio = fechas.get("INICIAR");
+        var pausa = fechas.get("PAUSAR");
+        var reanudacion = fechas.get("REANUDAR");
+        return new FechasEjecucionOrdenResponseDto(
+                inicio == null ? null : inicio.getOcurridoEn(),
+                pausa == null ? null : new Pausa(pausa.getOcurridoEn(), pausa.getMotivo()),
+                reanudacion == null ? null : reanudacion.getOcurridoEn());
+    }
+
+    private void verificarOrdenVisible(UUID ordenId) {
+        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
+        if (!ordenes.exists(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))) {
+            throw new ResourceNotFoundException(ordenId);
+        }
     }
 
     @PreAuthorize("denyAll()")

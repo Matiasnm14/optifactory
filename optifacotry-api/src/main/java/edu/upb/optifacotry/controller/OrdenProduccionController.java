@@ -10,6 +10,7 @@ import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
@@ -116,6 +117,11 @@ public class OrdenProduccionController {
     @PostMapping("/{id}/reanudar")
     public OrdenProduccionResponseDto reanudar(@PathVariable UUID id) {
         return ejecucion.reanudar(id);
+    }
+
+    @GetMapping("/{id}/ejecucion")
+    public FechasEjecucionOrdenResponseDto fechasEjecucion(@PathVariable UUID id) {
+        return eventos.fechasEjecucion(id);
     }
 
     @GetMapping("/programacion/zona-horaria")

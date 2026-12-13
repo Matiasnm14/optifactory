@@ -4505,6 +4505,65 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void consultaFechasRealesYElMotivoDeLaUltimaPausa() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para fechas de ejecución"));
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET inicio_programado = '2000-01-01T12:00:00Z' WHERE id = ?", ordenId);
+		var operador = usuarioDeArea("operador-fechas-ejecucion", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-fechas-ejecucion", areaPruebas, "SUPERVISION_PRODUCCION");
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").value(org.hamcrest.Matchers.nullValue()));
+
+		var antesDelInicio = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		var iniciada = deserializar(mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk()));
+		var inicioReal = Instant.parse(iniciada.path("inicioReal").asText());
+		assertThat(inicioReal).isBetween(antesDelInicio, Instant.now());
+		var motivoExcesivo = jsonMapper.createObjectNode().put("motivo", "x".repeat(2001));
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", motivoExcesivo.toString(), operador)
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()));
+
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\" Cambio de turno \"}", operador)
+				.andExpect(status().isOk());
+		var primeraPausa = deserializar(mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Cambio de turno"))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").value(org.hamcrest.Matchers.nullValue())));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\" Ajuste de formato \"}", operador)
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+
+		var fechas = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Ajuste de formato")));
+		var ultimaPausa = Instant.parse(fechas.path("ultimaPausa").path("ocurridaEn").asText());
+		var ultimaReanudacion = Instant.parse(fechas.path("ultimaReanudacionEn").asText());
+		assertThat(Instant.parse(fechas.path("inicioReal").asText())).isEqualTo(inicioReal);
+		assertThat(ultimaPausa).isAfter(Instant.parse(primeraPausa.path("ultimaPausa").path("ocurridaEn").asText()));
+		assertThat(ultimaReanudacion).isAfter(ultimaPausa);
+	}
+
+	@Test
+	void restringeLasFechasDeEjecucionPorAreaYConservaLosDatosHistoricosDesconocidos() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea con historial de ejecución incompleto"), "PAUSADA");
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		var ajeno = usuarioDeArea("ajeno-fechas-ejecucion", altaArea("Área ajena de fechas de ejecución"), "OPERACION");
+		var inventario = usuarioDeArea("inventario-fechas-ejecucion", areaPruebas, "INVENTARIO");
+		mvc.perform(get(ruta, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, UUID.randomUUID()).with(user("operador"))).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(inventario)).andExpect(status().isForbidden());
+		moverEjecucion(orden, "reanudar", user("operador")).andExpect(status().isOk());
+		mvc.perform(get(ruta, orden).with(user("operador"))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").isNotEmpty());
+	}
+
+	@Test
 	void ejecucionRespetaSuspensionesPorAreaLineaYOperacion() throws Exception {
 		String linea = altaLineaPersonal("Línea para suspensiones de ejecución");
 		String otraLinea = altaLineaPersonal("Otra línea para suspensiones de ejecución");

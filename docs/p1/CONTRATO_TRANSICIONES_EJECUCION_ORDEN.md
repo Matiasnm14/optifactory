@@ -32,7 +32,9 @@ Asignar una línea a una orden en `BORRADOR` conserva el estado. El flujo de pro
 | `POST /api/v1/ordenes-produccion/{id}/pausar` | `{"motivo":"Cambio de turno"}` |
 | `POST /api/v1/ordenes-produccion/{id}/reanudar` | Sin cuerpo. |
 
-Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de origen distinto o una suspensión aplicable devuelve `409`. Una suspensión por área abarca las órdenes del área, una suspensión por línea abarca las de esa línea y una suspensión por operación afecta a la orden de esa operación. El motivo vacío de una pausa devuelve `400`.
+Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de origen distinto o una suspensión aplicable devuelve `409`. Una suspensión por área abarca las órdenes del área, una suspensión por línea abarca las de esa línea y una suspensión por operación afecta a la orden de esa operación. El motivo de una pausa admite hasta 2000 caracteres y se guarda sin espacios en los extremos. Si está vacío o supera el límite, la API devuelve `400`.
+
+`GET /api/v1/ordenes-produccion/{id}/ejecucion` devuelve `inicioReal`, `ultimaPausa` (con `ocurridaEn` y `motivo`) y `ultimaReanudacionEn`. Pueden consultarlo Operación y Supervisión de Producción con acceso al área de la orden. Las fechas salen de los eventos registrados por el servidor. Un dato queda en `null` hasta que exista un evento de ejecución con fecha, también para las órdenes históricas sin ese registro.
 
 ## Casos de aceptación
 
@@ -45,4 +47,4 @@ Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de orige
 | Llegan dos solicitudes para reanudar la misma orden pausada. | Solo una cambia el estado y guarda el evento. |
 | Se intenta guardar un avance nuevo mientras la orden está pausada y se vuelve a enviar un reporte existente. | El alta nueva se rechaza. El reintento válido devuelve el reporte existente. |
 
-La #142 implementa las transiciones y sus eventos. La #143 cubre fechas y motivos y la #145 cubre el historial de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)
+La #142 implementa las transiciones y sus eventos. La #143 cubre la consulta de fechas y motivos y la #145 cubre el historial completo de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)
