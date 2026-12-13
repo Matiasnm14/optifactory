@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record ComparacionInterrupcionResponseDto(
-        UUID id, UUID autorId, Contexto contexto, List<Opcion> alternativas) {
+        UUID id, UUID autorId, Contexto contexto, List<Opcion> alternativas, DecisionAlternativaResponseDto decision) {
 
     public record Contexto(
             UUID ordenId, String ordenCodigo, UUID paradaId, Instant inicioParada, Instant finParada,
