@@ -28,6 +28,6 @@ public record DisponibilidadProgramacionResponseDto(
     }
 
     public record CoberturaCapacitacion(UUID capacitacionId, Integer cantidadRequerida,
-                                       Estado estado, List<TramoCobertura> tramos) {
+                                       Estado estado, List<TramoCobertura> tramos, String capacitacionNombre) {
     }
 }

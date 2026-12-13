@@ -5,12 +5,32 @@ import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 
 public interface RecursoCompatibleRepository extends JpaRepository<RecursoCompatible, UUID>,
         JpaSpecificationExecutor<RecursoCompatible> {
+
+    @Query("""
+            select distinct o.id as operacionId, o.nombre as operacionNombre,
+                m.id as maquinaId, m.codigo as maquinaCodigo, m.nombre as maquinaNombre
+            from RecursoCompatible r join r.operacion o join r.maquina m left join r.linea l
+            where o.version.id = :versionId and m.linea.id = :lineaId and m.activo = true
+              and (l.id is null or l.id = :lineaId)
+            order by o.nombre, o.id, m.nombre, m.id
+            """)
+    List<MaquinaCompatible> maquinasCompatibles(UUID versionId, UUID lineaId);
+
+    interface MaquinaCompatible {
+        UUID getOperacionId();
+        String getOperacionNombre();
+        UUID getMaquinaId();
+        String getMaquinaCodigo();
+        String getMaquinaNombre();
+    }
 
     static Specification<RecursoCompatible> deOperacion(UUID operacionId) {
         return (raiz, consulta, criterios) -> criterios.equal(raiz.get("operacion").get("id"), operacionId);

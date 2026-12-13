@@ -1,0 +1,91 @@
+@api = http://localhost:8080/api/v1
+@ordenId = 00000000-0000-0000-0000-000000000000
+@lineaId = 00000000-0000-0000-0000-000000000000
+@turnoId = 00000000-0000-0000-0000-000000000000
+@paginaLineas = 0
+@paginaTurnos = 0
+@desfasePlanta = -04:00
+@inicioProgramado = 2026-12-11T22:00:00-04:00
+@finProgramado = 2026-12-12T06:00:00-04:00
+
+### 1. Buscar una orden visible y copiar su id a ordenId
+GET {{api}}/ordenes-produccion?page=0&size=20
+Authorization: Basic {{$env.OPTIFACTORY_HTTP_USUARIO}} {{$env.OPTIFACTORY_HTTP_CLAVE}}
+Accept: application/json
+
+### 2. Consultar los datos de la orden elegida
+GET {{api}}/ordenes-produccion/{{ordenId}}
+Authorization: Basic {{$env.OPTIFACTORY_HTTP_USUARIO}} {{$env.OPTIFACTORY_HTTP_CLAVE}}
+Accept: application/json
+
+### 3. Elegir una línea de esta página. Copiar su id a lineaId y volver a ejecutar
+< {%
+    client.global.clear("seleccionProgramacion13");
+%}
+GET {{api}}/ordenes-produccion/{{ordenId}}/lineas-compatibles?page={{paginaLineas}}&size=20
+Authorization: Basic {{$env.OPTIFACTORY_HTTP_USUARIO}} {{$env.OPTIFACTORY_HTTP_CLAVE}}
+Accept: application/json
+
+> {%
+    const variables = client.variables.file;
+    const lineaId = variables.get("lineaId");
+    if (response.status === 200 && response.body?.estado === "DISPONIBLE"
+            && response.body.lineas.some(linea => linea.id === lineaId)) {
+        client.global.set("seleccionProgramacion13",
+                JSON.stringify([variables.get("api"), variables.get("ordenId"), lineaId]));
+    }
+%}
+
+### 4. Consultar los turnos y copiar el id del turno de inicio a turnoId
+GET {{api}}/turnos?page={{paginaTurnos}}&size=20
+Authorization: Basic {{$env.OPTIFACTORY_HTTP_USUARIO}} {{$env.OPTIFACTORY_HTTP_CLAVE}}
+Accept: application/json
+
+### 5. Validar la selección y mostrar el JSON de prueba en la salida del cliente
+GET {{api}}/turnos/{{turnoId}}
+Authorization: Basic {{$env.OPTIFACTORY_HTTP_USUARIO}} {{$env.OPTIFACTORY_HTTP_CLAVE}}
+Accept: application/json
+
+> {%
+    client.test("Selección de programación válida", () => {
+        const variables = client.variables.file;
+        const ordenId = variables.get("ordenId");
+        const lineaId = variables.get("lineaId");
+        const turnoId = variables.get("turnoId");
+        const desfase = variables.get("desfasePlanta");
+        const inicioProgramado = variables.get("inicioProgramado");
+        const finProgramado = variables.get("finProgramado");
+
+        function instante(fecha) {
+            const local = fecha.slice(0, 19);
+            const fechaCalendario = Date.parse(local + "Z");
+            if (fecha !== local + desfase || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(local)
+                    || !Number.isFinite(fechaCalendario)
+                    || new Date(fechaCalendario).toISOString().slice(0, 19) !== local) {
+                return NaN;
+            }
+            return Date.parse(fecha);
+        }
+
+        function microsegundos(hora) {
+            const [horas, minutos, segundos = "0"] = hora.split(":");
+            return Math.round((Number(horas) * 3600 + Number(minutos) * 60 + Number(segundos)) * 1000000);
+        }
+
+        const seleccion = JSON.stringify([variables.get("api"), ordenId, lineaId]);
+        client.assert(client.global.get("seleccionProgramacion13") === seleccion,
+                "Volvé a consultar la página que contiene la línea elegida para esta orden.");
+        client.assert(response.status === 200 && response.body?.id === turnoId, "Elegí un turno existente.");
+        client.assert(instante(finProgramado) > instante(inicioProgramado),
+                "Ingresá fechas válidas con el desfase de planta y un fin posterior al inicio.");
+
+        const inicioTurno = microsegundos(response.body.inicio);
+        const finTurno = microsegundos(response.body.fin);
+        const inicioOrden = microsegundos(inicioProgramado.slice(11, 19));
+        const dentroDelTurno = inicioTurno < finTurno
+                ? inicioOrden >= inicioTurno && inicioOrden < finTurno
+                : inicioTurno > finTurno && (inicioOrden >= inicioTurno || inicioOrden < finTurno);
+        client.assert(dentroDelTurno, "El inicio de la orden debe caer dentro del turno elegido.");
+        client.log(JSON.stringify({ lineaId, turnoId, inicioProgramado, finProgramado }, null, 2));
+    });
+%}

@@ -39,6 +39,16 @@
     <h2 id="result-title" tabindex="-1">Comparación guardada</h2>
     <p>Las fechas son estimaciones nominales. Revisa las restricciones y lo que falta verificar en cada escenario.</p>
     <div id="result-options" class="columns"></div>
+    <section class="decision" aria-labelledby="decision-title">
+      <h3 id="decision-title">Decisión</h3>
+      <form id="decision-form" hidden>
+        <label>Alternativa elegida <select name="alternativaId" required></select></label>
+        <label>Justificación <textarea name="justificacion" required maxlength="2000" rows="3"></textarea></label>
+        <button type="submit">Aprobar alternativa</button>
+      </form>
+      <dl id="approved-decision" hidden></dl>
+      <p id="decision-message" role="status" aria-live="polite"></p>
+    </section>
   </section>
 </main>
 <template id="option">

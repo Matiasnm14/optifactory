@@ -3,7 +3,9 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.TurnoRequestDto;
 import edu.upb.optifacotry.repository.dto.response.TurnoResponseDto;
 import edu.upb.optifacotry.repository.entity.Turno;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.TurnoRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
@@ -21,10 +23,15 @@ public class TurnoService {
 
     private final TurnoRepository repository;
     private final EntidadesJpa entidades;
+    private final OrdenProduccionRepository ordenes;
+    private final HorarioPlanta horarioPlanta;
 
-    public TurnoService(TurnoRepository repository, EntidadesJpa entidades) {
+    public TurnoService(TurnoRepository repository, EntidadesJpa entidades,
+                        OrdenProduccionRepository ordenes, HorarioPlanta horarioPlanta) {
         this.repository = repository;
         this.entidades = entidades;
+        this.ordenes = ordenes;
+        this.horarioPlanta = horarioPlanta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'PERSONAL')")
@@ -54,7 +61,14 @@ public class TurnoService {
     @Transactional
     public TurnoResponseDto update(UUID id, TurnoRequestDto request) {
         Turno entidad = entidades.bloquear(Turno.class, id);
+        LocalTime inicioAnterior = entidad.getInicio();
+        LocalTime finAnterior = entidad.getFin();
         applyRequest(request, entidad);
+        boolean cambioHorario = !entidad.getInicio().equals(inicioAnterior) || !entidad.getFin().equals(finAnterior);
+        if (cambioHorario && ordenes.iniciosPorTurnoYEstado(id, OrdenProduccionRepository.ESTADOS_OCUPACION).stream()
+                .anyMatch(inicio -> !horarioPlanta.contieneInicio(entidad.getInicio(), entidad.getFin(), inicio))) {
+            throw new ConflictException("El cambio dejaría fuera del turno el inicio de una orden vigente. Reprogramala antes de editar el horario.");
+        }
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
