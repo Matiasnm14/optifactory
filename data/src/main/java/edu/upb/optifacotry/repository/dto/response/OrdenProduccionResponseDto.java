@@ -21,6 +21,8 @@ public record OrdenProduccionResponseDto(
     UUID programadoPor,
     Instant programadoEn,
     UUID creadoPor,
-    Instant creadoEn
+    Instant creadoEn,
+    String productoNombre,
+    String lineaNombre
 ) {
 }
