@@ -1,6 +1,6 @@
 # Inicio, pausa y reanudación de una orden
 
-La #139 define las acciones permitidas durante la ejecución de una orden y quién puede realizarlas. La #142 implementará las acciones de la API. [Tarea #139](https://github.com/Matiasnm14/optifactory/issues/139) · [HU-34](https://github.com/Matiasnm14/optifactory/issues/137) · [Tarea #142](https://github.com/Matiasnm14/optifactory/issues/142)
+La #139 define las acciones permitidas durante la ejecución de una orden y quién puede realizarlas. La #142 implementa las acciones de la API. [Tarea #139](https://github.com/Matiasnm14/optifactory/issues/139) · [HU-34](https://github.com/Matiasnm14/optifactory/issues/137) · [Tarea #142](https://github.com/Matiasnm14/optifactory/issues/142)
 
 ## Autorización y relevo de turnos
 
@@ -24,6 +24,16 @@ Asignar una línea a una orden en `BORRADOR` conserva el estado. El flujo de pro
 - El cambio de estado y el evento se guardan en una misma transacción. Si el estado de origen ya cambió, la acción devuelve un conflicto y conserva el historial. Dos solicitudes simultáneas para la misma transición deben generar un solo evento.
 - Con la #142, las altas ordinarias de avances y los reportes parciales se aceptan en `EN_PRODUCCION`. Un reintento válido de un reporte guardado devuelve el registro original aunque haya cambiado el estado. El resultado global final conserva sus propias reglas. [Contrato de cantidades](CONTRATO_CANTIDADES_PRODUCCION.md)
 
+## API de ejecución
+
+| Solicitud | Cuerpo |
+| --- | --- |
+| `POST /api/v1/ordenes-produccion/{id}/iniciar` | Sin cuerpo. |
+| `POST /api/v1/ordenes-produccion/{id}/pausar` | `{"motivo":"Cambio de turno"}` |
+| `POST /api/v1/ordenes-produccion/{id}/reanudar` | Sin cuerpo. |
+
+Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de origen distinto o una suspensión aplicable devuelve `409`. Una suspensión por área abarca las órdenes del área, una suspensión por línea abarca las de esa línea y una suspensión por operación afecta a la orden de esa operación. El motivo vacío de una pausa devuelve `400`.
+
 ## Casos de aceptación
 
 | Caso | Resultado esperado |
@@ -35,4 +45,4 @@ Asignar una línea a una orden en `BORRADOR` conserva el estado. El flujo de pro
 | Llegan dos solicitudes para reanudar la misma orden pausada. | Solo una cambia el estado y guarda el evento. |
 | Se intenta guardar un avance nuevo mientras la orden está pausada y se vuelve a enviar un reporte existente. | El alta nueva se rechaza. El reintento válido devuelve el reporte existente. |
 
-Las reglas se implementarán en la #142. La #143 cubre fechas y motivos y la #145 cubre el historial de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)
+La #142 implementa las transiciones y sus eventos. La #143 cubre fechas y motivos y la #145 cubre el historial de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)

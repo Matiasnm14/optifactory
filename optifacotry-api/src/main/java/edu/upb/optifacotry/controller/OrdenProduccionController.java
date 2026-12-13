@@ -3,6 +3,7 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.PausarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ProgramarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
@@ -14,6 +15,7 @@ import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
+import edu.upb.optifacotry.service.EjecucionOrdenService;
 import edu.upb.optifacotry.service.EventoOrdenService;
 import edu.upb.optifacotry.service.OrdenProduccionService;
 import edu.upb.optifacotry.service.ProgramacionOrdenService;
@@ -53,15 +55,17 @@ public class OrdenProduccionController {
     private final ConflictosProgramacionService conflictos;
     private final ProgramacionOrdenService programacion;
     private final EventoOrdenService eventos;
+    private final EjecucionOrdenService ejecucion;
 
     public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
                                      ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
-                                     EventoOrdenService eventos) {
+                                     EventoOrdenService eventos, EjecucionOrdenService ejecucion) {
         this.service = service;
         this.disponibilidad = disponibilidad;
         this.conflictos = conflictos;
         this.programacion = programacion;
         this.eventos = eventos;
+        this.ejecucion = ejecucion;
     }
 
     @GetMapping
@@ -97,6 +101,21 @@ public class OrdenProduccionController {
     public OrdenProduccionResponseDto guardarProgramacion(@PathVariable UUID id,
             @Valid @RequestBody ProgramarOrdenRequestDto request) {
         return programacion.guardar(id, request);
+    }
+
+    @PostMapping("/{id}/iniciar")
+    public OrdenProduccionResponseDto iniciar(@PathVariable UUID id) {
+        return ejecucion.iniciar(id);
+    }
+
+    @PostMapping("/{id}/pausar")
+    public OrdenProduccionResponseDto pausar(@PathVariable UUID id, @Valid @RequestBody PausarOrdenRequestDto request) {
+        return ejecucion.pausar(id, request.motivo());
+    }
+
+    @PostMapping("/{id}/reanudar")
+    public OrdenProduccionResponseDto reanudar(@PathVariable UUID id) {
+        return ejecucion.reanudar(id);
     }
 
     @GetMapping("/programacion/zona-horaria")

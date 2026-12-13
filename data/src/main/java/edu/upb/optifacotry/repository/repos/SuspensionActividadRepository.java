@@ -25,6 +25,15 @@ public interface SuspensionActividadRepository extends JpaRepository<SuspensionA
             """)
     boolean existeSuspensionParaLinea(@Param("areaId") UUID areaId, @Param("lineaId") UUID lineaId);
 
+    @Query("""
+            select (count(s) > 0) from SuspensionActividad s
+            left join s.operacionOrden operacion left join operacion.orden orden
+            where (s.reanudadoEn is null or s.reanudadoPor is null) and (
+                (s.linea is null and s.operacionOrden is null and s.area.id = :areaId)
+                or (s.operacionOrden is null and s.linea.id = :lineaId) or orden.id = :ordenId)
+            """)
+    boolean existeSuspensionParaOrden(UUID ordenId, UUID areaId, UUID lineaId);
+
     static Specification<SuspensionActividad> delReporte(UUID reporteId) {
         return (raiz, consulta, criterios) -> criterios.equal(raiz.get("reporte").get("id"), reporteId);
     }

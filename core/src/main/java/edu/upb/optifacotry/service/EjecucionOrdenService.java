@@ -1,0 +1,133 @@
+package edu.upb.optifacotry.service;
+
+import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
+import edu.upb.optifacotry.repository.entity.EventoOrden;
+import edu.upb.optifacotry.repository.entity.Linea;
+import edu.upb.optifacotry.repository.entity.Usuario;
+import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
+import edu.upb.optifacotry.repository.repos.SuspensionActividadRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
+
+@Service
+@PreAuthorize("@permisosService.tieneAlgunRol('OPERACION')")
+public class EjecucionOrdenService {
+    private final OrdenProduccionRepository ordenes;
+    private final EventoOrdenRepository eventos;
+    private final SuspensionActividadRepository suspensiones;
+    private final BloqueoSeguridadArea bloqueoSeguridad;
+    private final PermisosService permisos;
+    private final EntidadesJpa entidades;
+    private final OrdenProduccionService consultas;
+
+    public EjecucionOrdenService(OrdenProduccionRepository ordenes, EventoOrdenRepository eventos,
+                                 SuspensionActividadRepository suspensiones, BloqueoSeguridadArea bloqueoSeguridad,
+                                 PermisosService permisos, EntidadesJpa entidades, OrdenProduccionService consultas) {
+        this.ordenes = ordenes;
+        this.eventos = eventos;
+        this.suspensiones = suspensiones;
+        this.bloqueoSeguridad = bloqueoSeguridad;
+        this.permisos = permisos;
+        this.entidades = entidades;
+        this.consultas = consultas;
+    }
+
+    @Transactional
+    public OrdenProduccionResponseDto iniciar(UUID ordenId) {
+        return ejecutar(ordenId, Accion.INICIAR, null);
+    }
+
+    @Transactional
+    public OrdenProduccionResponseDto pausar(UUID ordenId, String motivo) {
+        if (motivo == null || motivo.isBlank()) {
+            throw new InvalidRequestException("La pausa requiere un motivo.");
+        }
+        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip());
+    }
+
+    @Transactional
+    public OrdenProduccionResponseDto reanudar(UUID ordenId) {
+        return ejecutar(ordenId, Accion.REANUDAR, null);
+    }
+
+    private OrdenProduccionResponseDto ejecutar(UUID ordenId, Accion accion, String motivo) {
+        var alcance = permisos.actorActual().areas();
+        if (alcance.isEmpty()) {
+            throw new ResourceNotFoundException(ordenId);
+        }
+        var orden = ordenes.bloquearVisible(ordenId, alcance)
+                .orElseThrow(() -> new ResourceNotFoundException(ordenId));
+        UUID areaId = entidades.id(orden.getArea());
+        UUID lineaId = entidades.id(orden.getLinea());
+        boolean entraEnProduccion = accion != Accion.PAUSAR;
+        Linea linea = null;
+        if (entraEnProduccion) {
+            // La programación también bloquea la orden antes de la línea.
+            if (lineaId != null) {
+                linea = entidades.bloquear(Linea.class, lineaId);
+                entidades.refrescar(linea);
+            }
+            // Seguridad Industrial toma este bloqueo después de fijar el alcance de la suspensión.
+            bloqueoSeguridad.bloquear(areaId);
+        }
+
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("OPERACION")) {
+            throw new ForbiddenOperationException("Se requiere el rol de Operación.");
+        }
+        if (!actor.areas().contains(areaId)) {
+            throw new ResourceNotFoundException(ordenId);
+        }
+        if (!accion.origen.equals(orden.getEstado())) {
+            throw new ConflictException("La acción requiere una orden en estado " + accion.origen + ".");
+        }
+        if (entraEnProduccion) {
+            verificarDisponibilidad(ordenId, areaId, linea);
+        }
+
+        orden.setEstado(accion.destino);
+        var evento = new EventoOrden();
+        evento.setOrden(orden);
+        evento.setTipo(accion.name());
+        evento.setEstadoAnterior(accion.origen);
+        evento.setEstadoNuevo(accion.destino);
+        evento.setMotivo(motivo);
+        evento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
+        evento.setOcurridoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        eventos.save(evento);
+        return consultas.toResponse(orden);
+    }
+
+    private void verificarDisponibilidad(UUID ordenId, UUID areaId, Linea linea) {
+        if (linea == null || !areaId.equals(entidades.id(linea.getArea())) || !Boolean.TRUE.equals(linea.getActivo())) {
+            throw new ConflictException("La orden requiere una línea activa de su área.");
+        }
+        if (suspensiones.existeSuspensionParaOrden(ordenId, areaId, linea.getId())) {
+            throw new ConflictException("Existe una suspensión de seguridad vigente para la orden.");
+        }
+    }
+
+    private enum Accion {
+        INICIAR("PROGRAMADA", "EN_PRODUCCION"),
+        PAUSAR("EN_PRODUCCION", "PAUSADA"),
+        REANUDAR("PAUSADA", "EN_PRODUCCION");
+
+        private final String origen;
+        private final String destino;
+
+        Accion(String origen, String destino) {
+            this.origen = origen;
+            this.destino = destino;
+        }
+    }
+}

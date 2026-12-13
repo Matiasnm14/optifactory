@@ -4401,6 +4401,7 @@ class OptifacotryApplicationTests {
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionAjena, turno, UUID.randomUUID()), operador).andExpect(status().isForbidden());
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(propia));
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionPropia, lineaAjena, turno, UUID.randomUUID()), operador).andExpect(status().isBadRequest());
@@ -4433,6 +4434,8 @@ class OptifacotryApplicationTests {
 								{"ordenId":"%s","secuencia":1}
 								""".formatted(otraOrdenPropia)))
 				.andExpect(status().isConflict());
+		// Una orden histórica en borrador puede conservar avances creados antes de #142.
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'BORRADOR' WHERE id = ?", UUID.fromString(propia));
 		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorLocal).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destinoLocal)))
 				.andExpect(status().isOk());
@@ -4455,9 +4458,199 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void ejecutaLaOrdenConRelevoYProtegeElObjetivoDesdeElInicio() throws Exception {
+		String linea = altaLineaPersonal("Línea para relevo de producción");
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
+		var turnoA = usuarioDeArea("ejecucion-operario-inicio", areaPruebas, "OPERACION");
+		var turnoB = usuarioDeArea("ejecucion-operario-relevo", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("ejecucion-supervisor", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("ejecucion-fuera-de-area", altaArea("Área ajena de ejecución"), "OPERACION");
+		String inactivo = altaUsuario("ejecucion-operario-inactivo", areaPruebas, false);
+		asignarRol(inactivo, "OPERACION");
+
+		enviarAlta("ordenes-produccion/" + orden + "/iniciar", "{}", supervisor).andExpect(status().isForbidden());
+		enviarAlta("ordenes-produccion/" + orden + "/iniciar", "{}", user("ejecucion-operario-inactivo"))
+				.andExpect(status().isForbidden());
+		enviarAlta("ordenes-produccion/" + orden + "/iniciar", "{}", ajeno).andExpect(status().isNotFound());
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isConflict());
+		editarObjetivo(orden, 90, supervisor).andExpect(status().isOk());
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'PROGRAMADA' WHERE id = ?", UUID.fromString(orden));
+		editarObjetivo(orden, 100, supervisor).andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", turnoA).andExpect(status().isConflict());
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isConflict());
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\"  \"}", turnoB)
+				.andExpect(status().isBadRequest());
+		editarObjetivo(orden, 110, supervisor).andExpect(status().isConflict());
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\" Relevo y ajuste \"}", turnoB)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PAUSADA"));
+		editarObjetivo(orden, 110, supervisor).andExpect(status().isConflict());
+		moverEjecucion(orden, "reanudar", turnoB).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"))
+				.andExpect(jsonPath("$.cantidadObjetivo").value(100));
+
+		UUID inicioPor = usuarios.findTop2ByReferenciaAutenticacion("ejecucion-operario-inicio").getFirst().getId();
+		UUID relevoPor = usuarios.findTop2ByReferenciaAutenticacion("ejecucion-operario-relevo").getFirst().getId();
+		var eventos = jdbc.queryForList("""
+				SELECT tipo, estado_anterior, estado_nuevo, motivo, responsable_id, ocurrido_en
+				FROM eventos_orden WHERE orden_id = ? ORDER BY ocurrido_en, id
+				""", UUID.fromString(orden));
+		assertThat(eventos).extracting(e -> e.get("tipo")).containsExactly("INICIAR", "PAUSAR", "REANUDAR");
+		assertThat(eventos).extracting(e -> e.get("responsable_id")).containsExactly(inicioPor, relevoPor, relevoPor);
+		assertThat(eventos).extracting(e -> e.get("estado_anterior")).containsExactly("PROGRAMADA", "EN_PRODUCCION", "PAUSADA");
+		assertThat(eventos).extracting(e -> e.get("estado_nuevo")).containsExactly("EN_PRODUCCION", "PAUSADA", "EN_PRODUCCION");
+		assertThat(eventos).extracting(e -> e.get("motivo")).containsExactly(null, "Relevo y ajuste", null);
+		assertThat(eventos).allSatisfy(e -> assertThat(e.get("ocurrido_en")).isNotNull());
+	}
+
+	@Test
+	void ejecucionRespetaSuspensionesPorAreaLineaYOperacion() throws Exception {
+		String linea = altaLineaPersonal("Línea para suspensiones de ejecución");
+		String otraLinea = altaLineaPersonal("Otra línea para suspensiones de ejecución");
+		String orden = guardarOrdenProgramada(linea);
+		String otraOrden = guardarOrdenProgramada(linea);
+		String operacion = alta("operaciones-orden", "{\"ordenId\":\"%s\",\"secuencia\":1}".formatted(orden)).path("id").asText();
+		String otraOperacion = alta("operaciones-orden", "{\"ordenId\":\"%s\",\"secuencia\":1}".formatted(otraOrden)).path("id").asText();
+		var operador = user("operador");
+		var seguridad = usuarioDeArea("seguridad-ejecucion", areaPruebas, "SEGURIDAD_INDUSTRIAL");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		altaComo(ruta, datosSuspensionEjecucion("operacionOrdenId", otraOperacion), seguridad);
+		altaComo(ruta, datosSuspensionEjecucion("lineaId", otraLinea), seguridad);
+		String area = altaComo(ruta, datosSuspensionEjecucion("areaId", areaPruebas), seguridad).path("id").asText();
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", area).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		String suspendidaLinea = altaComo(ruta, datosSuspensionEjecucion("lineaId", linea), seguridad).path("id").asText();
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspendidaLinea).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+
+		String actividad = altaComo(ruta, datosSuspensionEjecucion("operacionOrdenId", operacion), seguridad).path("id").asText();
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\"Control de seguridad\"}", operador)
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", actividad).with(operador).with(csrf()))
+				.andExpect(status().isForbidden());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", actividad).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+	}
+
+	@Test
+	void ejecucionExigeLineaActivaYSerializaDosReanudaciones() throws Exception {
+		String linea = altaLineaPersonal("Línea para reanudación concurrente");
+		String orden = guardarOrdenConLinea(linea, "PAUSADA");
+		var operador = user("operador");
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", UUID.fromString(orden));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", UUID.fromString(linea), UUID.fromString(orden));
+		jdbc.update("UPDATE lineas SET activo = false WHERE id = ?", UUID.fromString(linea));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		jdbc.update("UPDATE lineas SET activo = true WHERE id = ?", UUID.fromString(linea));
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		java.util.concurrent.Callable<Integer> solicitud = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return moverEjecucion(orden, "reanudar", user("operador")).andReturn().getResponse().getStatus();
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var respuestas = ejecutor.invokeAll(List.of(solicitud, solicitud), 15, TimeUnit.SECONDS);
+			assertThat(List.of(respuestas.get(0).get(), respuestas.get(1).get())).containsExactlyInAnyOrder(200, 409);
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id = ? AND tipo = 'REANUDAR'",
+				Long.class, UUID.fromString(orden))).isEqualTo(1L);
+	}
+
+	@Test
+	void ejecucionEsperaUnaSuspensionDeSeguridadEnCursoAntesDeIniciar() throws Exception {
+		String area = altaArea("Área para suspensión concurrente con el inicio");
+		var operador = usuarioDeArea("ejecucion-suspension-concurrente", area, "OPERACION");
+		UUID linea = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id, nombre, activo) VALUES (?, ?, ?, true)",
+				linea, UUID.fromString(area), "Línea para suspensión concurrente");
+		String orden = guardarOrdenProgramada(linea.toString());
+
+		try (var ejecutor = Executors.newSingleThreadExecutor(); var conexion = dataSource.getConnection()) {
+			conexion.setAutoCommit(false);
+			try {
+				int bloqueador;
+				try (var sentencia = conexion.prepareStatement(
+						"SELECT pg_backend_pid(), pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+					sentencia.setString(1, "retorno-suspension:" + area);
+					try (var filas = sentencia.executeQuery()) {
+						assertThat(filas.next()).isTrue();
+						bloqueador = filas.getInt(1);
+					}
+				}
+				var inicio = ejecutor.submit(() -> moverEjecucion(orden, "iniciar", operador).andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(bloqueador, "pg_advisory_xact_lock");
+				try (var alta = conexion.prepareStatement("""
+						INSERT INTO suspensiones_actividad (id, area_id, motivo, inicio)
+						VALUES (?, ?, 'Suspensión vigente de Seguridad Industrial', now())
+						""")) {
+					alta.setObject(1, UUID.randomUUID());
+					alta.setObject(2, UUID.fromString(area));
+					alta.executeUpdate();
+				}
+				conexion.commit();
+				assertThat(inicio.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id = ?",
+				Long.class, UUID.fromString(orden))).isZero();
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"));
+	}
+
+	@Test
+	void ejecucionProtegeAltasDeAvanceYReportesPeroAdmiteReintentosEnPausa() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para avances durante la ejecución"));
+		var operador = user("operador");
+		String operacion = configurarConsolidacionParaPrueba(orden, operador);
+		String turno = alta("turnos", "{\"nombre\":\"Turno ejecución\",\"inicio\":\"06:00\",\"fin\":\"14:00\"}").path("id").asText();
+		String avance = datosAvance(operacion, turno);
+		String parcial = datosReporteAvance(turno, 0, 4, 4, 0, false).toString();
+		enviarAlta("registros-produccion", avance, operador).andExpect(status().isConflict());
+		enviarReporteAvance(orden, parcial, operador).andExpect(status().isConflict());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		var guardado = deserializar(enviarAlta("registros-produccion", avance, operador).andExpect(status().isCreated()));
+		var reporte = deserializar(enviarReporteAvance(orden, parcial, operador).andExpect(status().isCreated()));
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\"Pausa de turno\"}", operador)
+				.andExpect(status().isOk());
+		String otroAvance = datosAvance(operacion, turno);
+		String otroReporte = datosReporteAvance(turno, 1, 5, 5, 0, false).toString();
+		enviarAlta("registros-produccion", otroAvance, operador).andExpect(status().isConflict());
+		enviarReporteAvance(orden, otroReporte, operador).andExpect(status().isConflict());
+		assertThat(deserializar(enviarAlta("registros-produccion", avance, operador).andExpect(status().isCreated())))
+				.isEqualTo(guardado);
+		assertThat(deserializar(enviarReporteAvance(orden, parcial, operador).andExpect(status().isCreated())))
+				.isEqualTo(reporte);
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		enviarAlta("registros-produccion", otroAvance, operador).andExpect(status().isCreated());
+		enviarReporteAvance(orden, otroReporte, operador).andExpect(status().isCreated());
+	}
+
+	private ResultActions moverEjecucion(String orden, String accion, RequestPostProcessor actor) throws Exception {
+		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/" + accion, orden).with(actor).with(csrf()));
+	}
+
+	private ResultActions editarObjetivo(String orden, int objetivo, RequestPostProcessor supervisor) throws Exception {
+		return mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"cantidadObjetivo\":%d}".formatted(objetivo)));
+	}
+
+	private static String datosSuspensionEjecucion(String campo, String id) {
+		return "{\"%s\":\"%s\",\"motivo\":\"Aislar el alcance afectado\"}".formatted(campo, id);
+	}
+
+	@Test
 	void validaCantidadesExactasDelAvanceYConservaElHistorico() throws Exception {
 		String linea = altaLineaPersonal("Línea para validar cantidades");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4513,7 +4706,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void unReintentoConcurrenteDevuelveElMismoAvance() throws Exception {
 		String linea = altaLineaPersonal("Línea para probar reintentos");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4564,11 +4757,13 @@ class OptifacotryApplicationTests {
 				.put("claveOperacion", UUID.randomUUID().toString())
 				.put("total", 4).put("aceptadas", 4).put("rechazadas", 0).put("pendientes", 0);
 		var operador = user("operador");
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
 		var creado = deserializar(enviarAlta("registros-produccion", avance.toString(), operador)
 				.andExpect(status().isCreated()));
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'BORRADOR' WHERE id = ?", UUID.fromString(orden));
 		mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"versionId\":\"%s\"}".formatted(otraVersion)))
-				.andExpect(status().isConflict());
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value(containsString("con avances registrados")));
 		mvc.perform(get(ruta, orden).with(supervisor))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.versionId").value(version));
 
@@ -4616,6 +4811,7 @@ class OptifacotryApplicationTests {
 		String turno = alta("turnos", """
 				{"nombre":"Turno para validar operaciones con avances","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s",
 				 "total":50,"aceptadas":50,"rechazadas":0,"pendientes":0}
@@ -4632,7 +4828,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void conservaLaUnidadDelAvanceAnteCambiosDeCatalogo() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para proteger la unidad"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para proteger la unidad"), "EN_PRODUCCION");
 		String codigo = "PRUEBA-UNIDAD-" + UUID.randomUUID();
 		var productoRequest = jsonMapper.createObjectNode().put("codigo", codigo)
 				.put("nombre", "Producto de prueba").put("unidad", "ud").put("activo", true);
@@ -4671,7 +4867,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void exigeOperacionDeCatalogoAntesDelAltaYRespetaLosReintentosHistoricos() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para validar referencia de avance"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para validar referencia de avance"), "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4723,7 +4919,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void consolidaReportesAcumuladosYConservaElHistorial() throws Exception {
 		String linea = altaLineaPersonal("Línea para reportar el acumulado");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", UUID.fromString(orden));
 		var operador = usuarioDeArea("operador-reportes", areaPruebas, "OPERACION");
 		var supervisor = usuarioDeArea("supervisor-reportes", areaPruebas, "SUPERVISION_PRODUCCION");
@@ -4845,7 +5041,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void protegeElCatalogoCuandoLaOrdenSoloTieneUnReporteAcumulado() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para proteger catálogo del reporte"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para proteger catálogo del reporte"), "EN_PRODUCCION");
 		var supervisor = user("operador");
 		String operacion = configurarConsolidacionParaPrueba(orden, supervisor);
 		UUID operacionId = UUID.fromString(operacion);
