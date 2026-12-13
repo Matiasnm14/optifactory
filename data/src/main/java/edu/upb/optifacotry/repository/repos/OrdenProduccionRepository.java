@@ -1,15 +1,22 @@
 package edu.upb.optifacotry.repository.repos;
 
+import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -19,8 +26,25 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
 
     List<String> ESTADOS_OCUPACION = List.of("PROGRAMADA", "EN_PRODUCCION", "PAUSADA");
 
+    @Override
+    @EntityGraph(attributePaths = {"version.producto", "linea"})
+    Page<OrdenProduccion> findAll(Specification<OrdenProduccion> especificacion, Pageable pageable);
+
     @Query(value = "select nextval('ordenes_produccion_codigo_seq')", nativeQuery = true)
     long siguienteNumeroCodigo();
+
+    @Query("""
+            select o.id as id, o.codigo as codigo from OrdenProduccion o
+            where o.area.id in :areas and upper(o.codigo) = upper(:codigo)
+            order by case when o.codigo = :codigo then 0 else 1 end, o.id
+            """)
+    List<CoincidenciaCodigo> buscarCodigoVisible(String codigo, Set<UUID> areas, Pageable limite);
+
+    interface CoincidenciaCodigo {
+        UUID getId();
+
+        String getCodigo();
+    }
 
     boolean existsByLinea_Id(UUID lineaId);
 
@@ -90,4 +114,35 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
             return raiz.get("area").get("id").in(areas);
         };
     }
+
+    static Specification<OrdenProduccion> coincidenCon(ConsultaOrdenProduccionRequestDto filtros) {
+        return (orden, consulta, criterios) -> {
+            var condiciones = new ArrayList<Predicate>();
+            if (filtros.estado() != null) {
+                condiciones.add(criterios.equal(orden.get("estado"), filtros.estado().toUpperCase(Locale.ROOT)));
+            }
+            if (filtros.productoId() != null) {
+                condiciones.add(criterios.equal(orden.get("version").get("producto").get("id"), filtros.productoId()));
+            }
+            if (filtros.lineaId() != null) {
+                var linea = orden.join("linea");
+                condiciones.add(criterios.equal(linea.get("id"), filtros.lineaId()));
+                condiciones.add(criterios.equal(linea.get("area").get("id"), orden.get("area").get("id")));
+            }
+            if (filtros.prioridad() != null) {
+                var prioridad = criterios.function("regexp_replace", String.class, orden.get("prioridad"),
+                        criterios.literal("[[:space:]_]+"), criterios.literal(" "), criterios.literal("g"));
+                condiciones.add(criterios.equal(criterios.upper(criterios.trim(prioridad)),
+                        filtros.prioridad().replaceAll("[_\\s]+", " ").strip().toUpperCase(Locale.ROOT)));
+            }
+            if (filtros.fechaObjetivoDesde() != null) {
+                condiciones.add(criterios.greaterThanOrEqualTo(orden.get("fechaObjetivo"), filtros.fechaObjetivoDesde()));
+            }
+            if (filtros.fechaObjetivoHasta() != null) {
+                condiciones.add(criterios.lessThanOrEqualTo(orden.get("fechaObjetivo"), filtros.fechaObjetivoHasta()));
+            }
+            return criterios.and(condiciones.toArray(Predicate[]::new));
+        };
+    }
+
 }

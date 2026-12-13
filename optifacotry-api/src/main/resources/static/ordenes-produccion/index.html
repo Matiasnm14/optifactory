@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Órdenes de producción · Optifactory</title>
+  <link rel="stylesheet" href="/ordenes-produccion/app.css">
+  <script type="module" src="/ordenes-produccion/app.js"></script>
+</head>
+<body>
+  <header><a href="/">Optifactory</a></header>
+  <main aria-labelledby="titulo">
+    <h1 id="titulo">Órdenes de producción</h1>
+    <form class="panel filtros" aria-label="Buscar y filtrar órdenes" id="consulta">
+      <div class="campos">
+        <label>Identificador
+          <input name="identificador" type="search" placeholder="Código o UUID">
+        </label>
+        <label>Estado
+          <select name="estado">
+            <option value="">Todos</option>
+            <option value="BORRADOR">Borrador</option>
+            <option value="PROGRAMADA">Programada</option>
+            <option value="EN_PRODUCCION">En producción</option>
+            <option value="PAUSADA">Pausada</option>
+            <option value="FINALIZADA">Finalizada</option>
+            <option value="CERRADA">Cerrada</option>
+            <option value="CANCELADA">Cancelada</option>
+          </select>
+        </label>
+        <div>
+          <label>Producto
+            <select name="productoId" id="productos" aria-describedby="estado-productos"><option value="">Todos</option></select>
+          </label>
+          <p class="estado-catalogo" id="estado-productos" role="status" hidden></p>
+          <button class="mas-opciones" id="mas-productos" type="button" hidden>Cargar más productos</button>
+        </div>
+        <div>
+          <label>Línea
+            <select name="lineaId" id="lineas" aria-describedby="estado-lineas"><option value="">Todas</option></select>
+          </label>
+          <p class="estado-catalogo" id="estado-lineas" role="status" hidden></p>
+          <button class="mas-opciones" id="mas-lineas" type="button" hidden>Cargar más líneas</button>
+        </div>
+        <label>Prioridad<input name="prioridad" type="text"></label>
+        <label>Fecha objetivo desde<input name="fechaObjetivoDesde" type="date"></label>
+        <label>Fecha objetivo hasta<input name="fechaObjetivoHasta" type="date"></label>
+      </div>
+      <div class="controles">
+        <button type="submit">Buscar</button>
+        <button type="button" id="limpiar">Limpiar</button>
+      </div>
+    </form>
+    <section class="panel" aria-label="Listado de órdenes" aria-busy="true" id="listado">
+      <p class="aviso" id="aviso" role="status">Cargando órdenes…</p>
+      <button class="reintento" id="reintentar" type="button" hidden>Reintentar</button>
+      <div class="tabla" id="tabla" role="region" aria-label="Tabla de órdenes de producción" tabindex="0" hidden>
+        <table>
+          <thead><tr>
+            <th scope="col">Orden</th>
+            <th scope="col">Producto</th>
+            <th scope="col" class="cantidad">Cantidad objetivo</th>
+            <th scope="col">Estado</th>
+            <th scope="col">Prioridad</th>
+            <th scope="col">Línea</th>
+            <th scope="col">Fecha objetivo</th>
+          </tr></thead>
+          <tbody id="filas"></tbody>
+        </table>
+      </div>
+      <nav aria-label="Paginación de órdenes" id="paginacion" hidden>
+        <span id="pagina" aria-live="polite"></span>
+        <div class="controles">
+          <button id="anterior" type="button">Anterior</button>
+          <button id="siguiente" type="button">Siguiente</button>
+        </div>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>
