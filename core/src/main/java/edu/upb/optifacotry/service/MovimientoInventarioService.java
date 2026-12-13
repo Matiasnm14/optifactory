@@ -126,6 +126,9 @@ public class MovimientoInventarioService {
         movimiento.setLote(entidades.referencia(Lote.class, request.loteId()));
         movimiento.setCantidad(request.cantidad());
         aplicarContexto(request, tipo, movimiento, actor.areas());
+        if (movimiento.getLote() != null) {
+            contextoCalidad.protegerOrigenAlDarDeAltaHistorial(movimiento.getLote());
+        }
         verificarAmbito(movimiento, actor.areas());
         movimiento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         movimiento.setClaveOperacion(request.claveOperacion());
@@ -203,11 +206,15 @@ public class MovimientoInventarioService {
                     entidades.bloquear(OrdenProduccion.class, ordenId).getEstado())) {
                 throw new ConflictException("La orden debe estar en producción para registrar una salida.");
             }
-            if (!Boolean.TRUE.equals(jdbc.queryForObject("""
-                    SELECT EXISTS (SELECT 1 FROM materiales_requeridos WHERE operacion_id = ? AND articulo_id = ?)
-                    """, Boolean.class, entidades.id(operacion.getOperacionProducto()), entidades.id(movimiento.getArticulo())))) {
-                throw new InvalidRequestException("El artículo no está entre los materiales requeridos de la operación.");
-            }
+            exigirMaterialRequerido(operacion, entidades.id(movimiento.getArticulo()));
+        }
+    }
+
+    void exigirMaterialRequerido(OperacionOrden operacion, UUID articuloId) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM materiales_requeridos WHERE operacion_id = ? AND articulo_id = ?)
+                """, Boolean.class, entidades.id(operacion.getOperacionProducto()), articuloId))) {
+            throw new InvalidRequestException("El artículo no está entre los materiales requeridos de la operación.");
         }
     }
 

@@ -35,4 +35,8 @@ class EntidadesJpa {
     void refrescar(BaseEntity entidad) {
         entityManager.refresh(entidad);
     }
+
+    void refrescarParaLectura(BaseEntity entidad) {
+        entityManager.refresh(entidad, LockModeType.PESSIMISTIC_READ);
+    }
 }

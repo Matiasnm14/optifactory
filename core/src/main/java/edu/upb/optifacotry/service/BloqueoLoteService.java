@@ -72,9 +72,7 @@ public class BloqueoLoteService {
         var actor = permisos.actorActual();
         var lote = contexto.loteVisible(request.loteId(), actor.areas());
         var articulo = contexto.bloquearArticulo(lote);
-        // Las ediciones del origen del lote deben terminar antes de decidir su ámbito.
-        entidades.bloquear(Lote.class, lote.getId());
-        entidades.refrescar(lote);
+        contexto.protegerOrigenAlDarDeAltaHistorial(lote);
         UUID area = contexto.area(lote);
         if (area == null || !actor.areas().contains(area)) {
             throw new ResourceNotFoundException(lote.getId());
@@ -168,7 +166,7 @@ public class BloqueoLoteService {
             Estado estado = vigente == null ? Estado.NO_VERIFICADO : vigente.signum() == 0 ? Estado.CERRADO
                     : pendiente.compareTo(b.getCantidad()) == 0 ? Estado.PENDIENTE : Estado.PARCIAL;
             return new BloqueoLoteResponseDto(b.getId(), entidades.id(b.getLote()), entidades.id(b.getAlmacen()),
-                    b.getCantidad(), b.getUsosRestringidos(), b.getMotivo(), entidades.id(b.getResponsable()),
+                    b.getCantidad(), b.getCantidadNoFinita(), b.getUsosRestringidos(), b.getMotivo(), entidades.id(b.getResponsable()),
                     b.getBloqueadoEn(), entidades.id(articulo), articulo == null ? null : articulo.getUnidad(),
                     b.getClaveOperacion(), entidades.id(b.getReserva()), pendiente, rs.getBigDecimal("reproceso"),
                     rs.getBigDecimal("pendiente_ejecucion"), rs.getBigDecimal("pendiente_conciliacion"),

@@ -14,15 +14,19 @@ El control usa el saldo físico confirmado del artículo, almacén y lote. Todas
 
 Un bloqueo conserva su cantidad original, el saldo pendiente de decisión, la asignación de reproceso disponible, las salidas pendientes y la restricción por uso. `PENDIENTE` indica que todavía falta decidir toda la cantidad. `PARCIAL` indica que ya hubo decisiones o movimientos y quedan unidades restringidas. `CERRADO` indica que la restricción vigente llegó a cero. `NO_VERIFICADO` identifica cantidades históricas inválidas.
 
+El detalle y el listado devuelven `cantidad: null` y conservan el valor original en `cantidadNoFinita` para `NaN`, `Infinity` y `-Infinity`. Una cantidad negativa finita se devuelve como número.
+
 Para consumir material en reproceso se registra una `SALIDA` con `reprocesoId` y el `operacionOrdenId` autorizado. El movimiento mantiene las validaciones de Producción y solo puede usar la cantidad restante de esa autorización. Si se revierte mediante `DEVOLUCION`, el saldo retornado vuelve a quedar restringido. Calidad decide sobre el remanente mediante una disposición con `reprocesoOrigenId`. Esa decisión no vuelve a restar cantidad del saldo pendiente original. Una devolución a proveedor o un descarte ya confirmado conserva su salida en el historial.
 
 La orden y la operación del catálogo quedan fijas al autorizar el reproceso, incluso después de consumir la cantidad autorizada. Los cambios de secuencia y estado de la operación de orden siguen disponibles.
 
-El saldo físico del lote y almacén debe cubrir la nueva disposición de descarte o devolución y las salidas de Calidad ya pendientes de ese lote y almacén. Si una salida pendiente no puede ejecutarse, Calidad puede anularla con justificación. La anulación conserva la decisión original y registra un ajuste con responsable y fecha. La cantidad vuelve al saldo pendiente de decisión del bloqueo o al saldo disponible del reproceso de origen. El saldo físico se conserva.
+Calidad puede autorizar un reproceso cuando el artículo forma parte de los materiales requeridos de la operación. El saldo físico del lote y almacén debe cubrir la nueva autorización o disposición de descarte o devolución y las cantidades que ya tienen un compromiso de salida o reproceso. Una disposición sobre un reproceso existente reutiliza el saldo comprometido.
+
+Si una salida pendiente no puede ejecutarse, Calidad puede anularla con justificación. La anulación conserva la decisión original y registra un ajuste con responsable y fecha. La cantidad vuelve al saldo pendiente de decisión del bloqueo o al saldo disponible del reproceso de origen. El saldo físico se conserva.
 
 ### Decisiones anteriores a V29
 
-Un descarte, devolución o reproceso histórico sin clave operativa se identifica con `PENDIENTE_CONCILIACION`. Su cantidad permanece restringida y se informa en `pendienteConciliacion` del bloqueo. Al aplicar V30 se conserva la decisión original y su cantidad.
+Una disposición histórica sin clave operativa que retiene una cantidad positiva se identifica con `PENDIENTE_CONCILIACION`, incluso si su tipo es nulo o desconocido. Su cantidad permanece restringida y se informa en `pendienteConciliacion` del bloqueo. V30 y V31 conservan el tipo y la cantidad originales. Una liberación histórica ya aplicada conserva su efecto.
 
 - Si se acredita una salida física, Inventario vincula una `SALIDA` existente del mismo artículo, lote, almacén y cantidad, registrada desde la fecha del bloqueo cuando consta. El movimiento debe estar sin reversión ni otra disposición asociada. Para un reproceso, la evidencia debe incluir su operación de orden. La conciliación reduce la restricción y conserva el saldo físico registrado.
 - Si se verifica que no hubo salida, Calidad registra esa constatación con su justificación. La cantidad vuelve al saldo pendiente de decisión y sigue restringida hasta una nueva decisión. La consulta del historial devuelve `CONCILIADA_SIN_SALIDA` o `CONCILIADA_CON_SALIDA` y el ajuste con su responsable y fecha.
@@ -39,6 +43,8 @@ Un descarte, devolución o reproceso histórico sin clave operativa se identific
 | Consultar materiales disponibles para una operación | `OPERACION`, `SUPERVISION_PRODUCCION` | Área de la orden. La consulta solo incluye artículos de la receta de esa operación. |
 
 El lote producido hereda `ordenes_produccion.area_id`, incluso cuando la orden está sin línea. Para lotes sin orden, Inventario asigna el área explícita mediante `areaId` al dar de alta el lote. Quien registra el lote debe tener esa área asignada. Los lotes históricos sin ámbito verificable quedan fuera del flujo de Calidad, y sus bloqueos siguen afectando el saldo. Los historiales y totales paginados respetan el área. [Matriz de permisos](MATRIZ_PERMISOS.md)
+
+Cuando el lote producido tiene movimientos o bloqueos, cambiar la orden o la operación de catálogo de su operación de origen devuelve `409`.
 
 ## Usos y cruce de reservas
 

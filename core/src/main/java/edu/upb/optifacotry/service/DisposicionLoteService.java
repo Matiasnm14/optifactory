@@ -24,15 +24,21 @@ import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -45,6 +51,7 @@ public class DisposicionLoteService {
     private final EntidadesJpa entidades;
     private final ContextoCalidadLote contexto;
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate consultas;
 
     public DisposicionLoteService(DisposicionLoteRepository repository, MovimientoInventarioRepository movimientosRepository,
                                  MovimientoInventarioService movimientos, PermisosService permisos, EntidadesJpa entidades,
@@ -56,6 +63,7 @@ public class DisposicionLoteService {
         this.entidades = entidades;
         this.contexto = contexto;
         this.jdbc = jdbc;
+        this.consultas = new NamedParameterJdbcTemplate(jdbc);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD')")
@@ -67,7 +75,9 @@ public class DisposicionLoteService {
             contexto.bloqueoVisible(bloqueoId, areas);
             filtro = filtro.and((r, c, b) -> b.equal(r.get("bloqueo").get("id"), bloqueoId));
         }
-        return repository.findAll(filtro, pageable).map(this::toResponse);
+        var pagina = repository.findAll(filtro, pageable);
+        var detalles = cargarDetalles(pagina.stream().map(DisposicionLote::getId).toList());
+        return pagina.map(d -> toResponse(d, detalles.get(d.getId())));
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD')")
@@ -150,7 +160,7 @@ public class DisposicionLoteService {
         }
         var disposicion = bloquearDisposicion(id, actor);
         if (!requiereConciliacion(disposicion)) {
-            throw new InvalidRequestException("Solo se concilian descartes, devoluciones y reprocesos históricos.");
+            throw new InvalidRequestException("La conciliación requiere una decisión histórica con cantidad positiva pendiente de acreditar.");
         }
         var tipo = conSalida ? TipoAjuste.CONCILIACION_CON_SALIDA : TipoAjuste.CONCILIACION_SIN_SALIDA;
         registrarAjuste(disposicion, tipo, request.claveOperacion(), request.justificacion(), actor, request.movimientoId());
@@ -196,7 +206,12 @@ public class DisposicionLoteService {
         var salida = movimientosRepository.findOne(filtro.and((r, c, b) -> b.equal(r.get("id"), movimientoId)))
                 .orElseThrow(() -> new ResourceNotFoundException(movimientoId));
         var bloqueo = disposicion.getBloqueo();
-        boolean reproceso = DecisionLote.REPROCESO.name().equals(decisionHistorica(disposicion));
+        String decision = decisionHistorica(disposicion);
+        boolean destinoInvalido = switch (decision) {
+            case "REPROCESO" -> salida.getOperacionOrden() == null;
+            case "DEVOLUCION", "DESCARTE" -> salida.getOperacionOrden() != null;
+            default -> false;
+        };
         if (!TipoMovimientoInventario.SALIDA.name().equals(salida.getTipo())
                 || !Objects.equals(entidades.id(bloqueo.getLote().getArticulo()), entidades.id(salida.getArticulo()))
                 || !Objects.equals(entidades.id(bloqueo.getLote()), entidades.id(salida.getLote()))
@@ -205,7 +220,7 @@ public class DisposicionLoteService {
                 || salida.getCantidad().compareTo(disposicion.getCantidad()) != 0
                 || salida.getRegistradoEn() == null
                 || (bloqueo.getBloqueadoEn() != null && salida.getRegistradoEn().isBefore(bloqueo.getBloqueadoEn()))
-                || reproceso != (salida.getOperacionOrden() != null) || salida.getIntervencion() != null
+                || destinoInvalido || salida.getIntervencion() != null
                 || salida.getReproceso() != null || repository.existsByMovimiento_Id(movimientoId)
                 || movimientosRepository.existsByMovimientoOrigen_IdAndTipo(movimientoId, TipoMovimientoInventario.DEVOLUCION.name())) {
             throw new ConflictException("La salida registrada no acredita la ejecución de esta disposición histórica.");
@@ -217,9 +232,14 @@ public class DisposicionLoteService {
         return jdbc.query("""
                 SELECT tipo, justificacion, responsable_id, registrada_en, clave_operacion
                 FROM ajustes_disposiciones_lote WHERE disposicion_id = ?
-                """, rs -> rs.next() ? new Ajuste(TipoAjuste.valueOf(rs.getString("tipo")), rs.getString("justificacion"),
+                """, rs -> rs.next() ? leerAjuste(rs) : null, id);
+    }
+
+    private static Ajuste leerAjuste(ResultSet rs) throws SQLException {
+        String tipo = rs.getString("tipo");
+        return tipo == null ? null : new Ajuste(TipoAjuste.valueOf(tipo), rs.getString("justificacion"),
                 rs.getObject("responsable_id", UUID.class), rs.getTimestamp("registrada_en").toInstant(),
-                rs.getObject("clave_operacion", UUID.class)) : null, id);
+                rs.getObject("clave_operacion", UUID.class));
     }
 
     private static boolean esSalidaActual(DisposicionLote d) {
@@ -227,20 +247,18 @@ public class DisposicionLoteService {
     }
 
     private static String decisionHistorica(DisposicionLote d) {
-        return d.getDecision() == null ? "" : d.getDecision().strip().toUpperCase(Locale.ROOT);
+        return d.getDecision() == null ? "" : d.getDecision().replaceAll("^ +| +$", "").toUpperCase(Locale.ROOT);
     }
 
     private static boolean requiereConciliacion(DisposicionLote d) {
-        return d.getClaveOperacion() == null && switch (decisionHistorica(d)) {
-            case "DESCARTE", "DEVOLUCION", "REPROCESO" -> true;
-            default -> false;
-        };
+        return d.getClaveOperacion() == null && d.getCantidad() != null && d.getCantidad().signum() > 0
+                && !DecisionLote.LIBERACION.name().equals(decisionHistorica(d));
     }
 
     private void verificarTransicion(DisposicionLote disposicion, DisposicionLoteRequestDto request) {
         var bloqueo = disposicion.getBloqueo();
-        if ((request.decision().requiereSalida() || request.decision() == DecisionLote.REPROCESO)
-                && bloqueo.getAlmacen() == null) {
+        boolean requiereStock = request.decision().requiereSalida() || request.decision() == DecisionLote.REPROCESO;
+        if (requiereStock && bloqueo.getAlmacen() == null) {
             throw new ConflictException("La ejecución requiere un bloqueo con almacén identificado.");
         }
         if (request.decision() == DecisionLote.REPROCESO) {
@@ -252,6 +270,7 @@ public class DisposicionLoteService {
             if (!Objects.equals(contexto.area(bloqueo.getLote()), contexto.area(operacion))) {
                 throw new ResourceNotFoundException(request.operacionOrdenId());
             }
+            movimientos.exigirMaterialRequerido(operacion, entidades.id(bloqueo.getLote().getArticulo()));
             disposicion.setOperacionOrden(operacion);
         } else if (request.operacionOrdenId() != null) {
             throw new InvalidRequestException("La operación de orden solo se indica para autorizar el reproceso.");
@@ -262,8 +281,10 @@ public class DisposicionLoteService {
         if (pendiente == null || request.cantidad().compareTo(pendiente) > 0) {
             throw new ConflictException("La cantidad supera el saldo pendiente de la decisión.");
         }
-        if (request.decision().requiereSalida()) {
-            verificarSaldoFisico(bloqueo, request.cantidad());
+        if (requiereStock) {
+            // Una disposición hija reutiliza el saldo físico ya comprometido para el reproceso.
+            BigDecimal cantidadAdicional = request.reprocesoOrigenId() == null ? request.cantidad() : BigDecimal.ZERO;
+            verificarSaldoFisico(bloqueo, cantidadAdicional);
         }
     }
 
@@ -273,7 +294,7 @@ public class DisposicionLoteService {
         UUID loteId = entidades.id(bloqueo.getLote());
         var saldo = jdbc.query("""
                 SELECT s.existentes - (
-                    SELECT coalesce(sum(b.pendiente_ejecucion), 0)
+                    SELECT coalesce(sum(b.pendiente_ejecucion + b.reproceso), 0)
                     FROM saldos_bloqueo_lote b WHERE b.lote_id = ? AND b.almacen_id = ?
                 ) AS pendientes_cubiertas
                 FROM saldo_inventario_calidad(?, ?, ?, 'CALIDAD', NULL, NULL, 0) s
@@ -281,7 +302,7 @@ public class DisposicionLoteService {
                 """, rs -> rs.next() ? rs.getBigDecimal("pendientes_cubiertas") : null,
                 loteId, almacenId, articuloId, almacenId, loteId, loteId);
         if (saldo == null || cantidad.compareTo(saldo) > 0) {
-            throw new ConflictException("El saldo físico del lote no cubre la cantidad de salidas pendientes.");
+            throw new ConflictException("El saldo físico del lote no cubre las cantidades pendientes de salida y reproceso.");
         }
     }
 
@@ -322,15 +343,40 @@ public class DisposicionLoteService {
     }
 
     private DisposicionLoteResponseDto toResponse(DisposicionLote d) {
-        var movimiento = d.getMovimiento();
-        var ajuste = ajusteDe(d.getId());
-        Estado estado = estado(d, ajuste);
+        return toResponse(d, cargarDetalles(List.of(d.getId())).get(d.getId()));
+    }
+
+    private Map<UUID, Detalle> cargarDetalles(List<UUID> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return consultas.query("""
+                SELECT d.id, a.tipo, a.justificacion, a.responsable_id, a.registrada_en, a.clave_operacion,
+                       m.responsable_id AS confirmado_por, m.registrado_en AS confirmada_en, r.disponible
+                FROM disposiciones_lote d
+                LEFT JOIN ajustes_disposiciones_lote a ON a.disposicion_id = d.id
+                LEFT JOIN movimientos_inventario m ON m.id = d.movimiento_id
+                LEFT JOIN saldos_reproceso_lote r ON r.id = d.id
+                WHERE d.id IN (:ids)
+                """, Map.of("ids", ids), rs -> {
+            var detalles = new HashMap<UUID, Detalle>();
+            while (rs.next()) {
+                var fechaConfirmacion = rs.getTimestamp("confirmada_en");
+                detalles.put(rs.getObject("id", UUID.class), new Detalle(leerAjuste(rs),
+                        rs.getObject("confirmado_por", UUID.class),
+                        fechaConfirmacion == null ? null : fechaConfirmacion.toInstant(), rs.getBigDecimal("disponible")));
+            }
+            return detalles;
+        });
+    }
+
+    private DisposicionLoteResponseDto toResponse(DisposicionLote d, Detalle detalle) {
+        Estado estado = estado(d, detalle.ajuste());
         return new DisposicionLoteResponseDto(d.getId(), entidades.id(d.getBloqueo()), d.getCantidad(), d.getDecision(),
                 d.getJustificacion(), entidades.id(d.getResponsable()), d.getDecididaEn(), d.getClaveOperacion(),
-                entidades.id(d.getReprocesoOrigen()), entidades.id(d.getOperacionOrden()), entidades.id(movimiento),
-                movimiento == null ? null : entidades.id(movimiento.getResponsable()),
-                movimiento == null ? null : movimiento.getRegistradoEn(),
-                estado == Estado.AUTORIZADA ? contexto.saldoReproceso(d.getId()) : null, estado, ajuste);
+                entidades.id(d.getReprocesoOrigen()), entidades.id(d.getOperacionOrden()), entidades.id(d.getMovimiento()),
+                detalle.confirmadoPor(), detalle.confirmadaEn(), detalle.disponibleReproceso(), estado, detalle.ajuste());
+    }
+
+    private record Detalle(Ajuste ajuste, UUID confirmadoPor, Instant confirmadaEn, BigDecimal disponibleReproceso) {
     }
 
     private static Estado estado(DisposicionLote d, Ajuste ajuste) {

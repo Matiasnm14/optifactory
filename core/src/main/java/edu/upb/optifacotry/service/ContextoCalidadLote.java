@@ -61,6 +61,14 @@ class ContextoCalidadLote {
         return entidades.bloquear(Articulo.class, articuloId);
     }
 
+    void protegerOrigenAlDarDeAltaHistorial(Lote lote) {
+        // El alta comparte el bloqueo del lote y de su operación de origen con sus ediciones.
+        entidades.refrescarParaLectura(lote);
+        if (lote.getOperacionOrigen() != null) {
+            entidades.refrescarParaLectura(lote.getOperacionOrigen());
+        }
+    }
+
     UUID area(Lote lote) {
         return lote.getOperacionOrigen() == null ? entidades.id(lote.getArea()) : area(lote.getOperacionOrigen());
     }
