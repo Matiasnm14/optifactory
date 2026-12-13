@@ -35,6 +35,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -52,6 +53,8 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 @RestController
 @RequestMapping("/api/v1/ordenes-produccion")
 public class OrdenProduccionController {
+
+    private static final String REVISION_EJECUCION = "X-Revision-Ejecucion";
 
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
@@ -108,18 +111,27 @@ public class OrdenProduccionController {
     }
 
     @PostMapping("/{id}/iniciar")
-    public OrdenProduccionResponseDto iniciar(@PathVariable UUID id) {
-        return ejecucion.iniciar(id);
+    public ResponseEntity<OrdenProduccionResponseDto> iniciar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada) {
+        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada));
     }
 
     @PostMapping("/{id}/pausar")
-    public OrdenProduccionResponseDto pausar(@PathVariable UUID id, @Valid @RequestBody PausarOrdenRequestDto request) {
-        return ejecucion.pausar(id, request.motivo());
+    public ResponseEntity<OrdenProduccionResponseDto> pausar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada, @Valid @RequestBody PausarOrdenRequestDto request) {
+        return respuestaEjecucion(ejecucion.pausar(id, request.motivo(), revisionEsperada));
     }
 
     @PostMapping("/{id}/reanudar")
-    public OrdenProduccionResponseDto reanudar(@PathVariable UUID id) {
-        return ejecucion.reanudar(id);
+    public ResponseEntity<OrdenProduccionResponseDto> reanudar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada) {
+        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada));
+    }
+
+    private ResponseEntity<OrdenProduccionResponseDto> respuestaEjecucion(EjecucionOrdenService.Transicion resultado) {
+        return ResponseEntity.ok()
+                .header(REVISION_EJECUCION, Long.toString(resultado.revisionEjecucion()))
+                .body(resultado.orden());
     }
 
     @GetMapping("/{id}/ejecucion")

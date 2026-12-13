@@ -32,9 +32,11 @@ Asignar una línea a una orden en `BORRADOR` conserva el estado. El flujo de pro
 | `POST /api/v1/ordenes-produccion/{id}/pausar` | `{"motivo":"Cambio de turno"}` |
 | `POST /api/v1/ordenes-produccion/{id}/reanudar` | Sin cuerpo. |
 
+Para ejecutar una acción, el cliente envía en `X-Revision-Ejecucion` la `revisionEjecucion` que recibió al consultar la ejecución. Una orden sin eventos de ejecución comienza en revisión `0`. Cada acción aceptada incrementa la revisión y devuelve el nuevo valor en el mismo encabezado. Si otra acción ya cambió la revisión, el servidor devuelve `409`, aun cuando la orden volvió al estado anterior. El cliente vuelve a consultar y deja que el operario decida si desea ejecutar una acción nueva. Un encabezado ausente o inválido devuelve `400`.
+
 Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de origen distinto o una suspensión aplicable devuelve `409`. Una suspensión por área abarca las órdenes del área, una suspensión por línea abarca las de esa línea y una suspensión por operación afecta a la orden de esa operación. El motivo de una pausa admite hasta 2000 caracteres y se guarda sin espacios en los extremos. Si está vacío o supera el límite, la API devuelve `400`.
 
-`GET /api/v1/ordenes-produccion/{id}/ejecucion` devuelve `inicioReal`, `ultimaPausa` (con `ocurridaEn` y `motivo`) y `ultimaReanudacionEn`. Pueden consultarlo Operación y Supervisión de Producción con acceso al área de la orden. Las fechas salen de los eventos registrados por el servidor. Un dato queda en `null` hasta que exista un evento de ejecución con fecha, también para las órdenes históricas sin ese registro.
+`GET /api/v1/ordenes-produccion/{id}/ejecucion` devuelve `estado`, `revisionEjecucion`, `inicioReal`, `ultimaPausa` (con `ocurridaEn` y `motivo`) y `ultimaReanudacionEn` en una misma lectura. Pueden consultarlo Operación y Supervisión de Producción con acceso al área de la orden. Las fechas salen de los eventos registrados por el servidor. Un dato de fecha queda en `null` hasta que exista un evento de ejecución con fecha, también para las órdenes históricas sin ese registro.
 
 `GET /api/v1/ordenes-produccion/{id}/ejecucion/historial` devuelve los eventos `INICIAR`, `PAUSAR` y `REANUDAR` con la fecha, el responsable, los estados y el motivo cuando consta. Acepta `page` y `size`, con 20 eventos por página por defecto. Ordena por fecha descendente, coloca las fechas desconocidas al final y desempata por UUID descendente.
 
@@ -49,6 +51,7 @@ Operación y Supervisión de Producción pueden consultar el historial de órden
 | Se intenta iniciar una orden en borrador o pausar una orden sin indicar un motivo. | Se rechaza la acción. Se puede reintentar la pausa con un motivo válido. |
 | Se intenta reanudar una orden con una suspensión de seguridad aplicable. | Se bloquea la reanudación hasta que Seguridad Industrial levante la suspensión. |
 | Llegan dos solicitudes para reanudar la misma orden pausada. | Solo una cambia el estado y guarda el evento. |
+| Se reenvía una pausa después de que otro operario reanudó la orden. | La revisión anterior devuelve `409` y el historial conserva una sola pausa. |
 | Se intenta guardar un avance nuevo mientras la orden está pausada y se vuelve a enviar un reporte existente. | El alta nueva se rechaza. El reintento válido devuelve el reporte existente. |
 
 La #142 implementa las transiciones y sus eventos. La #143 cubre la consulta de fechas y motivos y la #145 cubre el historial paginado de ejecución de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)

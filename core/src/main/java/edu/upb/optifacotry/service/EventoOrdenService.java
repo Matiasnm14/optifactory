@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto.Pausa;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
+import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
@@ -14,6 +15,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -82,9 +84,10 @@ public class EventoOrdenService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FechasEjecucionOrdenResponseDto fechasEjecucion(UUID ordenId) {
-        verificarOrdenVisible(ordenId);
+        var orden = ordenes.findOne(filtroOrdenVisible(ordenId))
+                .orElseThrow(() -> new ResourceNotFoundException(ordenId));
         var fechas = repository.fechasDeEjecucion(ordenId).stream()
                 .collect(Collectors.toMap(EventoOrden::getTipo, Function.identity()));
         var inicio = fechas.get("INICIAR");
@@ -93,14 +96,20 @@ public class EventoOrdenService {
         return new FechasEjecucionOrdenResponseDto(
                 inicio == null ? null : inicio.getOcurridoEn(),
                 pausa == null ? null : new Pausa(pausa.getOcurridoEn(), pausa.getMotivo()),
-                reanudacion == null ? null : reanudacion.getOcurridoEn());
+                reanudacion == null ? null : reanudacion.getOcurridoEn(),
+                repository.countByOrden_IdAndTipoIn(ordenId, EjecucionOrdenService.TIPOS_EVENTO),
+                orden.getEstado());
     }
 
     private void verificarOrdenVisible(UUID ordenId) {
-        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        if (!ordenes.exists(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))) {
+        if (!ordenes.exists(filtroOrdenVisible(ordenId))) {
             throw new ResourceNotFoundException(ordenId);
         }
+    }
+
+    private Specification<OrdenProduccion> filtroOrdenVisible(UUID ordenId) {
+        return OrdenProduccionRepository.visibles(permisos.actorActual().areas())
+                .and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), ordenId));
     }
 
     @PreAuthorize("denyAll()")

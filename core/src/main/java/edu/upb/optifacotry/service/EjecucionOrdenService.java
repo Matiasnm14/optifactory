@@ -47,24 +47,27 @@ public class EjecucionOrdenService {
     }
 
     @Transactional
-    public OrdenProduccionResponseDto iniciar(UUID ordenId) {
-        return ejecutar(ordenId, Accion.INICIAR, null);
+    public Transicion iniciar(UUID ordenId, long revisionEsperada) {
+        return ejecutar(ordenId, Accion.INICIAR, null, revisionEsperada);
     }
 
     @Transactional
-    public OrdenProduccionResponseDto pausar(UUID ordenId, String motivo) {
+    public Transicion pausar(UUID ordenId, String motivo, long revisionEsperada) {
         if (motivo == null || motivo.isBlank()) {
             throw new InvalidRequestException("La pausa requiere un motivo.");
         }
-        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip());
+        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip(), revisionEsperada);
     }
 
     @Transactional
-    public OrdenProduccionResponseDto reanudar(UUID ordenId) {
-        return ejecutar(ordenId, Accion.REANUDAR, null);
+    public Transicion reanudar(UUID ordenId, long revisionEsperada) {
+        return ejecutar(ordenId, Accion.REANUDAR, null, revisionEsperada);
     }
 
-    private OrdenProduccionResponseDto ejecutar(UUID ordenId, Accion accion, String motivo) {
+    private Transicion ejecutar(UUID ordenId, Accion accion, String motivo, long revisionEsperada) {
+        if (revisionEsperada < 0) {
+            throw new InvalidRequestException("La revisión de ejecución debe ser mayor o igual a cero.");
+        }
         var alcance = permisos.actorActual().areas();
         if (alcance.isEmpty()) {
             throw new ResourceNotFoundException(ordenId);
@@ -92,6 +95,10 @@ public class EjecucionOrdenService {
         if (!actor.areas().contains(areaId)) {
             throw new ResourceNotFoundException(ordenId);
         }
+        long revisionActual = eventos.countByOrden_IdAndTipoIn(ordenId, TIPOS_EVENTO);
+        if (revisionEsperada != revisionActual) {
+            throw new ConflictException("La ejecución de la orden cambió. Consultá el estado actual antes de volver a actuar.");
+        }
         if (!accion.origen.equals(orden.getEstado())) {
             throw new ConflictException("La acción requiere una orden en estado " + accion.origen + ".");
         }
@@ -109,7 +116,7 @@ public class EjecucionOrdenService {
         evento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         evento.setOcurridoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
         eventos.save(evento);
-        return consultas.toResponse(orden);
+        return new Transicion(consultas.toResponse(orden), revisionActual + 1);
     }
 
     private void verificarDisponibilidad(UUID ordenId, UUID areaId, Linea linea) {
@@ -119,6 +126,9 @@ public class EjecucionOrdenService {
         if (suspensiones.existeSuspensionParaOrden(ordenId, areaId, linea.getId())) {
             throw new ConflictException("Existe una suspensión de seguridad vigente para la orden.");
         }
+    }
+
+    public record Transicion(OrdenProduccionResponseDto orden, long revisionEjecucion) {
     }
 
     private enum Accion {
