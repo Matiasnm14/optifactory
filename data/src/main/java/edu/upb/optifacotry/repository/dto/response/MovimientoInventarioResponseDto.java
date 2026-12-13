@@ -17,6 +17,7 @@ public record MovimientoInventarioResponseDto(
     UUID movimientoOrigenId,
     UUID responsableId,
     Instant registradoEn,
-    UUID claveOperacion
+    UUID claveOperacion,
+    UUID reprocesoId
 ) {
 }

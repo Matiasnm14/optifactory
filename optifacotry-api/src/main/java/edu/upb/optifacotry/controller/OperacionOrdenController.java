@@ -2,8 +2,10 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.OperacionOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.OperacionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.DisponibilidadMaterialProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RequisitosPersonalResponseDto;
 import edu.upb.optifacotry.service.CapacitacionRequeridaLineaService;
+import edu.upb.optifacotry.service.ConsultaExistenciasService;
 import edu.upb.optifacotry.service.OperacionOrdenService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
@@ -32,10 +34,13 @@ public class OperacionOrdenController {
 
     private final OperacionOrdenService service;
     private final CapacitacionRequeridaLineaService requisitosPersonal;
+    private final ConsultaExistenciasService existencias;
 
-    public OperacionOrdenController(OperacionOrdenService service, CapacitacionRequeridaLineaService requisitosPersonal) {
+    public OperacionOrdenController(OperacionOrdenService service, CapacitacionRequeridaLineaService requisitosPersonal,
+                                    ConsultaExistenciasService existencias) {
         this.service = service;
         this.requisitosPersonal = requisitosPersonal;
+        this.existencias = existencias;
     }
 
     @GetMapping
@@ -59,6 +64,13 @@ public class OperacionOrdenController {
         OperacionOrdenResponseDto response = service.create(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .pathSegment(response.id().toString()).build().toUri()).body(response);
+    }
+
+    @GetMapping("/{id}/disponibilidad-materiales")
+    public PagedModel<DisponibilidadMaterialProduccionResponseDto> disponibilidadMateriales(@PathVariable UUID id,
+            @RequestParam(required = false) UUID articuloId, @RequestParam(required = false) UUID almacenId,
+            @RequestParam(required = false) UUID loteId, @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(existencias.paraOperacion(id, articuloId, almacenId, loteId, pageable));
     }
 
     @PutMapping("/{id}")

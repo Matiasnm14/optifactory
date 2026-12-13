@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.repository.repos;
 
 import edu.upb.optifacotry.repository.entity.Intervencion;
+import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.MovimientoInventario;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
@@ -18,15 +19,15 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
     Optional<MovimientoInventario> findByClaveOperacion(UUID claveOperacion);
     boolean existsByArticulo_Id(UUID articuloId);
     boolean existsByLote_Id(UUID loteId);
+    boolean existsByMovimientoOrigen_IdAndTipo(UUID movimientoOrigenId, String tipo);
 
     static Specification<MovimientoInventario> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {
                 return criterios.disjunction();
             }
-            var lote = raiz.join("lote", JoinType.LEFT);
+            Join<MovimientoInventario, Lote> lote = raiz.join("lote", JoinType.LEFT);
             var operacionOrigenLote = lote.join("operacionOrigen", JoinType.LEFT);
-            var ordenOperacionOrigenLote = operacionOrigenLote.join("orden", JoinType.LEFT);
             var operacionOrden = raiz.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrden = operacionOrden.join("orden", JoinType.LEFT);
             Join<?, Intervencion> intervencion = raiz.join("intervencion", JoinType.LEFT);
@@ -34,10 +35,10 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
             var operacionOrdenMovimientoOrigen = movimientoOrigen.join("operacionOrden", JoinType.LEFT);
             var ordenOperacionOrdenMovimientoOrigen = operacionOrdenMovimientoOrigen.join("orden", JoinType.LEFT);
             Join<?, Intervencion> intervencionOrigen = movimientoOrigen.join("intervencion", JoinType.LEFT);
-            var generales = criterios.and(operacionOrigenLote.get("id").isNull(), operacionOrden.get("id").isNull(),
+            var generales = criterios.and(operacionOrigenLote.get("id").isNull(), lote.get("area").isNull(), operacionOrden.get("id").isNull(),
                     operacionOrdenMovimientoOrigen.get("id").isNull());
             var ambitoProduccion = criterios.or(generales, AmbitoConsulta.visibles(criterios,
-                    AmbitoConsulta.area(ordenOperacionOrigenLote.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(LoteRepository.areaDe(lote, criterios), areas),
                     AmbitoConsulta.area(ordenOperacionOrden.join("area", JoinType.LEFT).get("id"), areas),
                     AmbitoConsulta.area(ordenOperacionOrdenMovimientoOrigen.join("area", JoinType.LEFT).get("id"), areas)));
             return criterios.and(ambitoProduccion,

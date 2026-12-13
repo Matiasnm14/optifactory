@@ -1,7 +1,16 @@
 package edu.upb.optifacotry.service.exception;
 
+import java.util.UUID;
+
 public class LineaCompartidaException extends ConflictException {
-    public LineaCompartidaException() {
-        super("Ya hay otra orden en producción en esta línea. Confirmá que la máquina que vas a usar esté libre.");
+    private final UUID lineaId;
+
+    public LineaCompartidaException(UUID lineaId, String mensaje) {
+        super(mensaje);
+        this.lineaId = lineaId;
+    }
+
+    public UUID getLineaId() {
+        return lineaId;
     }
 }

@@ -12,6 +12,7 @@ import java.util.UUID;
 public interface MaterialRequeridoRepository extends JpaRepository<MaterialRequerido, UUID> {
 
     Page<MaterialRequerido> findByOperacion_Id(UUID operacionId, Pageable pageable);
+    boolean existsByOperacion_IdAndArticulo_IdAndIdNot(UUID operacionId, UUID articuloId, UUID materialId);
 
     @EntityGraph(attributePaths = {"articulo", "operacion"})
     List<MaterialRequerido> findByOperacion_Version_IdOrderByIdAsc(UUID versionId);

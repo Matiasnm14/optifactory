@@ -50,25 +50,25 @@ public class EjecucionOrdenService {
     }
 
     @Transactional
-    public Transicion iniciar(UUID ordenId, long revisionEsperada, boolean confirmaLineaCompartida) {
-        return ejecutar(ordenId, Accion.INICIAR, null, revisionEsperada, confirmaLineaCompartida);
+    public Transicion iniciar(UUID ordenId, long revisionEsperada, UUID lineaConfirmadaId) {
+        return ejecutar(ordenId, Accion.INICIAR, null, revisionEsperada, lineaConfirmadaId);
     }
 
     @Transactional
     public Transicion pausar(UUID ordenId, String motivo, long revisionEsperada) {
-        if (motivo == null || motivo.isBlank()) {
-            throw new InvalidRequestException("La pausa requiere un motivo.");
+        if (motivo != null && motivo.length() > 2000) {
+            throw new InvalidRequestException("El motivo debe tener como máximo 2000 caracteres.");
         }
-        return ejecutar(ordenId, Accion.PAUSAR, motivo.strip(), revisionEsperada, false);
+        return ejecutar(ordenId, Accion.PAUSAR, TextoVisible.exigir(motivo, "motivo"), revisionEsperada, null);
     }
 
     @Transactional
-    public Transicion reanudar(UUID ordenId, long revisionEsperada, boolean confirmaLineaCompartida) {
-        return ejecutar(ordenId, Accion.REANUDAR, null, revisionEsperada, confirmaLineaCompartida);
+    public Transicion reanudar(UUID ordenId, long revisionEsperada, UUID lineaConfirmadaId) {
+        return ejecutar(ordenId, Accion.REANUDAR, null, revisionEsperada, lineaConfirmadaId);
     }
 
     private Transicion ejecutar(UUID ordenId, Accion accion, String motivo, long revisionEsperada,
-                               boolean confirmaLineaCompartida) {
+                               UUID lineaConfirmadaId) {
         if (revisionEsperada < 0) {
             throw new InvalidRequestException("La revisión de ejecución debe ser mayor o igual a cero.");
         }
@@ -109,10 +109,14 @@ public class EjecucionOrdenService {
         boolean lineaCompartida = false;
         if (entraEnProduccion) {
             verificarDisponibilidad(ordenId, areaId, linea);
+            if (lineaConfirmadaId != null && !lineaConfirmadaId.equals(lineaId)) {
+                throw new LineaCompartidaException(lineaId, "La línea de la orden cambió. Confirmá la línea actual antes de continuar.");
+            }
             // El bloqueo de línea serializa los inicios y reanudaciones de distintas órdenes.
             lineaCompartida = ordenes.existsByLinea_IdAndEstadoAndIdNot(lineaId, EN_PRODUCCION, ordenId);
-            if (lineaCompartida && !confirmaLineaCompartida) {
-                throw new LineaCompartidaException();
+            if (lineaCompartida && lineaConfirmadaId == null) {
+                throw new LineaCompartidaException(lineaId,
+                        "Ya hay otra orden en producción en esta línea. Confirmá que la máquina que vas a usar esté libre.");
             }
         }
 
@@ -124,7 +128,8 @@ public class EjecucionOrdenService {
         evento.setEstadoNuevo(accion.destino);
         evento.setMotivo(motivo);
         if (lineaCompartida) {
-            evento.setDetalle(JsonNodeFactory.instance.objectNode().put("lineaCompartidaConfirmada", true));
+            evento.setDetalle(JsonNodeFactory.instance.objectNode()
+                    .put("lineaCompartidaConfirmada", true).put("lineaId", lineaId.toString()));
         }
         evento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         evento.setOcurridoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));

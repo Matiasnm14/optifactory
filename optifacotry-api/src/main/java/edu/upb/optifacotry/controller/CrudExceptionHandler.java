@@ -48,6 +48,7 @@ public class CrudExceptionHandler {
     ProblemDetail lineaCompartida(LineaCompartidaException exception) {
         var problema = conflict(exception);
         problema.setProperty("codigo", "LINEA_COMPARTIDA_REQUIERE_CONFIRMACION");
+        problema.setProperty("lineaId", exception.getLineaId());
         return problema;
     }
 

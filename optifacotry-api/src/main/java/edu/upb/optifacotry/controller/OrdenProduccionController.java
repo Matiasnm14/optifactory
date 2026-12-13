@@ -5,6 +5,7 @@ import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.PausarOrdenRequestDto;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.repository.dto.request.ProgramarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
@@ -114,21 +115,24 @@ public class OrdenProduccionController {
     @PostMapping("/{id}/iniciar")
     public ResponseEntity<OrdenProduccionResponseDto> iniciar(@PathVariable UUID id,
             @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
-            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, defaultValue = "false") boolean confirmaLineaCompartida) {
-        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada, confirmaLineaCompartida));
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, required = false) UUID lineaConfirmadaId) {
+        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada, lineaConfirmadaId));
     }
 
     @PostMapping("/{id}/pausar")
     public ResponseEntity<OrdenProduccionResponseDto> pausar(@PathVariable UUID id,
-            @RequestHeader(REVISION_EJECUCION) long revisionEsperada, @Valid @RequestBody PausarOrdenRequestDto request) {
-        return respuestaEjecucion(ejecucion.pausar(id, request.motivo(), revisionEsperada));
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada, @RequestBody PausarOrdenRequestDto request) {
+        if (request.motivo() == null || !request.motivo().isString()) {
+            throw new InvalidRequestException("El motivo debe enviarse como texto.");
+        }
+        return respuestaEjecucion(ejecucion.pausar(id, request.motivo().stringValue(), revisionEsperada));
     }
 
     @PostMapping("/{id}/reanudar")
     public ResponseEntity<OrdenProduccionResponseDto> reanudar(@PathVariable UUID id,
             @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
-            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, defaultValue = "false") boolean confirmaLineaCompartida) {
-        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada, confirmaLineaCompartida));
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, required = false) UUID lineaConfirmadaId) {
+        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada, lineaConfirmadaId));
     }
 
     private ResponseEntity<OrdenProduccionResponseDto> respuestaEjecucion(EjecucionOrdenService.Transicion resultado) {
