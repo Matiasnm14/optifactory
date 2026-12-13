@@ -1,5 +1,6 @@
 package edu.upb.optifacotry;
 
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +49,7 @@ class DecisionAlternativaTests {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper json;
+    @Autowired EntityManager entidades;
 
     private final UUID area = UUID.randomUUID();
     private final UUID areaAjena = UUID.randomUUID();
@@ -135,6 +138,85 @@ class DecisionAlternativaTests {
         aprobar(id, solicitud(alternativa(primera, 0), "a".repeat(2001)), supervisor).andExpect(status().isBadRequest());
         aprobar(id, solicitud(alternativa(segunda, 0), "Otra evaluación"), supervisor).andExpect(status().isNotFound());
         mvc.perform(get(BASE + "/{id}/decision", id).with(user(login(supervisor)))).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void rechazaAprobarSiFaltaUnaAlternativaDeLaComparacion() throws Exception {
+        var comparacion = guardarComparacion();
+        String id = comparacion.get("id").asText();
+        String elegida = alternativa(comparacion, 0);
+        jdbc.update("delete from alternativas where id=?", UUID.fromString(alternativa(comparacion, 1)));
+        entidades.clear();
+
+        mvc.perform(get(BASE + "/{id}/comparacion", id).with(user(login(supervisor))))
+                .andExpect(status().isNotFound());
+        aprobar(id, solicitud(elegida, "Esperar el repuesto"), supervisor)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("comparación completa")));
+        mvc.perform(get(BASE + "/{id}/decision", id).with(user(login(supervisor))))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void rechazaAprobarSiLosSupuestosGuardadosNoSePuedenRecuperar() throws Exception {
+        var comparacion = guardarComparacion();
+        String id = comparacion.get("id").asText();
+        String elegida = alternativa(comparacion, 0);
+        jdbc.update("""
+                update alternativas set supuestos=jsonb_set(supuestos,'{contexto,ordenId}','"uuid inválido"'::jsonb)
+                where id=?
+                """, UUID.fromString(alternativa(comparacion, 1)));
+        entidades.clear();
+
+        mvc.perform(get(BASE + "/{id}/comparacion", id).with(user(login(supervisor))))
+                .andExpect(status().isNotFound());
+        aprobar(id, solicitud(elegida, "Esperar el repuesto"), supervisor)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("alternativas y supuestos")));
+        mvc.perform(get(BASE + "/{id}/decision", id).with(user(login(supervisor))))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void exigeCaracteresVisiblesEnLaJustificacion() throws Exception {
+        var comparacion = guardarComparacion();
+        String id = comparacion.get("id").asText();
+        String elegida = alternativa(comparacion, 0);
+        String invisibles = "\u00A0\u200B\u202E\u2060\uFE0F\u0301\u3164\u2800";
+        aprobar(id, solicitud(elegida, invisibles), supervisor)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("contenido visible")));
+        mvc.perform(get(BASE + "/{id}/decision", id).with(user(login(supervisor))))
+                .andExpect(status().isNoContent());
+
+        String visible = "Conviene el traslado por la revisión de producción.";
+        aprobar(id, solicitud(elegida, visible), supervisor).andExpect(status().isOk())
+                .andExpect(jsonPath("$.justificacion").value(visible));
+    }
+
+    @Test
+    void informaYConservaUnaDecisionHistoricaIncompleta() throws Exception {
+        var comparacion = guardarComparacion();
+        String id = comparacion.get("id").asText();
+        String elegida = alternativa(comparacion, 0);
+        jdbc.update("""
+                update evaluaciones_interrupcion set alternativa_elegida_id=?, justificacion='Decisión histórica'
+                where id=?
+                """, UUID.fromString(elegida), UUID.fromString(id));
+        entidades.clear();
+        String consulta = "select to_jsonb(e)::text from evaluaciones_interrupcion e where id=?";
+        String anterior = jdbc.queryForObject(consulta, String.class, UUID.fromString(id));
+
+        mvc.perform(get(BASE + "/{id}/decision", id).with(user(login(supervisor))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("incompleta o es inconsistente")));
+        aprobar(id, solicitud(elegida, "Otra justificación"), supervisor)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("incompleta o es inconsistente")));
+        mvc.perform(get(BASE + "/{id}/comparacion", id).with(user(login(supervisor))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alternativas.length()").value(2));
+        assertThat(jdbc.queryForObject(consulta, String.class, UUID.fromString(id))).isEqualTo(anterior);
     }
 
     @Test

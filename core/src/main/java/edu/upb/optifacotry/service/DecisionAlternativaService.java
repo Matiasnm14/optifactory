@@ -5,7 +5,6 @@ import edu.upb.optifacotry.repository.dto.response.DecisionAlternativaResponseDt
 import edu.upb.optifacotry.repository.entity.Alternativa;
 import edu.upb.optifacotry.repository.entity.EvaluacionInterrupcion;
 import edu.upb.optifacotry.repository.entity.Usuario;
-import edu.upb.optifacotry.repository.repos.AlternativaRepository;
 import edu.upb.optifacotry.repository.repos.EvaluacionInterrupcionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -23,15 +22,15 @@ import java.util.UUID;
 @Service
 public class DecisionAlternativaService {
     private final EvaluacionInterrupcionRepository evaluaciones;
-    private final AlternativaRepository alternativas;
+    private final AlternativasGuardadas guardadas;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public DecisionAlternativaService(EvaluacionInterrupcionRepository evaluaciones,
-                                      AlternativaRepository alternativas, PermisosService permisos,
+                                      AlternativasGuardadas guardadas, PermisosService permisos,
                                       EntidadesJpa entidades) {
         this.evaluaciones = evaluaciones;
-        this.alternativas = alternativas;
+        this.guardadas = guardadas;
         this.permisos = permisos;
         this.entidades = entidades;
     }
@@ -40,15 +39,15 @@ public class DecisionAlternativaService {
     @Transactional(readOnly = true)
     public Optional<DecisionAlternativaResponseDto> consultar(UUID id) {
         var evaluacion = evaluaciones.findOne(visible(id)).orElseThrow(() -> new ResourceNotFoundException(id));
-        return Optional.ofNullable(decisionDe(evaluacion));
+        return Optional.ofNullable(decisionConsultable(evaluacion));
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public DecisionAlternativaResponseDto aprobar(UUID id, AprobarAlternativaRequestDto datos) {
         String justificacion = datos.justificacion().strip();
-        if (justificacion.isBlank() || justificacion.indexOf(0) >= 0) {
-            throw new InvalidRequestException("Indica una justificación válida para aprobar la alternativa.");
+        if (!tieneContenidoVisible(justificacion)) {
+            throw new InvalidRequestException("Indica una justificación con contenido visible para aprobar la alternativa.");
         }
         var filtro = visible(id);
         if (!evaluaciones.exists(filtro)) {
@@ -59,18 +58,17 @@ public class DecisionAlternativaService {
         if (!evaluaciones.exists(filtro)) {
             throw new ResourceNotFoundException(id);
         }
-        var anterior = decisionDe(evaluacion);
+        var anterior = decisionConsultable(evaluacion);
         if (anterior != null && anterior.alternativaId().equals(datos.alternativaId())
                 && anterior.justificacion().equals(justificacion)) {
             return anterior;
         }
-        if (tieneDatosDeDecision(evaluacion)) {
+        if (anterior != null) {
             throw new ConflictException("Esta evaluación ya tiene una decisión registrada.");
         }
-        if (evaluacion.getOrden() == null || evaluacion.getEvaluadaEn() == null) {
-            throw new ConflictException("La decisión requiere una evaluación registrada para una orden.");
-        }
-        if (!alternativas.existsByIdAndEvaluacion_Id(datos.alternativaId(), id)) {
+        var comparacion = guardadas.recuperar(evaluacion).orElseThrow(() -> new ConflictException(
+                "La evaluación no tiene una comparación completa. No se pueden recuperar todas sus alternativas y supuestos."));
+        if (comparacion.opciones().stream().noneMatch(opcion -> opcion.id().equals(datos.alternativaId()))) {
             throw new ResourceNotFoundException(datos.alternativaId());
         }
 
@@ -83,7 +81,7 @@ public class DecisionAlternativaService {
 
     DecisionAlternativaResponseDto decisionDe(EvaluacionInterrupcion evaluacion) {
         if (evaluacion.getAlternativaElegida() == null || evaluacion.getOrden() == null
-                || evaluacion.getJustificacion() == null || evaluacion.getJustificacion().isBlank()
+                || !tieneContenidoVisible(evaluacion.getJustificacion())
                 || evaluacion.getAprobadoPor() == null || evaluacion.getAprobadoEn() == null) {
             return null;
         }
@@ -93,6 +91,31 @@ public class DecisionAlternativaService {
         return new DecisionAlternativaResponseDto(evaluacion.getId(), entidades.id(evaluacion.getOrden()),
                 entidades.id(evaluacion.getAlternativaElegida()), evaluacion.getJustificacion(),
                 entidades.id(evaluacion.getAprobadoPor()), evaluacion.getAprobadoPor().getNombre(), evaluacion.getAprobadoEn());
+    }
+
+    private DecisionAlternativaResponseDto decisionConsultable(EvaluacionInterrupcion evaluacion) {
+        var decision = decisionDe(evaluacion);
+        if (decision == null && tieneDatosDeDecision(evaluacion)) {
+            throw new ConflictException("La decisión registrada está incompleta o es inconsistente. Revisa sus datos históricos.");
+        }
+        return decision;
+    }
+
+    private boolean tieneContenidoVisible(String texto) {
+        return texto != null && texto.indexOf(0) < 0 && texto.codePoints().anyMatch(this::esVisible);
+    }
+
+    private boolean esVisible(int codigo) {
+        if (Character.isWhitespace(codigo) || Character.isSpaceChar(codigo)) return false;
+        return switch (Character.getType(codigo)) {
+            case Character.CONTROL, Character.FORMAT, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK,
+                 Character.COMBINING_SPACING_MARK, Character.UNASSIGNED, Character.SURROGATE -> false;
+            default -> switch (codigo) {
+                // Los rellenos de hangul y la celda vacía de braille se clasifican como letras o símbolos.
+                case 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0 -> false;
+                default -> true;
+            };
+        };
     }
 
     private boolean tieneDatosDeDecision(EvaluacionInterrupcion evaluacion) {

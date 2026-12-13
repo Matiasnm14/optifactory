@@ -14,8 +14,6 @@ public interface AlternativaRepository extends JpaRepository<Alternativa, UUID>,
 
     List<Alternativa> findByEvaluacionId(UUID evaluacionId);
 
-    boolean existsByIdAndEvaluacion_Id(UUID id, UUID evaluacionId);
-
     static Specification<Alternativa> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

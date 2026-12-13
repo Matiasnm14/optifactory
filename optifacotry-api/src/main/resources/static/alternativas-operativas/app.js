@@ -9,6 +9,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let revision = 0;
 let comparacionVisible;
 const decisionForm = el('decision-form');
+const decisionButton = decisionForm.querySelector('button');
 
 function notice(message, error = false) {
   const node = el('notice');
@@ -48,6 +49,29 @@ function datalist(id, rows, label) {
     choice.label = label(row);
     return choice;
   }));
+}
+
+function cambiarInterrupcion() {
+  ++revision;
+  comparacionVisible = null;
+  el('results').hidden = true;
+  el('result-options').replaceChildren();
+  el('affected').replaceChildren();
+  el('approved-decision').replaceChildren();
+  el('approved-decision').hidden = true;
+  el('decision-message').textContent = '';
+  decisionForm.hidden = true;
+  decisionForm.reset();
+  decisionForm.elements.namedItem('alternativaId').replaceChildren();
+  decisionButton.disabled = true;
+  el('compare').disabled = false;
+  const url = new URL(location.href);
+  if (url.searchParams.has('id')) {
+    url.searchParams.delete('id');
+    history.replaceState(null, '', url);
+  }
+  notice('');
+  return revision;
 }
 
 function validarId(value, campo) {
@@ -144,6 +168,7 @@ function renderDecision(result) {
   const summary = el('approved-decision');
   summary.hidden = !decision;
   decisionForm.hidden = Boolean(decision);
+  decisionButton.disabled = Boolean(decision);
   if (decision) {
     const elegida = result.alternativas.find(item => item.id === decision.alternativaId);
     fields(summary, {
@@ -161,7 +186,7 @@ function renderDecision(result) {
   ));
 }
 
-function render(result) {
+async function render(result, verificarDecision = false) {
   comparacionVisible = result;
   el('decision-message').textContent = '';
   renderContext(result.contexto);
@@ -190,16 +215,25 @@ function render(result) {
     list(card, 'Datos sin verificar', Object.values(item.datosNoVerificables));
     el('result-options').append(card);
   }
-  renderDecision(result);
   el('results').hidden = false;
   el('result-title').focus();
+  if (!verificarDecision || result.decision) {
+    renderDecision(result);
+    return;
+  }
+
+  try {
+    result.decision = await request(base + '/' + result.id + '/decision');
+    if (comparacionVisible === result) renderDecision(result);
+  } catch (error) {
+    if (comparacionVisible === result) el('decision-message').textContent = error.message;
+  }
 }
 
 decisionForm.addEventListener('submit', async event => {
   event.preventDefault();
   const actual = comparacionVisible;
-  const button = decisionForm.querySelector('button');
-  if (!actual || actual.decision || button.disabled) return;
+  if (!actual || decisionForm.hidden || decisionButton.disabled) return;
   const datos = Object.fromEntries(new FormData(decisionForm));
   datos.justificacion = datos.justificacion.trim();
   const message = el('decision-message');
@@ -209,7 +243,7 @@ decisionForm.addEventListener('submit', async event => {
   }
 
   const url = base + '/' + actual.id + '/decision';
-  button.disabled = true;
+  decisionButton.disabled = true;
   message.textContent = '';
   try {
     actual.decision = await request(url, datos);
@@ -218,19 +252,28 @@ decisionForm.addEventListener('submit', async event => {
       message.textContent = 'Decisión registrada. Queda disponible para su aplicación posterior.';
     }
   } catch (error) {
-    if (comparacionVisible === actual && error.status === 409) {
-      actual.decision = await request(url).catch(() => null);
-      if (comparacionVisible === actual && actual.decision) renderDecision(actual);
+    if (comparacionVisible !== actual) return;
+    message.textContent = error.message;
+    if (error.status === 409) {
+      try {
+        actual.decision = await request(url);
+        if (comparacionVisible === actual && actual.decision) renderDecision(actual);
+      } catch (consultaError) {
+        if (comparacionVisible === actual && consultaError.status === 409) {
+          decisionForm.hidden = true;
+          message.textContent = consultaError.message;
+        }
+      }
     }
-    if (comparacionVisible === actual) message.textContent = error.message;
   } finally {
-    button.disabled = false;
+    if (comparacionVisible === actual) decisionButton.disabled = decisionForm.hidden;
   }
 });
 
+for (const name of ['orden', 'parada']) input(name).addEventListener('input', cambiarInterrupcion);
+
 el('context').addEventListener('click', async () => {
-  const version = ++revision;
-  notice('');
+  const version = cambiarInterrupcion();
   try {
     const ids = contexto();
     const [item, lines] = await Promise.all([
@@ -248,20 +291,22 @@ el('context').addEventListener('click', async () => {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (el('compare').disabled) return;
-  ++revision;
+  const version = cambiarInterrupcion();
   el('compare').disabled = true;
-  notice('');
   try {
     const result = await request(base + '/comparaciones', {
       ...contexto(), alternativas: escenarios().map(readOption),
     });
-    history.replaceState(null, '', '?id=' + result.id);
-    render(result);
-    notice('Comparación guardada.');
+    if (version !== revision) return;
+    const url = new URL(location.href);
+    url.searchParams.set('id', result.id);
+    history.replaceState(null, '', url);
+    await render(result);
+    if (version === revision) notice('Comparación guardada.');
   } catch (error) {
-    notice(error.message, true);
+    if (version === revision) notice(error.message, true);
   } finally {
-    el('compare').disabled = false;
+    if (version === revision) el('compare').disabled = false;
   }
 });
 
@@ -269,11 +314,17 @@ el('add').addEventListener('click', () => add('TRASLADAR_PRODUCCION'));
 add('ESPERAR_REPARACION');
 add('TRASLADAR_PRODUCCION');
 const id = new URLSearchParams(location.search).get('id');
-if (id && uuid.test(id)) request(base + '/' + id + '/comparacion').then(result => {
-  input('orden').value = result.contexto.ordenId;
-  input('parada').value = result.contexto.paradaId;
-  render(result);
-}).catch(error => notice(error.message, true));
+if (id && uuid.test(id)) {
+  const version = revision;
+  request(base + '/' + id + '/comparacion').then(result => {
+    if (version !== revision) return;
+    input('orden').value = result.contexto.ordenId;
+    input('parada').value = result.contexto.paradaId;
+    return render(result, true);
+  }).catch(error => {
+    if (version === revision) notice(error.message, true);
+  });
+}
 Promise.all([
   request('/api/v1/ordenes-produccion?size=100').then(result => datalist('orders', result.content, item => item.codigo)),
   request('/api/v1/paradas?size=100&sort=inicio,desc').then(result => datalist('stops', result.content, item => item.descripcion)),

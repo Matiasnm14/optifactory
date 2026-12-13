@@ -4,7 +4,6 @@ import edu.upb.optifacotry.repository.dto.request.CompararAlternativasRequestDto
 import edu.upb.optifacotry.repository.dto.request.CompararAlternativasRequestDto.Tipo;
 import edu.upb.optifacotry.repository.dto.response.ComparacionInterrupcionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ComparacionInterrupcionResponseDto.Contexto;
-import edu.upb.optifacotry.repository.dto.response.ComparacionInterrupcionResponseDto.Opcion;
 import edu.upb.optifacotry.repository.entity.Alternativa;
 import edu.upb.optifacotry.repository.entity.EvaluacionInterrupcion;
 import edu.upb.optifacotry.repository.entity.Linea;
@@ -16,6 +15,7 @@ import edu.upb.optifacotry.repository.repos.EvaluacionInterrupcionRepository;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.ParadaRepository;
+import edu.upb.optifacotry.service.AlternativasGuardadas.Supuesto;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -42,6 +42,7 @@ public class ComparacionInterrupcionService {
     private final LineaRepository lineas;
     private final EvaluacionInterrupcionRepository evaluaciones;
     private final AlternativaRepository alternativas;
+    private final AlternativasGuardadas guardadas;
     private final OrdenProduccionService avance;
     private final CalculoAlternativasOperativas calculo;
     private final DecisionAlternativaService decisiones;
@@ -52,14 +53,15 @@ public class ComparacionInterrupcionService {
 
     public ComparacionInterrupcionService(OrdenProduccionRepository ordenes, ParadaRepository paradas,
             LineaRepository lineas, EvaluacionInterrupcionRepository evaluaciones, AlternativaRepository alternativas,
-            OrdenProduccionService avance, CalculoAlternativasOperativas calculo, DecisionAlternativaService decisiones,
-            PermisosService permisos,
+            AlternativasGuardadas guardadas, OrdenProduccionService avance, CalculoAlternativasOperativas calculo,
+            DecisionAlternativaService decisiones, PermisosService permisos,
             EntidadesJpa entidades, JsonMapper json, @Value("${optifactory.hu27.zona:America/La_Paz}") String zona) {
         this.ordenes = ordenes;
         this.paradas = paradas;
         this.lineas = lineas;
         this.evaluaciones = evaluaciones;
         this.alternativas = alternativas;
+        this.guardadas = guardadas;
         this.avance = avance;
         this.calculo = calculo;
         this.decisiones = decisiones;
@@ -175,36 +177,16 @@ public class ComparacionInterrupcionService {
     }
 
     private ComparacionInterrupcionResponseDto recuperar(EvaluacionInterrupcion evaluacion) {
-        var opciones = alternativas.findByEvaluacionId(evaluacion.getId()).stream()
-                .filter(item -> item.getSupuestos() != null && item.getSupuestos().hasNonNull("contexto"))
-                .map(item -> new AlternativaGuardada(item, json.treeToValue(item.getSupuestos(), Supuesto.class)))
-                .sorted(java.util.Comparator.comparingInt(item -> item.supuesto().posicion())).toList();
-        if (opciones.size() < 2) throw new ResourceNotFoundException(evaluacion.getId());
-        var contexto = opciones.getFirst().supuesto().contexto();
+        var comparacion = guardadas.recuperar(evaluacion)
+                .orElseThrow(() -> new ResourceNotFoundException(evaluacion.getId()));
         return new ComparacionInterrupcionResponseDto(evaluacion.getId(), entidades.id(evaluacion.getAutor()),
-                contexto, opciones.stream().map(item -> toOpcion(contexto, item)).toList(), decisiones.decisionDe(evaluacion));
-    }
-
-    private Opcion toOpcion(Contexto contexto, AlternativaGuardada guardada) {
-        var item = guardada.alternativa();
-        var supuesto = guardada.supuesto();
-        return new Opcion(item.getId(), item.getNombre(), supuesto.tipo(), supuesto.lineaId(), supuesto.linea(),
-                supuesto.disponibleDesde(), supuesto.inicioEstimado(), supuesto.descripcion(), contexto.cantidadPendiente(),
-                contexto.evaluadaEn(), item.getFinalizacionEstimada(), supuesto.retrasoSegundos(), item.getRecursosRequeridos(),
-                item.getRestricciones(), item.getDatosNoVerificables());
+                comparacion.contexto(), comparacion.opciones(), decisiones.decisionDe(evaluacion));
     }
 
     private record Caso(OrdenProduccion orden, Parada parada, Contexto contexto) {
     }
 
-    private record Supuesto(int posicion, Tipo tipo, UUID lineaId, String linea, Instant disponibleDesde,
-                            Instant inicioEstimado, String descripcion, Long retrasoSegundos, Contexto contexto) {
-    }
-
     private record OpcionCalculada(CompararAlternativasRequestDto.Opcion opcion, Linea linea,
                                   CalculoAlternativasOperativas.Resultado resultado) {
-    }
-
-    private record AlternativaGuardada(Alternativa alternativa, Supuesto supuesto) {
     }
 }
