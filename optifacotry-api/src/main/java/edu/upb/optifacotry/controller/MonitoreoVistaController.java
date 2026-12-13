@@ -24,4 +24,9 @@ public class MonitoreoVistaController {
     public String ordenesSimuladas() {
         return "forward:/integracion/ordenes/index.html";
     }
+
+    @GetMapping({"/ordenes-produccion", "/ordenes-produccion/"})
+    public String ordenesProduccion() {
+        return "forward:/ordenes-produccion/index.html";
+    }
 }

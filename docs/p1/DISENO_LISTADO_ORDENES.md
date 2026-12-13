@@ -25,7 +25,7 @@ La paginación usa los metadatos de la API y se mantiene visible cuando hay resu
 | Línea | `lineaId` identifica la línea. Mostrar su nombre o «Sin asignar» si la orden carece de línea. |
 | Fecha objetivo | Formatear `fechaObjetivo` como fecha de calendario sin conversión de huso horario. Si falta, mostrar «Sin fecha». |
 
-`GET /api/v1/ordenes-produccion` ya devuelve una página de órdenes acotada a las áreas del usuario. La respuesta actual trae los identificadores de la versión y la línea, por lo que la vista necesita resolver ambos nombres. Se propone obtenerlos en la misma consulta paginada mediante una proyección del servidor que conserve el alcance por área y evite peticiones adicionales por fila. El enriquecimiento de la respuesta se implementará después de validar el diseño.
+`GET /api/v1/ordenes-produccion` devuelve una página de órdenes acotada a las áreas del usuario. Cada fila incluye `productoNombre` y `lineaNombre` junto con los identificadores existentes. La consulta paginada carga el catálogo y la línea en el servidor. La vista provisional está disponible en `/ordenes-produccion/`.
 
 ## Continuación
 

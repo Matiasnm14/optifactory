@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Órdenes de producción · Optifactory</title>
+  <link rel="stylesheet" href="/ordenes-produccion/app.css">
+  <script src="/ordenes-produccion/app.js" defer></script>
+</head>
+<body>
+  <header><a href="/">Optifactory</a></header>
+  <main aria-labelledby="titulo">
+    <h1 id="titulo">Órdenes de producción</h1>
+    <section class="panel" aria-label="Listado de órdenes" aria-busy="true" id="listado">
+      <p class="aviso" id="aviso" role="status">Cargando órdenes…</p>
+      <button class="reintento" id="reintentar" type="button" hidden>Reintentar</button>
+      <div class="tabla" id="tabla" role="region" aria-label="Tabla de órdenes de producción" tabindex="0" hidden>
+        <table>
+          <thead><tr>
+            <th scope="col">Orden</th>
+            <th scope="col">Producto</th>
+            <th scope="col" class="cantidad">Cantidad objetivo</th>
+            <th scope="col">Estado</th>
+            <th scope="col">Prioridad</th>
+            <th scope="col">Línea</th>
+            <th scope="col">Fecha objetivo</th>
+          </tr></thead>
+          <tbody id="filas"></tbody>
+        </table>
+      </div>
+      <nav aria-label="Paginación de órdenes" id="paginacion" hidden>
+        <span id="pagina" aria-live="polite"></span>
+        <div class="controles">
+          <button id="anterior" type="button">Anterior</button>
+          <button id="siguiente" type="button">Siguiente</button>
+        </div>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>
