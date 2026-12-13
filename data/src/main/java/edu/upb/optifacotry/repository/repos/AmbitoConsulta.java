@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.repository.repos;
 
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -15,7 +16,7 @@ final class AmbitoConsulta {
     private AmbitoConsulta() {
     }
 
-    static Area area(Path<UUID> id, Set<UUID> autorizadas) {
+    static Area area(Expression<UUID> id, Set<UUID> autorizadas) {
         return new Area(id.isNotNull(), id.in(autorizadas));
     }
 

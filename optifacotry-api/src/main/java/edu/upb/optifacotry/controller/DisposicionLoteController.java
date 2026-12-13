@@ -1,6 +1,9 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.repository.dto.request.AnularDisposicionLoteRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ConciliarDisposicionLoteRequestDto;
 import edu.upb.optifacotry.repository.dto.request.DisposicionLoteRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ConfirmarDisposicionLoteRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto;
 import edu.upb.optifacotry.service.DisposicionLoteService;
 import jakarta.validation.Valid;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -34,8 +38,9 @@ public class DisposicionLoteController {
     }
 
     @GetMapping
-    public PagedModel<DisposicionLoteResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        return new PagedModel<>(service.findAll(pageable));
+    public PagedModel<DisposicionLoteResponseDto> findAll(@RequestParam(required = false) UUID bloqueoId,
+                                                        @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.findAll(bloqueoId, pageable));
     }
 
     @GetMapping("/{id}")
@@ -51,8 +56,26 @@ public class DisposicionLoteController {
     }
 
     @PutMapping("/{id}")
-    public DisposicionLoteResponseDto update(@PathVariable UUID id, @Valid @RequestBody DisposicionLoteRequestDto request) {
+    public DisposicionLoteResponseDto update(@PathVariable UUID id, @RequestBody DisposicionLoteRequestDto request) {
         return service.update(id, request);
+    }
+
+    @PostMapping("/{id}/confirmar")
+    public DisposicionLoteResponseDto confirmar(@PathVariable UUID id,
+                                                @Valid @RequestBody ConfirmarDisposicionLoteRequestDto request) {
+        return service.confirmar(id, request);
+    }
+
+    @PostMapping("/{id}/anular")
+    public DisposicionLoteResponseDto anular(@PathVariable UUID id,
+                                             @Valid @RequestBody AnularDisposicionLoteRequestDto request) {
+        return service.anular(id, request);
+    }
+
+    @PostMapping("/{id}/conciliar")
+    public DisposicionLoteResponseDto conciliar(@PathVariable UUID id,
+                                                @Valid @RequestBody ConciliarDisposicionLoteRequestDto request) {
+        return service.conciliar(id, request);
     }
 
     @DeleteMapping("/{id}")
