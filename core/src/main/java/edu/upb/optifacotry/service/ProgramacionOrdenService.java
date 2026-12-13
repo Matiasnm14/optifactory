@@ -70,9 +70,16 @@ public class ProgramacionOrdenService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    public PeriodoProgramacion resolverPeriodo(LocalDateTime inicio, LocalDateTime fin) {
-        var periodo = new IntervaloConsulta(horarioPlanta.resolver(inicio), horarioPlanta.resolver(fin));
+    public PeriodoProgramacion resolverPeriodo(LocalDateTime inicio, LocalDateTime fin, Instant inicioInstante, Instant finInstante) {
+        var periodo = new IntervaloConsulta(resolverExtremo(inicio, inicioInstante), resolverExtremo(fin, finInstante));
         return new PeriodoProgramacion(periodo.desde(), periodo.hasta());
+    }
+
+    private Instant resolverExtremo(LocalDateTime horaLocal, Instant instante) {
+        if ((horaLocal == null) == (instante == null)) {
+            throw new InvalidRequestException("Indicá una hora local o un instante para cada extremo del período.");
+        }
+        return instante == null ? horarioPlanta.resolver(horaLocal) : instante;
     }
 
     public record PeriodoProgramacion(Instant inicioProgramado, Instant finProgramado) {

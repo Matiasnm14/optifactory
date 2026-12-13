@@ -31,6 +31,7 @@ let requiereRecarga = false;
 let guardando = false;
 let paginaHistorial = 0;
 let formatoPlanta;
+let periodoOriginal = {};
 
 async function consultar(ruta, signal, escritura) {
   const respuesta = await fetch('/api/v1/' + ruta, {
@@ -111,6 +112,7 @@ async function cargarOrden(conservarPropuesta = false) {
     turno.value = '';
     inicio.value = '';
     fin.value = '';
+    periodoOriginal = {};
   }
   linea.disabled = true;
   turno.disabled = true;
@@ -147,8 +149,12 @@ async function cargarOrden(conservarPropuesta = false) {
     const turnoElegido = conservarPropuesta ? seleccion.turnoId : detalle.turnoId;
     linea.value = resultado.items.some(fila => fila.id === lineaElegida) ? lineaElegida : '';
     turno.value = turnos.some(fila => fila.id === turnoElegido) ? turnoElegido : '';
-    inicio.value = conservarPropuesta ? seleccion.inicio : horaLocal(detalle.inicioProgramado);
-    fin.value = conservarPropuesta ? seleccion.fin : horaLocal(detalle.finProgramado);
+    if (conservarPropuesta) {
+      inicio.value = seleccion.inicio;
+      fin.value = seleccion.fin;
+    } else {
+      cargarPeriodoOriginal(detalle);
+    }
     mostrarOrden(detalle);
     if (conservarPropuesta) {
       estadoGuardado.textContent = linea.value || !lineaElegida
@@ -188,6 +194,7 @@ async function cargarOpciones() {
   datosOrden.hidden = true;
   inicio.value = '';
   fin.value = '';
+  periodoOriginal = {};
   estado.textContent = 'Cargando órdenes y turnos…';
   resumen.textContent = 'Elegí una orden para comenzar.';
   const totalPaginas = datos => datos.page.totalPages;
@@ -215,11 +222,26 @@ async function cargarOpciones() {
   }
 }
 
-function horaLocal(instante) {
+function horaLocal(instante, conFracciones = false) {
   if (!instante) return '';
   const partes = Object.fromEntries(formatoPlanta.formatToParts(new Date(instante))
     .map(parte => [parte.type, parte.value]));
-  return partes.year + '-' + partes.month + '-' + partes.day + 'T' + partes.hour + ':' + partes.minute + ':' + partes.second;
+  const fraccion = conFracciones ? instante.match(/(\.\d+)Z$/i)?.[1] || '' : '';
+  return partes.year + '-' + partes.month + '-' + partes.day + 'T' + partes.hour + ':' + partes.minute + ':' + partes.second + fraccion;
+}
+
+function cargarPeriodoOriginal(detalle) {
+  inicio.value = horaLocal(detalle.inicioProgramado);
+  fin.value = horaLocal(detalle.finProgramado);
+  periodoOriginal = {
+    inicio: { visible: inicio.value, instante: detalle.inicioProgramado },
+    fin: { visible: fin.value, instante: detalle.finProgramado }
+  };
+}
+
+function instanteConservado(control) {
+  const original = periodoOriginal[control.id];
+  return original?.visible === control.value ? original.instante : null;
 }
 
 function segundos(hora) {
@@ -256,7 +278,7 @@ function agregarHallazgos(contenedor, titulo, mensajes) {
 }
 
 function tramo(desde, hasta) {
-  return horaLocal(desde).replace('T', ' ') + ' a ' + horaLocal(hasta).replace('T', ' ');
+  return horaLocal(desde, true).replace('T', ' ') + ' a ' + horaLocal(hasta, true).replace('T', ' ');
 }
 
 function mostrarConflictos(datos) {
@@ -421,6 +443,7 @@ async function guardarProgramacion() {
       body: JSON.stringify(propuesta)
     });
     mostrarOrden(guardada);
+    cargarPeriodoOriginal(guardada);
     orden.selectedOptions[0].text = (guardada.codigo || guardada.id) + ' · ' + guardada.estado;
     motivo.value = '';
     limpiarResultados();
@@ -451,19 +474,25 @@ formulario.addEventListener('submit', async evento => {
   evento.preventDefault();
   if (guardando || requiereRecarga || !ordenActual || !formulario.reportValidity()) return;
   limpiarResultados();
-  if (!contieneInicio(turnos.find(fila => fila.id === turno.value), inicio.value.split('T')[1])) {
+  const inicioInstante = instanteConservado(inicio);
+  const finInstante = instanteConservado(fin);
+  const inicioLocal = inicioInstante ? horaLocal(inicioInstante, true) : inicio.value;
+  const finLocal = finInstante ? horaLocal(finInstante, true) : fin.value;
+  if (!contieneInicio(turnos.find(fila => fila.id === turno.value), inicioLocal.split('T')[1])) {
     resumen.textContent = 'El inicio debe caer dentro del turno elegido.';
   } else {
     resumen.textContent = orden.selectedOptions[0].text + ' · ' + linea.selectedOptions[0].text
-      + ' · ' + turno.selectedOptions[0].text + ' · ' + inicio.value.replace('T', ' ')
-      + ' a ' + fin.value.replace('T', ' ') + '. Selección válida.';
+      + ' · ' + turno.selectedOptions[0].text + ' · ' + inicioLocal.replace('T', ' ')
+      + ' a ' + finLocal.replace('T', ' ') + '. Selección válida.';
     const consulta = new AbortController();
     consultaProgramacion = consulta;
     conflictos.textContent = 'Consultando cruces…';
     disponibilidad.textContent = 'Consultando materiales y personal…';
     let periodo;
     try {
-      const horas = new URLSearchParams({ inicio: inicio.value, fin: fin.value });
+      const horas = new URLSearchParams();
+      horas.set(inicioInstante ? 'inicioInstante' : 'inicio', inicioInstante || inicio.value);
+      horas.set(finInstante ? 'finInstante' : 'fin', finInstante || fin.value);
       periodo = await consultar('ordenes-produccion/programacion/periodo?' + horas, consulta.signal);
     } catch (error) {
       if (!consulta.signal.aborted) {

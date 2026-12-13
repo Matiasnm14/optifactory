@@ -7,7 +7,10 @@ import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Maquina;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.RecursoCompatible;
+import edu.upb.optifacotry.repository.repos.LineaRepository;
+import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.repository.repos.RecursoCompatibleRepository;
+import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -15,6 +18,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
@@ -29,15 +33,20 @@ public class RecursoCompatibleService {
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
+    private final LineaRepository lineas;
+    private final OrdenProduccionRepository ordenes;
 
     public RecursoCompatibleService(RecursoCompatibleRepository repository,
                                     PermisosService permisos,
                                     EntidadesJpa entidades,
-                                    AuditoriaCambioService auditoria) {
+                                    AuditoriaCambioService auditoria, LineaRepository lineas,
+                                    OrdenProduccionRepository ordenes) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.auditoria = auditoria;
+        this.lineas = lineas;
+        this.ordenes = ordenes;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
@@ -66,56 +75,110 @@ public class RecursoCompatibleService {
         RecursoCompatible entidad = new RecursoCompatible();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        bloquearAsignaciones(null, null, request.lineaId(), request.maquinaId());
+        verificarAreas(entidad, actor.areas());
+        validarDestino(entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         var respuesta = toResponse(guardada);
-        validarAsignacion(respuesta);
-        verificarAreas(guardada, actor.areas());
         auditoria.auditarCambioDeCatalogo("recursos_compatibles", respuesta.id(), "CREAR", null, respuesta);
         return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleUpdateDto request) {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
         UUID operacionId = request.operacionId() == null ? anterior.operacionId() : request.operacionId();
+        boolean reasigna = !Objects.equals(anterior.operacionId(), operacionId)
+                || !Objects.equals(anterior.lineaId(), request.lineaId())
+                || !Objects.equals(anterior.maquinaId(), request.maquinaId());
+        CoberturaVigente cobertura = null;
+        if (reasigna) {
+            if (request.lineaId() != null || request.maquinaId() != null) {
+                verificarAreas(entidades.referencia(Linea.class, request.lineaId()),
+                        entidades.referencia(Maquina.class, request.maquinaId()), actor.areas());
+            }
+            bloquearAsignaciones(anterior.lineaId(), anterior.maquinaId(), request.lineaId(), request.maquinaId());
+            actor = actorVigente();
+            verificarAreas(entidad, actor.areas());
+            cobertura = coberturaVigente(entidad);
+        }
         applyRequest(new RecursoCompatibleRequestDto(operacionId, request.lineaId(), request.maquinaId(),
                 request.capacidadCantidad(), request.capacidadUnidad(), request.capacidadPeriodoSegundos()), entidad);
         verificarAreas(entidad, actor.areas());
+        if (reasigna) validarDestino(entidad);
         repository.flush();
+        verificarCobertura(cobertura);
         entidades.refrescar(entidad);
         var respuesta = toResponse(entidad);
-        if (!Objects.equals(anterior.operacionId(), respuesta.operacionId())
-                || !Objects.equals(anterior.lineaId(), respuesta.lineaId())
-                || !Objects.equals(anterior.maquinaId(), respuesta.maquinaId())) {
-            validarAsignacion(respuesta);
-            verificarAreas(entidad, actor.areas());
-        }
         auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ACTUALIZAR", anterior, respuesta);
         return respuesta;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(UUID id) {
         var actor = permisos.actorActual();
         RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
         verificarAreas(entidad, actor.areas());
         var anterior = toResponse(entidad);
+        bloquearAsignaciones(anterior.lineaId(), anterior.maquinaId(), null, null);
+        verificarAreas(entidad, actorVigente().areas());
+        var cobertura = coberturaVigente(entidad);
         repository.delete(entidad);
         repository.flush();
+        verificarCobertura(cobertura);
         auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ELIMINAR", anterior, null);
     }
 
+    private PermisosService.Actor actorVigente() {
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("SUPERVISION_PRODUCCION")) {
+            throw new ForbiddenOperationException("Se requiere el rol vigente de Supervisión de Producción.");
+        }
+        return actor;
+    }
+
+    private CoberturaVigente coberturaVigente(RecursoCompatible recurso) {
+        var linea = recurso.getLinea();
+        var maquina = recurso.getMaquina();
+        if (maquina != null) {
+            if (!Boolean.TRUE.equals(maquina.getActivo()) || maquina.getLinea() == null
+                    || (linea != null && !entidades.id(linea).equals(entidades.id(maquina.getLinea())))) {
+                return null;
+            }
+            linea = maquina.getLinea();
+        }
+        UUID version = recurso.getOperacion() == null ? null : entidades.id(recurso.getOperacion().getVersion());
+        if (linea == null || version == null || !ordenes.existsByLinea_IdAndVersion_IdAndEstadoIn(
+                entidades.id(linea), version, OrdenProduccionRepository.ESTADOS_OCUPACION)) {
+            return null;
+        }
+        UUID area = entidades.id(linea.getArea());
+        UUID id = entidades.id(linea);
+        return lineas.findCompatibleConVersion(area, version, id).isPresent() ? new CoberturaVigente(area, version, id) : null;
+    }
+
+    private void verificarCobertura(CoberturaVigente cobertura) {
+        if (cobertura != null && lineas.findCompatibleConVersion(cobertura.area(), cobertura.version(), cobertura.linea()).isEmpty()) {
+            throw new ConflictException("El cambio dejaría una orden vigente sin cobertura de operaciones en su línea.");
+        }
+    }
+
+    private record CoberturaVigente(UUID area, UUID version, UUID linea) {
+    }
+
     private void verificarAreas(RecursoCompatible entidad, Set<UUID> areas) {
+        verificarAreas(entidad.getLinea(), entidad.getMaquina(), areas);
+    }
+
+    private void verificarAreas(Linea linea, Maquina maquina, Set<UUID> areas) {
         AmbitoAreas.verificar(areas, () -> {
-            var linea = entidad.getLinea();
             var areaLinea = linea == null ? null : linea.getArea();
-            var maquina = entidad.getMaquina();
             var lineaMaquina = maquina == null ? null : maquina.getLinea();
             var areaLineaMaquina = lineaMaquina == null ? null : lineaMaquina.getArea();
             return AmbitoAreas.presentes(entidades.id(areaLinea), entidades.id(areaLineaMaquina));
@@ -142,28 +205,36 @@ public class RecursoCompatibleService {
         entity.setCapacidadPeriodoSegundos(request.capacidadPeriodoSegundos());
     }
 
-    void validarAsignacion(RecursoCompatibleResponseDto response) {
-        TreeSet<UUID> lineas = new TreeSet<>();
-        if (response.lineaId() != null) {
-            lineas.add(response.lineaId());
+    private void bloquearAsignaciones(UUID lineaAnterior, UUID maquinaAnterior, UUID lineaNueva, UUID maquinaNueva) {
+        var maquinas = new TreeSet<>(AmbitoAreas.presentes(maquinaAnterior, maquinaNueva));
+        var afectadas = new TreeSet<>(AmbitoAreas.presentes(lineaAnterior, lineaNueva));
+        try {
+            for (UUID id : maquinas) {
+                var maquina = entidades.bloquear(Maquina.class, id);
+                entidades.refrescar(maquina);
+                UUID linea = entidades.id(maquina.getLinea());
+                if (linea != null) afectadas.add(linea);
+            }
+            // Usa el mismo bloqueo que la confirmación de órdenes y ordena los destinos para un traslado.
+            for (UUID id : afectadas) {
+                var linea = entidades.bloquear(Linea.class, id);
+                entidades.refrescar(linea);
+            }
+        } catch (ResourceNotFoundException exception) {
+            throw new ConflictException("La operación requiere una referencia existente.");
         }
-        if (response.maquinaId() != null) {
-            Maquina maquina = entidades.bloquear(Maquina.class, response.maquinaId());
-            entidades.refrescar(maquina);
-            if (!Boolean.TRUE.equals(maquina.getActivo())) {
-                throw new ConflictException("La máquina debe estar activa para configurar la compatibilidad.");
-            }
-            UUID lineaId = entidades.id(maquina.getLinea());
-            if (lineaId != null) {
-                lineas.add(lineaId);
-            }
+    }
+
+    void validarDestino(RecursoCompatible recurso) {
+        var maquina = recurso.getMaquina();
+        if (maquina != null && !Boolean.TRUE.equals(maquina.getActivo())) {
+            throw new ConflictException("La máquina debe estar activa para configurar la compatibilidad.");
         }
-        for (UUID lineaId : lineas) {
-            var linea = entidades.bloquear(Linea.class, lineaId);
-            entidades.refrescar(linea);
-            if (!Boolean.TRUE.equals(linea.getActivo())) {
-                throw new ConflictException("La línea debe estar activa para configurar la compatibilidad.");
-            }
+        var linea = recurso.getLinea();
+        var lineaMaquina = maquina == null ? null : maquina.getLinea();
+        if ((linea != null && !Boolean.TRUE.equals(linea.getActivo()))
+                || (lineaMaquina != null && !Boolean.TRUE.equals(lineaMaquina.getActivo()))) {
+            throw new ConflictException("La línea debe estar activa para configurar la compatibilidad.");
         }
     }
 

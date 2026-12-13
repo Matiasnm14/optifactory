@@ -24,6 +24,8 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
 
     boolean existsByLinea_Id(UUID lineaId);
 
+    boolean existsByLinea_IdAndVersion_IdAndEstadoIn(UUID lineaId, UUID versionId, List<String> estados);
+
     boolean existsByVersion_Id(UUID versionId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -106,9 +106,10 @@ public class OrdenProduccionController {
 
     @GetMapping("/programacion/periodo")
     public ProgramacionOrdenService.PeriodoProgramacion resolverPeriodoProgramacion(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime inicio,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fin) {
-        return programacion.resolverPeriodo(inicio, fin);
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime inicio,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fin,
+            @RequestParam(required = false) Instant inicioInstante, @RequestParam(required = false) Instant finInstante) {
+        return programacion.resolverPeriodo(inicio, fin, inicioInstante, finInstante);
     }
 
     @GetMapping("/{id}/programacion/historial")

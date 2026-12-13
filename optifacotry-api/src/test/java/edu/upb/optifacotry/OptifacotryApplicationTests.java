@@ -6027,6 +6027,68 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void protegeElUltimoRecursoCompatiblePorMaquinaDeUnaOrdenConfirmada() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea con cobertura que se debe proteger");
+		String destino = altaLineaPersonal("Línea alternativa para trasladar cobertura");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación con cobertura redundante", 1);
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina con cobertura de respaldo");
+		String directo = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","lineaId":"%s"}
+				""".formatted(operacion, linea), supervisor).path("id").asText();
+		String porMaquina = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","maquinaId":"%s"}
+				""".formatted(operacion, maquina), supervisor).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno con cobertura protegida","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(linea, turno, "2026-12-21T10:00:00Z", "2026-12-21T14:00:00Z"), supervisor)
+				.andExpect(status().isOk());
+
+		String ruta = "/api/v1/recursos-compatibles/{id}";
+		mvc.perform(delete(ruta, directo).with(supervisor).with(csrf())).andExpect(status().isNoContent());
+		mvc.perform(delete(ruta, porMaquina).with(supervisor).with(csrf())).andExpect(status().isConflict());
+		mvc.perform(put(ruta, porMaquina).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"lineaId":"%s"}
+						""".formatted(destino))).andExpect(status().isConflict());
+		mvc.perform(get(ruta, porMaquina).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.maquinaId").value(maquina.toString()));
+	}
+
+	@Test
+	void serializaLaConfirmacionYLaEliminacionDelUltimoRecursoCompatible() throws Exception {
+		var supervisor = user("operador");
+		String linea = altaLineaPersonal("Línea de cobertura concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de cobertura concurrente", 1);
+		String recurso = altaComo("recursos-compatibles", """
+				{"operacionId":"%s","lineaId":"%s"}
+				""".formatted(operacion, linea), supervisor).path("id").asText();
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de cobertura concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		var propuesta = datosProgramacion(linea, turno, "2026-12-21T10:00:00Z", "2026-12-21T14:00:00Z");
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var eliminacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return mvc.perform(delete("/api/v1/recursos-compatibles/{id}", recurso).with(supervisor).with(csrf()))
+						.andReturn().getResponse().getStatus();
+			});
+			assertThat(List.of(programacion.get(15, TimeUnit.SECONDS), eliminacion.get(15, TimeUnit.SECONDS)))
+					.isIn(List.of(200, 409), List.of(409, 204));
+		}
+	}
+
+	@Test
 	void resuelveLasHorasLocalesConLaZonaConfiguradaParaProgramacion() throws Exception {
 		var supervisor = user("operador");
 		String ruta = "/api/v1/ordenes-produccion/programacion";
@@ -6038,6 +6100,20 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00Z"));
 		mvc.perform(get(ruta + "/periodo").with(supervisor)
 				.param("inicio", "2026-12-19T22:00").param("fin", "2026-12-19T21:00"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicioInstante", "2026-12-20T02:00:00.123456Z").param("finInstante", "2026-12-20T10:00:00.654321Z"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:00:00.123456Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00.654321Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:01").param("finInstante", "2026-12-20T10:00:00.654321Z"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioProgramado").value("2026-12-20T02:01:00Z"))
+				.andExpect(jsonPath("$.finProgramado").value("2026-12-20T10:00:00.654321Z"));
+		mvc.perform(get(ruta + "/periodo").with(supervisor)
+				.param("inicio", "2026-12-19T22:01").param("inicioInstante", "2026-12-20T02:00:00.123456Z")
+				.param("fin", "2026-12-20T06:00"))
 				.andExpect(status().isBadRequest());
 	}
 
