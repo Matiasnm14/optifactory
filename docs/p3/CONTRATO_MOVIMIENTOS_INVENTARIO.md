@@ -24,8 +24,20 @@ La unidad y el requisito de lote quedan fijos desde el primer movimiento. Las en
 
 ## Contabilización e historial (#57)
 
-Un bloqueo histórico sin almacén se considera al validar salidas del lote en cualquier almacén. Para calcular el límite global de un almacén también se incluye una sola vez.
+Un bloqueo histórico sin almacén se considera al validar salidas del lote en cada almacén donde el lote tiene saldo físico positivo. En cada uno de esos almacenes también limita el saldo global del artículo.
 
 El historial de movimientos es la fuente del saldo físico. Una entrada o devolución suma y una salida resta. El alta inserta una sola fila y la validación de saldo ocurre dentro de la misma transacción. Los movimientos permanecen disponibles mediante el listado y el detalle de la API. La edición y el borrado están deshabilitados.
 
 Si el mismo usuario reenvía un movimiento equivalente con la misma clave, recibe el identificador y la fecha originales aunque el saldo haya cambiado. Si cambia el artículo, cantidad, almacén, lote, tipo o referencias, la API devuelve conflicto. PostgreSQL asegura que una clave solo se guarde una vez.
+
+## Consulta de existencias (#51 y #52)
+
+Una reserva activa sin lote se descuenta una vez del total del artículo en el almacén. Mientras quede cantidad por asignar, cada lote figura como `NO_VERIFICADO`, incluso si se consulta por ID. Con dos lotes de 100 y una reserva de 60, el resumen global informa 140 disponibles. Se pueden retirar hasta 100 de cualquiera de los dos lotes en la primera salida. Los mínimos por lote comparten el límite global y no se suman.
+
+`GET /api/v1/existencias-inventario` acepta los filtros opcionales `articuloId`, `almacenId`, `loteId` y `ocultarEnCero`. La página tiene un orden fijo por código de artículo, nombre de almacén y código de lote, con los IDs como desempate. La respuesta indica si el artículo y el almacén siguen activos.
+
+`minimoGarantizado` es la menor de dos cotas, la del lote y la del artículo en el almacén. Incluye las reservas de otras áreas porque también comprometen el stock. Si se desconoce el cruce entre reservas y bloqueos, se descuentan ambos para calcular este mínimo. El saldo exacto queda `NO_VERIFICADO` con `disponibles` y `deficit` nulos. Si los datos son inválidos, también se devuelve `minimoGarantizado` nulo.
+
+`bloqueadas` cuenta bloqueos asignados al almacén. `bloqueoGlobalAplicable` indica cuánto del bloqueo sin almacén se considera allí y puede reflejar la misma restricción en varios almacenes. Para totales físicos se debe contar cada bloqueo global una sola vez en el registro de Calidad.
+
+`RESERVA_SIN_LOTE_ASIGNADO` informa el disponible global del artículo en el almacén. `STOCK_HISTORICO_SIN_LOTE` identifica saldos de movimientos sin lote en artículos que ahora lo exigen. Cuando los datos impiden verificar el saldo, la fila indica `NO_VERIFICADO` y devuelve `disponibles` y `deficit` nulos.
