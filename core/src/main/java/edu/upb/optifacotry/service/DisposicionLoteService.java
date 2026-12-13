@@ -270,6 +270,7 @@ public class DisposicionLoteService {
             if (!Objects.equals(contexto.area(bloqueo.getLote()), contexto.area(operacion))) {
                 throw new ResourceNotFoundException(request.operacionOrdenId());
             }
+            contexto.exigirOrdenEnProduccion(operacion);
             movimientos.exigirMaterialRequerido(operacion, entidades.id(bloqueo.getLote().getArticulo()));
             disposicion.setOperacionOrden(operacion);
         } else if (request.operacionOrdenId() != null) {
@@ -370,7 +371,8 @@ public class DisposicionLoteService {
 
     private DisposicionLoteResponseDto toResponse(DisposicionLote d, Detalle detalle) {
         Estado estado = estado(d, detalle.ajuste());
-        return new DisposicionLoteResponseDto(d.getId(), entidades.id(d.getBloqueo()), d.getCantidad(), d.getDecision(),
+        return new DisposicionLoteResponseDto(d.getId(), entidades.id(d.getBloqueo()), d.getCantidad(),
+                d.getCantidadNoFinita(), d.getDecision(),
                 d.getJustificacion(), entidades.id(d.getResponsable()), d.getDecididaEn(), d.getClaveOperacion(),
                 entidades.id(d.getReprocesoOrigen()), entidades.id(d.getOperacionOrden()), entidades.id(d.getMovimiento()),
                 detalle.confirmadoPor(), detalle.confirmadaEn(), detalle.disponibleReproceso(), estado, detalle.ajuste());
@@ -388,6 +390,9 @@ public class DisposicionLoteService {
             };
         }
         if (d.getClaveOperacion() == null) {
+            if (d.getCantidad() == null || d.getCantidad().signum() <= 0) {
+                return Estado.NO_VERIFICADA;
+            }
             return requiereConciliacion(d) ? Estado.PENDIENTE_CONCILIACION : Estado.HISTORICA;
         }
         return switch (DecisionLote.valueOf(d.getDecision())) {

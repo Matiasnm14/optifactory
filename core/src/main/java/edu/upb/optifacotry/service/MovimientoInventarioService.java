@@ -201,11 +201,7 @@ public class MovimientoInventarioService {
         }
         var operacion = movimiento.getOperacionOrden();
         if (operacion != null) {
-            UUID ordenId = entidades.id(operacion.getOrden());
-            if (ordenId == null || !"EN_PRODUCCION".equals(
-                    entidades.bloquear(OrdenProduccion.class, ordenId).getEstado())) {
-                throw new ConflictException("La orden debe estar en producción para registrar una salida.");
-            }
+            contextoCalidad.exigirOrdenEnProduccion(operacion);
             exigirMaterialRequerido(operacion, entidades.id(movimiento.getArticulo()));
         }
     }

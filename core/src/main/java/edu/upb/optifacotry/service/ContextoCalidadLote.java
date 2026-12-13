@@ -77,6 +77,16 @@ class ContextoCalidadLote {
         return operacion.getOrden() == null ? null : entidades.id(operacion.getOrden().getArea());
     }
 
+    void exigirOrdenEnProduccion(OperacionOrden operacion) {
+        var orden = operacion.getOrden();
+        if (orden != null) {
+            entidades.refrescarParaLectura(orden);
+        }
+        if (orden == null || !"EN_PRODUCCION".equals(orden.getEstado())) {
+            throw new ConflictException("La orden debe estar en producción para autorizar un reproceso o registrar una salida.");
+        }
+    }
+
     static boolean reservaVigente(ReservaMaterial reserva) {
         return reserva != null && (reserva.getEstado() == null
                 || !RESERVAS_CERRADAS.contains(reserva.getEstado().strip().toUpperCase(Locale.ROOT)));

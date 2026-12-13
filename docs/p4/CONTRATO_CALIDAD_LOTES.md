@@ -14,13 +14,15 @@ El control usa el saldo físico confirmado del artículo, almacén y lote. Todas
 
 Un bloqueo conserva su cantidad original, el saldo pendiente de decisión, la asignación de reproceso disponible, las salidas pendientes y la restricción por uso. `PENDIENTE` indica que todavía falta decidir toda la cantidad. `PARCIAL` indica que ya hubo decisiones o movimientos y quedan unidades restringidas. `CERRADO` indica que la restricción vigente llegó a cero. `NO_VERIFICADO` identifica cantidades históricas inválidas.
 
-El detalle y el listado devuelven `cantidad: null` y conservan el valor original en `cantidadNoFinita` para `NaN`, `Infinity` y `-Infinity`. Una cantidad negativa finita se devuelve como número.
+El detalle y el listado de bloqueos y disposiciones devuelven `cantidad: null` y conservan el valor original en `cantidadNoFinita` para `NaN`, `Infinity` y `-Infinity`. Una cantidad negativa finita se devuelve como número. Una disposición histórica con cantidad inválida aparece como `NO_VERIFICADA` y queda fuera de los saldos de decisión y conciliación.
 
 Para consumir material en reproceso se registra una `SALIDA` con `reprocesoId` y el `operacionOrdenId` autorizado. El movimiento mantiene las validaciones de Producción y solo puede usar la cantidad restante de esa autorización. Si se revierte mediante `DEVOLUCION`, el saldo retornado vuelve a quedar restringido. Calidad decide sobre el remanente mediante una disposición con `reprocesoOrigenId`. Esa decisión no vuelve a restar cantidad del saldo pendiente original. Una devolución a proveedor o un descarte ya confirmado conserva su salida en el historial.
 
 La orden y la operación del catálogo quedan fijas al autorizar el reproceso, incluso después de consumir la cantidad autorizada. Los cambios de secuencia y estado de la operación de orden siguen disponibles.
 
-Calidad puede autorizar un reproceso cuando el artículo forma parte de los materiales requeridos de la operación. El saldo físico del lote y almacén debe cubrir la nueva autorización o disposición de descarte o devolución y las cantidades que ya tienen un compromiso de salida o reproceso. Una disposición sobre un reproceso existente reutiliza el saldo comprometido.
+Calidad puede autorizar un reproceso cuando la orden está `EN_PRODUCCION` y el artículo forma parte de los materiales requeridos de la operación. El saldo físico del lote y almacén debe cubrir la nueva autorización o disposición de descarte o devolución y las cantidades que ya tienen un compromiso de salida o reproceso. Una disposición sobre un reproceso existente reutiliza el saldo comprometido.
+
+El catálogo devuelve `409` al eliminar o sustituir la última entrada para un artículo y una operación mientras un reproceso tiene saldo autorizado para consumir. La protección también cubre el consumo que una devolución puede reponer en una orden en producción o pausada. Se puede corregir la cantidad por unidad de una entrada y retirar un duplicado cuando la receta conserva el artículo.
 
 Si una salida pendiente no puede ejecutarse, Calidad puede anularla con justificación. La anulación conserva la decisión original y registra un ajuste con responsable y fecha. La cantidad vuelve al saldo pendiente de decisión del bloqueo o al saldo disponible del reproceso de origen. El saldo físico se conserva.
 

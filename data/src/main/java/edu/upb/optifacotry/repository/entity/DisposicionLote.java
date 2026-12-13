@@ -9,6 +9,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Formula;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -40,7 +42,11 @@ public class DisposicionLote extends BaseEntity {
     private BloqueoLote bloqueo;
 
     @Column(name = "cantidad", columnDefinition = "numeric")
+    @ColumnTransformer(read = "case when abs(cantidad) < cast('Infinity' as numeric) then cantidad end")
     private BigDecimal cantidad;
+
+    @Formula("case when abs(cantidad) >= cast('Infinity' as numeric) then cast(cantidad as text) end")
+    private String cantidadNoFinita;
 
     @Column(name = "decision", columnDefinition = "text")
     private String decision;
