@@ -5,7 +5,9 @@ import edu.upb.optifacotry.repository.dto.response.MaterialRequeridoResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.MaterialRequerido;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
+import edu.upb.optifacotry.repository.repos.DisposicionLoteRepository;
 import edu.upb.optifacotry.repository.repos.MaterialRequeridoRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,18 +15,22 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Service
 public class MaterialRequeridoService {
 
     private final MaterialRequeridoRepository repository;
+    private final DisposicionLoteRepository disposiciones;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
 
-    public MaterialRequeridoService(MaterialRequeridoRepository repository, EntidadesJpa entidades,
-                                AuditoriaCambioService auditoria) {
+    public MaterialRequeridoService(MaterialRequeridoRepository repository, DisposicionLoteRepository disposiciones,
+                                    EntidadesJpa entidades, AuditoriaCambioService auditoria) {
         this.repository = repository;
+        this.disposiciones = disposiciones;
         this.entidades = entidades;
         this.auditoria = auditoria;
     }
@@ -62,6 +68,10 @@ public class MaterialRequeridoService {
     public MaterialRequeridoResponseDto update(UUID id, MaterialRequeridoRequestDto request) {
         MaterialRequerido entidad = entidades.bloquear(MaterialRequerido.class, id);
         var anterior = toResponse(entidad);
+        if (!Objects.equals(anterior.operacionId(), request.operacionId())
+                || !Objects.equals(anterior.articuloId(), request.articuloId())) {
+            protegerMaterialDeReproceso(anterior, request.articuloId());
+        }
         applyRequest(request, entidad);
         repository.flush();
         entidades.refrescar(entidad);
@@ -75,9 +85,24 @@ public class MaterialRequeridoService {
     public void delete(UUID id) {
         MaterialRequerido entidad = entidades.bloquear(MaterialRequerido.class, id);
         var anterior = toResponse(entidad);
+        protegerMaterialDeReproceso(anterior, null);
         repository.delete(entidad);
         repository.flush();
         auditoria.auditarCambioDeCatalogo("materiales_requeridos", id, "ELIMINAR", anterior, null);
+    }
+
+    private void protegerMaterialDeReproceso(MaterialRequeridoResponseDto material, UUID articuloDestino) {
+        UUID articulo = material.articuloId();
+        UUID operacion = material.operacionId();
+        if (articulo == null || operacion == null) return;
+
+        // Comparte el bloqueo por artículo con las autorizaciones, consumos y devoluciones.
+        Stream.of(articulo, articuloDestino).filter(Objects::nonNull).distinct().sorted()
+                .forEach(id -> entidades.bloquear(Articulo.class, id));
+        if (!repository.existsByOperacion_IdAndArticulo_IdAndIdNot(operacion, articulo, material.id())
+                && disposiciones.existeReprocesoQueRequiereMaterial(operacion, articulo)) {
+            throw new ConflictException("El material debe permanecer en la receta mientras un reproceso autorizado pueda utilizarlo.");
+        }
     }
 
     private void applyRequest(MaterialRequeridoRequestDto request, MaterialRequerido entity) {

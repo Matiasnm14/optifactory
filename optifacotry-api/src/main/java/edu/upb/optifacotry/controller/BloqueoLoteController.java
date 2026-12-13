@@ -51,7 +51,7 @@ public class BloqueoLoteController {
     }
 
     @PutMapping("/{id}")
-    public BloqueoLoteResponseDto update(@PathVariable UUID id, @Valid @RequestBody BloqueoLoteRequestDto request) {
+    public BloqueoLoteResponseDto update(@PathVariable UUID id, @RequestBody BloqueoLoteRequestDto request) {
         return service.update(id, request);
     }
 

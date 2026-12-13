@@ -8,6 +8,7 @@ public record LoteRequestDto(
     String codigo,
     LocalDate fecha,
     LocalDate vencimiento,
-    UUID operacionOrigenId
+    UUID operacionOrigenId,
+    UUID areaId
 ) {
 }

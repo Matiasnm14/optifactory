@@ -9,15 +9,25 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Formula;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.UUID;
 
 @Getter
 @Setter
 @Entity
 @Table(name = "bloqueos_lote")
 public class BloqueoLote extends BaseEntity {
+
+    @Column(name = "clave_operacion", unique = true)
+    private UUID claveOperacion;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reserva_id")
+    private ReservaMaterial reserva;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "lote_id", foreignKey = @ForeignKey(name = "fk_bloqueos_lote_lote_id"))
@@ -28,7 +38,11 @@ public class BloqueoLote extends BaseEntity {
     private Almacen almacen;
 
     @Column(name = "cantidad", columnDefinition = "numeric")
+    @ColumnTransformer(read = "case when abs(cantidad) < cast('Infinity' as numeric) then cantidad end")
     private BigDecimal cantidad;
+
+    @Formula("case when abs(cantidad) >= cast('Infinity' as numeric) then cast(cantidad as text) end")
+    private String cantidadNoFinita;
 
     @Column(name = "usos_restringidos", columnDefinition = "text")
     private String usosRestringidos;

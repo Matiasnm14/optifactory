@@ -1,6 +1,8 @@
 package edu.upb.optifacotry.repository.repos;
 
+import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.ReservaMaterial;
+import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -18,16 +20,10 @@ public interface ReservaMaterialRepository extends JpaRepository<ReservaMaterial
                 return criterios.disjunction();
             }
             var orden = raiz.join("orden", JoinType.LEFT);
-            var lineaOrden = orden.join("linea", JoinType.LEFT);
-            var areaLineaOrden = lineaOrden.join("area", JoinType.LEFT);
-            var lote = raiz.join("lote", JoinType.LEFT);
-            var operacionOrigenLote = lote.join("operacionOrigen", JoinType.LEFT);
-            var ordenOperacionOrigenLote = operacionOrigenLote.join("orden", JoinType.LEFT);
-            var lineaOrdenOperacionOrigenLote = ordenOperacionOrigenLote.join("linea", JoinType.LEFT);
-            var areaLineaOrdenOperacionOrigenLote = lineaOrdenOperacionOrigenLote.join("area", JoinType.LEFT);
+            Join<ReservaMaterial, Lote> lote = raiz.join("lote", JoinType.LEFT);
             return AmbitoConsulta.visibles(criterios,
-                    AmbitoConsulta.area(areaLineaOrden.get("id"), areas),
-                    AmbitoConsulta.area(areaLineaOrdenOperacionOrigenLote.get("id"), areas));
+                    AmbitoConsulta.area(orden.join("area", JoinType.LEFT).get("id"), areas),
+                    AmbitoConsulta.area(LoteRepository.areaDe(lote, criterios), areas));
         };
     }
 }
