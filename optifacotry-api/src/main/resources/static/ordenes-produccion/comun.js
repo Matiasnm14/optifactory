@@ -46,8 +46,8 @@ export function datosDe(orden) {
 }
 
 function etiqueta(valor, respaldo) {
-  if (!valor) return respaldo;
-  const texto = valor.replaceAll('_', ' ').toLocaleLowerCase('es-BO');
+  const texto = valor?.replace(/[_\s]+/g, ' ').trim().toLocaleLowerCase('es-BO');
+  if (!texto) return respaldo;
   return texto[0].toLocaleUpperCase('es-BO') + texto.slice(1);
 }
 

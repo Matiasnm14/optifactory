@@ -70,11 +70,13 @@ async function cargar(pagina) {
     if (solicitud.signal.aborted) return;
     if (respuesta.status === 401 || respuesta.status === 403) descartarResultados();
     if (!respuesta.ok) {
-      const problema = respuesta.status === 400 ? await respuesta.json().catch(() => null) : null;
+      const admiteDetalle = respuesta.status === 400 || respuesta.status === 409;
+      const problema = admiteDetalle ? await respuesta.json().catch(() => null) : null;
       const mensaje = {
         400: problema?.detail || 'Revisá los criterios de búsqueda.',
         401: 'Iniciá sesión para consultar las órdenes.',
         403: 'Tu cuenta no tiene permiso para consultar las órdenes.',
+        409: problema?.detail || 'Usá un identificador de orden más preciso.',
       }[respuesta.status];
       if (!solicitud.signal.aborted) {
         mostrarAviso(mensaje || 'No se pudieron cargar las órdenes.', true);
@@ -84,20 +86,20 @@ async function cargar(pagina) {
     }
     const resultado = await respuesta.json();
     if (solicitud.signal.aborted) return;
+    const ultimaPagina = Math.max(0, resultado.page.totalPages - 1);
+    if (pagina > ultimaPagina) {
+      return cargar(ultimaPagina);
+    }
     paginaActual = resultado.page;
     history.replaceState(null, '', conContexto(rutaListado, criteriosActivos, paginaActual.number));
     filas.replaceChildren(...resultado.content.map(fila));
     const vacia = resultado.content.length === 0;
     tabla.hidden = vacia;
-    if (vacia && paginaActual.totalElements === 0) {
-      mostrarAviso(criteriosActivos.size ? 'No se encontraron órdenes. Podés modificar o limpiar la búsqueda.' : 'No hay órdenes para mostrar.');
-    } else {
-      mostrarAviso(vacia ? 'Esta página ya no tiene órdenes.' : '');
-    }
-    paginacion.hidden = paginaActual.number === 0 && paginaActual.totalPages <= 1;
-    porId('pagina').textContent = paginaActual.number < paginaActual.totalPages
-      ? `Página ${paginaActual.number + 1} de ${paginaActual.totalPages}`
-      : 'Página sin resultados';
+    const sinResultados = criteriosActivos.size
+      ? 'No se encontraron órdenes. Podés modificar o limpiar la búsqueda.' : 'No hay órdenes para mostrar.';
+    mostrarAviso(vacia ? sinResultados : '');
+    paginacion.hidden = paginaActual.totalPages <= 1;
+    porId('pagina').textContent = paginacion.hidden ? '' : `Página ${paginaActual.number + 1} de ${paginaActual.totalPages}`;
   } catch {
     if (!solicitud.signal.aborted) {
       mostrarAviso('No se pudieron cargar las órdenes.', true);

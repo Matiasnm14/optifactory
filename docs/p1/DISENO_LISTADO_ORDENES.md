@@ -29,9 +29,9 @@ La paginación usa los metadatos de la API. Durante la carga se indica que la co
 
 ## Búsqueda y filtros
 
-- `identificador` busca un UUID completo de orden o un código exacto. Ignora espacios en los extremos y diferencias de mayúsculas. La respuesta paginada queda vacía cuando la orden no existe o el usuario carece de acceso. [#193](https://github.com/Matiasnm14/optifactory/issues/193)
-- `estado`, `productoId`, `lineaId` y `prioridad` filtran por coincidencia exacta. El producto abarca todas sus versiones. El rango `fechaObjetivoDesde` y `fechaObjetivoHasta` usa fechas `AAAA-MM-DD` con límites inclusivos y admite cualquiera de los dos límites por separado. Todos los filtros se combinan con `AND`. [#194](https://github.com/Matiasnm14/optifactory/issues/194)
-- La vista ordena por código con desempate por UUID. Buscar o limpiar vuelve a la primera página. Cambiar de página conserva la consulta aplicada, incluso si el usuario cambió alguna entrada del formulario antes de presionar **Buscar**.
+- `identificador` busca un UUID completo de orden o un código. Para códigos, la coincidencia literal tiene prioridad. Si solo coincide al ignorar mayúsculas, debe haber una única orden visible. Si hay varias, se devuelve `409` y se solicita el código exacto o el UUID. La respuesta paginada queda vacía cuando la orden no existe o el usuario carece de acceso. [#193](https://github.com/Matiasnm14/optifactory/issues/193)
+- `estado`, `productoId` y `lineaId` filtran por coincidencia exacta. `prioridad` admite el texto mostrado en la lista y el valor guardado. El producto abarca todas sus versiones. El rango `fechaObjetivoDesde` y `fechaObjetivoHasta` usa fechas `AAAA-MM-DD` con límites inclusivos y admite cualquiera de los dos límites por separado. Todos los filtros se combinan con `AND`. [#194](https://github.com/Matiasnm14/optifactory/issues/194)
+- La vista ordena por código con desempate por UUID. Buscar o limpiar vuelve a la primera página. Cambiar de página conserva la consulta aplicada. Si se abre un enlace a una página que ya no existe, la vista carga la última disponible y actualiza la URL.
 
 ## Acceso al detalle
 

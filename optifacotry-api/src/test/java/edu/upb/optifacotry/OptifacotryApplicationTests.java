@@ -4004,6 +4004,38 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void prefiereElCodigoLiteralYDetectaAmbiguedadesSoloEntreOrdenesVisibles() throws Exception {
+		String area = altaArea("Área de códigos históricos");
+		String otraArea = altaArea("Área ajena de códigos históricos");
+		var supervisor = usuarioDeArea("supervisor-codigos-historicos", area, "SUPERVISION_PRODUCCION");
+		UUID mayusculas = UUID.randomUUID();
+		UUID minusculas = UUID.randomUUID();
+		UUID varianteVisible = UUID.randomUUID();
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, estado)
+				VALUES (?, ?, ?::uuid, ?)
+				""";
+		jdbc.update(insertar, mayusculas, "QA-LEGADO", area, "BORRADOR");
+		jdbc.update(insertar, minusculas, "qa-legado", area, "PROGRAMADA");
+		jdbc.update(insertar, varianteVisible, "legado-regional", area, "BORRADOR");
+		jdbc.update(insertar, UUID.randomUUID(), "LEGADO-REGIONAL", otraArea, "BORRADOR");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "QA-LEGADO"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(mayusculas.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "qa-legado"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(minusculas.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "Qa-LeGaDo"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("mayúsculas y minúsculas exactas")));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "QA-LEGADO").param("estado", "PROGRAMADA"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "LEGADO-REGIONAL"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(varianteVisible.toString()));
+	}
+
+	@Test
 	void combinaLosFiltrosAntesDePaginarYAplicaLosLimitesDeFecha() throws Exception {
 		String area = altaArea("Área de filtros de órdenes");
 		String otraArea = altaArea("Área ajena de filtros de órdenes");
@@ -4020,20 +4052,20 @@ class OptifacotryApplicationTests {
 				INSERT INTO ordenes_produccion (id, codigo, area_id, version_id, linea_id, estado, prioridad, fecha_objetivo)
 				VALUES (?, ?, ?::uuid, ?::uuid, ?::uuid, ?, ?, ?::date)
 				""";
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-01", area, version, linea, "BORRADOR", "Urgente", "2026-12-15");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-02", area, version, linea, "BORRADOR", "URGENTE", "2026-12-16");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-03", area, version, linea, "BORRADOR", "URGENTE", "2026-12-14");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-04", area, version, linea, "BORRADOR", "URGENTE", "2026-12-17");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-05", area, version, linea, "PROGRAMADA", "URGENTE", "2026-12-15");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-06", area, version, null, "BORRADOR", "URGENTE", "2026-12-15");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-07", area, otraVersion, linea, "BORRADOR", "URGENTE", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-01", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-02", area, version, linea, "BORRADOR", "MUY  ALTA", "2026-12-16");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-03", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-14");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-04", area, version, linea, "BORRADOR", "MUY_ALTA", "2026-12-17");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-05", area, version, linea, "PROGRAMADA", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-06", area, version, null, "BORRADOR", "MUY_ALTA", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-07", area, otraVersion, linea, "BORRADOR", "MUY_ALTA", "2026-12-15");
 		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-08", area, version, linea, "BORRADOR", "Normal", "2026-12-15");
-		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-09", otraArea, version, null, "BORRADOR", "URGENTE", "2026-12-15");
+		jdbc.update(insertar, UUID.randomUUID(), "FILTRO-09", otraArea, version, null, "BORRADOR", "MUY_ALTA", "2026-12-15");
 
 		String ruta = "/api/v1/ordenes-produccion";
 		for (int pagina = 0; pagina < 2; pagina++) {
 			mvc.perform(get(ruta).with(supervisor).param("estado", "borrador")
-						.param("productoId", producto.toString()).param("lineaId", linea).param("prioridad", " urgente ")
+						.param("productoId", producto.toString()).param("lineaId", linea).param("prioridad", " Muy alta ")
 						.param("fechaObjetivoDesde", "2026-12-15").param("fechaObjetivoHasta", "2026-12-16")
 						.param("sort", "codigo").param("page", Integer.toString(pagina)).param("size", "1"))
 					.andExpect(status().isOk())
@@ -4041,6 +4073,11 @@ class OptifacotryApplicationTests {
 					.andExpect(jsonPath("$.page.totalPages").value(2))
 					.andExpect(jsonPath("$.content[0].codigo").value("FILTRO-0" + (pagina + 1)));
 		}
+		mvc.perform(get(ruta).with(supervisor).param("identificador", "FILTRO-01")
+					.param("prioridad", "muy_alta").param("page", Integer.toString(Integer.MAX_VALUE)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.page.totalPages").value(1));
 		mvc.perform(get(ruta).with(supervisor).param("identificador", "FILTRO-01")
 					.param("fechaObjetivoHasta", "2026-12-14"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());

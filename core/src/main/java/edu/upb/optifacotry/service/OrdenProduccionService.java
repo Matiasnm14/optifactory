@@ -34,6 +34,7 @@ import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -46,6 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -93,7 +95,7 @@ public class OrdenProduccionService {
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page<OrdenProduccionResponseDto> findAll(ConsultaOrdenProduccionRequestDto consulta, Pageable pageable) {
         if (consulta.fechaObjetivoDesde() != null && consulta.fechaObjetivoHasta() != null
                 && consulta.fechaObjetivoDesde().isAfter(consulta.fechaObjetivoHasta())) {
@@ -102,8 +104,44 @@ public class OrdenProduccionService {
         if (pageable.getSort().getOrderFor("id") == null) {
             pageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort().and(Sort.by("id")));
         }
-        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        return repository.findAll(visibles.and(OrdenProduccionRepository.coincidenCon(consulta)), pageable).map(this::toResponse);
+        var areas = permisos.actorActual().areas();
+        if (areas.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        var filtros = OrdenProduccionRepository.visibles(areas).and(OrdenProduccionRepository.coincidenCon(consulta));
+        if (consulta.identificador() != null) {
+            UUID id = resolverIdentificador(consulta.identificador(), areas);
+            if (id == null) {
+                return Page.empty(pageable);
+            }
+            filtros = filtros.and((orden, query, criterios) -> criterios.equal(orden.get("id"), id));
+        }
+        if (pageable.getOffset() > Integer.MAX_VALUE) {
+            return new PageImpl<>(List.of(), pageable, repository.count(filtros));
+        }
+        return repository.findAll(filtros, pageable).map(this::toResponse);
+    }
+
+    private UUID resolverIdentificador(String identificador, Set<UUID> areas) {
+        if (identificador.length() == 36) {
+            try {
+                UUID id = UUID.fromString(identificador);
+                if (id.toString().equalsIgnoreCase(identificador)) {
+                    return id;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Puede ser un código histórico con la misma longitud que un UUID.
+            }
+        }
+        var coincidencias = repository.buscarCodigoVisible(identificador, areas, PageRequest.ofSize(2));
+        if (coincidencias.isEmpty()) {
+            return null;
+        }
+        var primera = coincidencias.getFirst();
+        if (coincidencias.size() == 1 || identificador.equals(primera.getCodigo())) {
+            return primera.getId();
+        }
+        throw new ConflictException("El código coincide con varias órdenes. Usá el código con sus mayúsculas y minúsculas exactas o el UUID.");
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")

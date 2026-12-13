@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -25,6 +26,19 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
 
     @Query(value = "select nextval('ordenes_produccion_codigo_seq')", nativeQuery = true)
     long siguienteNumeroCodigo();
+
+    @Query("""
+            select o.id as id, o.codigo as codigo from OrdenProduccion o
+            where o.area.id in :areas and upper(o.codigo) = upper(:codigo)
+            order by case when o.codigo = :codigo then 0 else 1 end, o.id
+            """)
+    List<CoincidenciaCodigo> buscarCodigoVisible(String codigo, Set<UUID> areas, Pageable limite);
+
+    interface CoincidenciaCodigo {
+        UUID getId();
+
+        String getCodigo();
+    }
 
     boolean existsByLinea_Id(UUID lineaId);
 
@@ -42,13 +56,6 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
     static Specification<OrdenProduccion> coincidenCon(ConsultaOrdenProduccionRequestDto filtros) {
         return (orden, consulta, criterios) -> {
             var condiciones = new ArrayList<Predicate>();
-            String identificador = filtros.identificador();
-            if (identificador != null) {
-                UUID id = uuidCanonico(identificador);
-                condiciones.add(id == null
-                        ? criterios.equal(criterios.upper(orden.get("codigo")), identificador.toUpperCase(Locale.ROOT))
-                        : criterios.equal(orden.get("id"), id));
-            }
             if (filtros.estado() != null) {
                 condiciones.add(criterios.equal(orden.get("estado"), filtros.estado().toUpperCase(Locale.ROOT)));
             }
@@ -61,8 +68,10 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
                 condiciones.add(criterios.equal(linea.get("area").get("id"), orden.get("area").get("id")));
             }
             if (filtros.prioridad() != null) {
-                condiciones.add(criterios.equal(criterios.upper(criterios.trim(orden.get("prioridad"))),
-                        filtros.prioridad().toUpperCase(Locale.ROOT)));
+                var prioridad = criterios.function("regexp_replace", String.class, orden.get("prioridad"),
+                        criterios.literal("[[:space:]_]+"), criterios.literal(" "), criterios.literal("g"));
+                condiciones.add(criterios.equal(criterios.upper(criterios.trim(prioridad)),
+                        filtros.prioridad().replaceAll("[_\\s]+", " ").strip().toUpperCase(Locale.ROOT)));
             }
             if (filtros.fechaObjetivoDesde() != null) {
                 condiciones.add(criterios.greaterThanOrEqualTo(orden.get("fechaObjetivo"), filtros.fechaObjetivoDesde()));
@@ -74,17 +83,4 @@ public interface OrdenProduccionRepository extends JpaRepository<OrdenProduccion
         };
     }
 
-    private static UUID uuidCanonico(String texto) {
-        if (texto.length() == 36) {
-            try {
-                UUID id = UUID.fromString(texto);
-                if (id.toString().equalsIgnoreCase(texto)) {
-                    return id;
-                }
-            } catch (IllegalArgumentException exception) {
-                return null;
-            }
-        }
-        return null;
-    }
 }
