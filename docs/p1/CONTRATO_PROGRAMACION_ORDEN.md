@@ -65,6 +65,8 @@ La pantalla muestra los faltantes confirmados y los datos sin verificar de mater
 
 Programación y Mantenimiento toman el mismo bloqueo de línea. Si se confirma primero una ventana, el guardado de la orden rechaza el cruce. Si se confirma primero la orden, la ventana se rechaza y hace falta coordinar la reprogramación de una de las dos. El guardado comprueba nuevamente el rol y el área después de adquirir los bloqueos.
 
+Reactivar una máquina o mover una máquina activa toma ese bloqueo en la línea de destino. Si una ventana confirmada pendiente de la máquina cruza una orden vigente o impide confirmar que el período está libre, el cambio devuelve `409` y conserva la asignación y el estado de la máquina.
+
 ## Casos de aceptación
 
 | Selección | Resultado esperado |

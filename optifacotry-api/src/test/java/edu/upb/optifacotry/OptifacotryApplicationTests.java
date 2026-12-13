@@ -5938,6 +5938,95 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void impideReactivarOTrasladarUnaMaquinaCuandoLaVentanaCruzaUnaOrdenConfirmada() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("maquinas-orden-confirmada", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String destino = altaLineaPersonal("Línea con la orden confirmada");
+		String origen = altaLineaPersonal("Línea de origen de la máquina");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de la orden confirmada", 1);
+		altaRecursoParaCompatibilidad(operacion, destino, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de la orden confirmada","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-18T10:00:00Z";
+		String fin = "2026-12-18T14:00:00Z";
+		enviarProgramacion(orden, datosProgramacion(destino, turno, inicio, fin), supervisor).andExpect(status().isOk());
+
+		UUID inactiva = maquinaDeProgramacion(destino, "Equipo que se quiere reactivar");
+		enviarCambioMaquina(inactiva, destino, false, mantenimiento).andExpect(status().isOk());
+		UUID revisionInactiva = guardarVentanaProgramacion(inactiva, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revisionInactiva, inicio, fin, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(inactiva, destino, true, mantenimiento).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/maquinas/{id}", inactiva).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(false));
+
+		UUID activa = maquinaDeProgramacion(origen, "Equipo que se quiere trasladar");
+		UUID revisionActiva = guardarVentanaProgramacion(activa, null, null, false, "PENDIENTE");
+		enviarVentanaProgramacion(revisionActiva, inicio, fin, mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(activa, destino, null, mantenimiento).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/maquinas/{id}", activa).with(mantenimiento))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(origen));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/conflictos-programacion", orden).with(supervisor)
+				.param("lineaId", destino).param("inicioProgramado", inicio).param("finProgramado", fin))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estadoMantenimiento").value("SIN_CONFLICTOS"));
+
+		enviarVentanaProgramacion(revisionInactiva, fin, "2026-12-18T15:00:00Z", mantenimiento).andExpect(status().isOk());
+		enviarCambioMaquina(inactiva, destino, true, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		mvc.perform(post("/api/v1/revisiones-preventivas/{id}/completar", revisionActiva).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"resultado":"Mantenimiento completado"}
+						""")).andExpect(status().isOk());
+		enviarCambioMaquina(activa, destino, null, mantenimiento)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino));
+	}
+
+	@Test
+	void serializaConfirmacionDeOrdenYReactivacionDeMaquinaConMantenimiento() throws Exception {
+		var supervisor = user("operador");
+		var mantenimiento = usuarioDeArea("reactivacion-concurrente", areaPruebas, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaLineaPersonal("Línea de reactivación concurrente");
+		String version = altaVersionParaOrden(true);
+		String operacion = altaOperacionProducto(version, "Operación de reactivación concurrente", 1);
+		altaRecursoParaCompatibilidad(operacion, linea, null, supervisor);
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, version), supervisor).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno de reactivación concurrente","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		String inicio = "2026-12-19T10:00:00Z";
+		String fin = "2026-12-19T14:00:00Z";
+		UUID maquina = maquinaDeProgramacion(linea, "Equipo para reactivación concurrente");
+		enviarCambioMaquina(maquina, linea, false, mantenimiento).andExpect(status().isOk());
+		guardarVentanaProgramacion(maquina, inicio, fin, true, "PROGRAMADA");
+		var propuesta = datosProgramacion(linea, turno, inicio, fin);
+		var barrera = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var programacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarProgramacion(orden, propuesta, supervisor).andReturn().getResponse().getStatus();
+			});
+			var reactivacion = ejecutor.submit(() -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarCambioMaquina(maquina, linea, true, mantenimiento).andReturn().getResponse().getStatus();
+			});
+			assertThat(new int[]{programacion.get(15, TimeUnit.SECONDS), reactivacion.get(15, TimeUnit.SECONDS)})
+					.containsExactlyInAnyOrder(200, 409);
+		}
+	}
+
+	private ResultActions enviarCambioMaquina(UUID maquina, String linea, Boolean activo,
+			RequestPostProcessor mantenimiento) throws Exception {
+		var datos = jsonMapper.createObjectNode().put("codigo", "PROG-" + maquina).put("lineaId", linea);
+		if (activo != null) {
+			datos.put("activo", activo);
+		}
+		return mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(mantenimiento).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(datos.toString()));
+	}
+
+	@Test
 	void resuelveLasHorasLocalesConLaZonaConfiguradaParaProgramacion() throws Exception {
 		var supervisor = user("operador");
 		String ruta = "/api/v1/ordenes-produccion/programacion";
