@@ -131,7 +131,7 @@ public class MovimientoInventarioService {
         movimiento.setClaveOperacion(request.claveOperacion());
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
-            if (salidaCalidad != null || disposiciones.existsByMovimiento_Id(anterior.get().getId())) {
+            if (salidaCalidad != null || disposiciones.existsByMovimiento_IdAndClaveOperacionIsNotNull(anterior.get().getId())) {
                 throw new ConflictException("La clave de operación ya está en uso.");
             }
             verificarReintento(anterior.get(), movimiento);

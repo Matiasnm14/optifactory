@@ -155,7 +155,7 @@ public class BloqueoLoteService {
 
     private BloqueoLoteResponseDto toResponse(BloqueoLote b) {
         return jdbc.queryForObject("""
-                SELECT pendiente, reproceso, pendiente_ejecucion, vigente,
+                SELECT pendiente, reproceso, pendiente_ejecucion, pendiente_conciliacion, vigente,
                        cantidad_restringida_calidad(usos, 'RESERVA', vigente, cantidad_asignada) AS reserva,
                        cantidad_restringida_calidad(usos, 'CONSUMO_PRODUCCION', vigente, cantidad_asignada) AS produccion,
                        cantidad_restringida_calidad(usos, 'CONSUMO_MANTENIMIENTO', vigente, cantidad_asignada) AS mantenimiento,
@@ -171,7 +171,8 @@ public class BloqueoLoteService {
                     b.getCantidad(), b.getUsosRestringidos(), b.getMotivo(), entidades.id(b.getResponsable()),
                     b.getBloqueadoEn(), entidades.id(articulo), articulo == null ? null : articulo.getUnidad(),
                     b.getClaveOperacion(), entidades.id(b.getReserva()), pendiente, rs.getBigDecimal("reproceso"),
-                    rs.getBigDecimal("pendiente_ejecucion"), vigente, rs.getBigDecimal("reserva"),
+                    rs.getBigDecimal("pendiente_ejecucion"), rs.getBigDecimal("pendiente_conciliacion"),
+                    vigente, rs.getBigDecimal("reserva"),
                     rs.getBigDecimal("produccion"), rs.getBigDecimal("mantenimiento"), rs.getBigDecimal("salida"), estado);
         }, b.getId());
     }

@@ -2,9 +2,11 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.OperacionOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.OperacionOrdenResponseDto;
+import edu.upb.optifacotry.repository.entity.DecisionLote;
 import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
+import edu.upb.optifacotry.repository.repos.DisposicionLoteRepository;
 import edu.upb.optifacotry.repository.repos.OperacionOrdenRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
@@ -27,17 +29,20 @@ public class OperacionOrdenService {
     private final OperacionOrdenRepository repository;
     private final RegistroProduccionRepository registros;
     private final ReporteAvanceOrdenRepository reportes;
+    private final DisposicionLoteRepository disposiciones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public OperacionOrdenService(OperacionOrdenRepository repository,
                                  RegistroProduccionRepository registros,
                                  ReporteAvanceOrdenRepository reportes,
+                                 DisposicionLoteRepository disposiciones,
                                  PermisosService permisos,
                                  EntidadesJpa entidades) {
         this.repository = repository;
         this.registros = registros;
         this.reportes = reportes;
+        this.disposiciones = disposiciones;
         this.permisos = permisos;
         this.entidades = entidades;
     }
@@ -80,6 +85,10 @@ public class OperacionOrdenService {
         verificarAreas(entidad, actor.areas());
         boolean cambiaOrden = !Objects.equals(entidades.id(entidad.getOrden()), request.ordenId());
         boolean cambiaOperacion = !Objects.equals(entidades.id(entidad.getOperacionProducto()), request.operacionProductoId());
+        if ((cambiaOrden || cambiaOperacion)
+                && disposiciones.existsByOperacionOrden_IdAndDecision(id, DecisionLote.REPROCESO.name())) {
+            throw new ConflictException("La autorización de reproceso fija la orden y la operación del producto.");
+        }
         if ((cambiaOrden || cambiaOperacion)
                 && (registros.existsByOperacionOrden_Id(id) || reportes.existsByOperacionOrdenId(id))) {
             throw new ConflictException("No se puede cambiar la orden ni la operación del producto cuando existen avances registrados.");

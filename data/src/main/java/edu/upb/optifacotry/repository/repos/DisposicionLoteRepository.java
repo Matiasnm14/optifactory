@@ -17,6 +17,8 @@ public interface DisposicionLoteRepository extends JpaRepository<DisposicionLote
 
     Optional<DisposicionLote> findByClaveOperacion(UUID claveOperacion);
     boolean existsByMovimiento_Id(UUID movimientoId);
+    boolean existsByMovimiento_IdAndClaveOperacionIsNotNull(UUID movimientoId);
+    boolean existsByOperacionOrden_IdAndDecision(UUID operacionOrdenId, String decision);
 
     static Specification<DisposicionLote> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

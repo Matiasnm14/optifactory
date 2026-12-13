@@ -1,5 +1,7 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.repository.dto.request.AnularDisposicionLoteRequestDto;
+import edu.upb.optifacotry.repository.dto.request.ConciliarDisposicionLoteRequestDto;
 import edu.upb.optifacotry.repository.dto.request.DisposicionLoteRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ConfirmarDisposicionLoteRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto;
@@ -62,6 +64,18 @@ public class DisposicionLoteController {
     public DisposicionLoteResponseDto confirmar(@PathVariable UUID id,
                                                 @Valid @RequestBody ConfirmarDisposicionLoteRequestDto request) {
         return service.confirmar(id, request);
+    }
+
+    @PostMapping("/{id}/anular")
+    public DisposicionLoteResponseDto anular(@PathVariable UUID id,
+                                             @Valid @RequestBody AnularDisposicionLoteRequestDto request) {
+        return service.anular(id, request);
+    }
+
+    @PostMapping("/{id}/conciliar")
+    public DisposicionLoteResponseDto conciliar(@PathVariable UUID id,
+                                                @Valid @RequestBody ConciliarDisposicionLoteRequestDto request) {
+        return service.conciliar(id, request);
     }
 
     @DeleteMapping("/{id}")

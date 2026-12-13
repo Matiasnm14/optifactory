@@ -26,14 +26,23 @@ import java.util.UUID;
 @Service
 public class ConsultaExistenciasService {
     private static final String DATOS = """
-            WITH visibles AS (
+            WITH saldos AS (
+                SELECT * FROM saldo_inventario_calidad(:articuloId, :almacenId, :loteId, :uso, NULL, NULL, 0)
+            ), cruces AS (
+                SELECT articulo_id, almacen_id,
+                    bool_or(lote_id IS NOT NULL AND reservadas > cruce AND bloqueadas + bloqueo_global > cruce
+                        OR reserva_sin_lote AND bloqueadas_global > cruce_global) AS cruce_global_incierto
+                FROM saldos
+                GROUP BY articulo_id, almacen_id
+            ), visibles AS (
                 SELECT s.*,
+                    c.cruce_global_incierto,
                     a.codigo AS articulo_codigo, a.nombre AS articulo_nombre, a.unidad,
                     a.activo AS articulo_activo, al.activo AS almacen_activo,
                     a.requiere_lote, al.nombre AS almacen_nombre,
                     CASE WHEN l.articulo_id = a.id THEN l.codigo END AS lote_codigo,
                     (s.lote_id IS NULL OR l.articulo_id IS NOT DISTINCT FROM a.id) AS lote_valido
-                FROM saldo_inventario_calidad(:articuloId, :almacenId, :loteId, :uso, NULL, NULL, 0) s
+                FROM saldos s JOIN cruces c USING (articulo_id, almacen_id)
                 JOIN articulos a ON a.id = s.articulo_id
                 JOIN almacenes al ON al.id = s.almacen_id
                 LEFT JOIN lotes l ON l.id = s.lote_id
@@ -139,8 +148,11 @@ public class ConsultaExistenciasService {
         boolean calculable = rs.getBoolean("lote_valido") && global != null && (resumenGlobal || local != null);
         // El límite del almacén también interviene en cada lote, incluso al filtrar por lote.
         boolean asignacionPendiente = lote != null && rs.getBoolean("reserva_sin_lote");
-        boolean verificable = calculable && !asignacionPendiente
-                && (global.reservadas().compareTo(cruceGlobal) == 0 || global.bloqueadas().compareTo(cruceGlobal) == 0);
+        boolean globalVerificado = !rs.getBoolean("cruce_global_incierto");
+        boolean verificable = calculable && !asignacionPendiente && (resumenGlobal ? globalVerificado
+                : (local.reservadas().compareTo(cruce) == 0 || local.bloqueadas().compareTo(cruce) == 0)
+                  && (globalVerificado || (global.disponibles().compareTo(local.disponibles()) >= 0
+                                           && global.deficit().compareTo(local.deficit()) <= 0)));
         BigDecimal minimoGarantizado = null;
         BigDecimal disponibles = null;
         BigDecimal deficit = null;

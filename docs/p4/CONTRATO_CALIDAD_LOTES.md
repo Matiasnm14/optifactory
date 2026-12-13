@@ -16,6 +16,17 @@ Un bloqueo conserva su cantidad original, el saldo pendiente de decisión, la as
 
 Para consumir material en reproceso se registra una `SALIDA` con `reprocesoId` y el `operacionOrdenId` autorizado. El movimiento mantiene las validaciones de Producción y solo puede usar la cantidad restante de esa autorización. Si se revierte mediante `DEVOLUCION`, el saldo retornado vuelve a quedar restringido. Calidad decide sobre el remanente mediante una disposición con `reprocesoOrigenId`. Esa decisión no vuelve a restar cantidad del saldo pendiente original. Una devolución a proveedor o un descarte ya confirmado conserva su salida en el historial.
 
+La orden y la operación del catálogo quedan fijas al autorizar el reproceso, incluso después de consumir la cantidad autorizada. Los cambios de secuencia y estado de la operación de orden siguen disponibles.
+
+El saldo físico del lote y almacén debe cubrir la nueva disposición de descarte o devolución y las salidas de Calidad ya pendientes de ese lote y almacén. Si una salida pendiente no puede ejecutarse, Calidad puede anularla con justificación. La anulación conserva la decisión original y registra un ajuste con responsable y fecha. La cantidad vuelve al saldo pendiente de decisión del bloqueo o al saldo disponible del reproceso de origen. El saldo físico se conserva.
+
+### Decisiones anteriores a V29
+
+Un descarte, devolución o reproceso histórico sin clave operativa se identifica con `PENDIENTE_CONCILIACION`. Su cantidad permanece restringida y se informa en `pendienteConciliacion` del bloqueo. Al aplicar V30 se conserva la decisión original y su cantidad.
+
+- Si se acredita una salida física, Inventario vincula una `SALIDA` existente del mismo artículo, lote, almacén y cantidad, registrada desde la fecha del bloqueo cuando consta. El movimiento debe estar sin reversión ni otra disposición asociada. Para un reproceso, la evidencia debe incluir su operación de orden. La conciliación reduce la restricción y conserva el saldo físico registrado.
+- Si se verifica que no hubo salida, Calidad registra esa constatación con su justificación. La cantidad vuelve al saldo pendiente de decisión y sigue restringida hasta una nueva decisión. La consulta del historial devuelve `CONCILIADA_SIN_SALIDA` o `CONCILIADA_CON_SALIDA` y el ajuste con su responsable y fecha.
+
 ## Permisos y ámbitos
 
 | Acción | Rol | Área |
@@ -23,6 +34,8 @@ Para consumir material en reproceso se registra una `SALIDA` con `reprocesoId` y
 | Bloquear o decidir | `CALIDAD` | Área del lote. |
 | Consultar bloqueos e historial | `CALIDAD`, `INVENTARIO` | Área del lote. |
 | Confirmar descarte o devolución a proveedor | `INVENTARIO` | Área del lote y el contexto del movimiento. |
+| Anular una salida pendiente o conciliar sin salida | `CALIDAD` | Área del lote. |
+| Conciliar con una salida registrada | `INVENTARIO` | Área del lote y el contexto del movimiento. |
 | Consultar materiales disponibles para una operación | `OPERACION`, `SUPERVISION_PRODUCCION` | Área de la orden. La consulta solo incluye artículos de la receta de esa operación. |
 
 El lote producido hereda `ordenes_produccion.area_id`, incluso cuando la orden está sin línea. Para lotes sin orden, Inventario asigna el área explícita mediante `areaId` al dar de alta el lote. Quien registra el lote debe tener esa área asignada. Los lotes históricos sin ámbito verificable quedan fuera del flujo de Calidad, y sus bloqueos siguen afectando el saldo. Los historiales y totales paginados respetan el área. [Matriz de permisos](MATRIZ_PERMISOS.md)
@@ -33,7 +46,7 @@ Los usos admitidos son `RESERVA`, `CONSUMO_PRODUCCION`, `CONSUMO_MANTENIMIENTO` 
 
 Para confirmar el cruce, Calidad envía `reservaId` al crear el bloqueo y confirma que todas las unidades de ese registro corresponden a esa reserva. La reserva debe estar vigente, corresponder al mismo artículo, almacén y lote, y tener saldo aún sin cruce confirmado. Si solo parte del material bloqueado coincide con la reserva, se registra esa parte en un bloqueo separado. Una reserva vinculada conserva cantidad y referencias. Se puede cerrar la reserva con el permiso vigente de Inventario. Las salidas por disposición o reproceso de esas unidades requieren que la reserva haya dejado de estar vigente.
 
-Con un cruce confirmado, la cantidad común se suma una vez al cálculo de disponibilidad de #50. Se informa `NO_VERIFICADO` cuando quedan reservas y bloqueos cuyo cruce no se puede determinar. El mínimo garantizado descuenta ambos saldos restantes. Las reservas sin lote se cuentan una vez en el total artículo–almacén, y los mínimos por lote comparten ese límite.
+Con un cruce confirmado, la cantidad común se suma una vez al cálculo de disponibilidad de #50. Las reservas y bloqueos en lotes distintos tienen un cruce conocido de cero. Se informa `NO_VERIFICADO` cuando queda sin resolver un cruce que afecta el saldo consultado. El mínimo garantizado descuenta ambos saldos restantes. Las reservas sin lote se cuentan una vez en el total artículo–almacén, y los mínimos por lote comparten ese límite.
 
 | Caso | Existencias | Restricción | Saldo utilizable para el uso |
 | --- | ---: | ---: | ---: |
@@ -49,6 +62,8 @@ Con 100 físicas, una reserva de 30 y un bloqueo de 20, el mínimo garantizado e
 - `POST /api/v1/bloqueos-lote` recibe `loteId`, `almacenId`, `cantidad`, `usosRestringidos`, `motivo`, `claveOperacion` y el `reservaId` opcional.
 - `POST /api/v1/disposiciones-lote` recibe `bloqueoId`, `decision`, `cantidad`, `justificacion` y `claveOperacion`. `REPROCESO` requiere `operacionOrdenId`. Para disponer de unidades ya asignadas, se envía `reprocesoOrigenId`.
 - `POST /api/v1/disposiciones-lote/{id}/confirmar` recibe `claveOperacion`. Ejecuta toda la cantidad pendiente de esa disposición y devuelve el movimiento vinculado.
+- `POST /api/v1/disposiciones-lote/{id}/anular` recibe `justificacion` y `claveOperacion`. Registra el estado `ANULADA` de una salida pendiente.
+- `POST /api/v1/disposiciones-lote/{id}/conciliar` recibe `justificacion`, `claveOperacion` y, cuando se acredita una salida, el `movimientoId` existente.
 - `GET /api/v1/disposiciones-lote?bloqueoId=…` consulta el historial por bloqueo. Se conservan justificación, actor y fecha tanto de la decisión como de la confirmación.
 - `GET /api/v1/operaciones-orden/{id}/disponibilidad-materiales` expone el saldo para consumo ordinario de esa operación.
 

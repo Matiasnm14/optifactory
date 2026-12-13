@@ -8,7 +8,16 @@ public record DisposicionLoteResponseDto(
         UUID id, UUID bloqueoId, BigDecimal cantidad, String decision, String justificacion,
         UUID responsableId, Instant decididaEn, UUID claveOperacion, UUID reprocesoOrigenId,
         UUID operacionOrdenId, UUID movimientoId, UUID confirmadoPor, Instant confirmadaEn,
-        BigDecimal disponibleReproceso, Estado estado
+        BigDecimal disponibleReproceso, Estado estado, Ajuste ajuste
 ) {
-    public enum Estado { APLICADA, AUTORIZADA, PENDIENTE_EJECUCION, EJECUTADA, HISTORICA }
+    public enum Estado {
+        APLICADA, AUTORIZADA, PENDIENTE_EJECUCION, EJECUTADA, HISTORICA, PENDIENTE_CONCILIACION,
+        ANULADA, CONCILIADA_SIN_SALIDA, CONCILIADA_CON_SALIDA
+    }
+
+    public enum TipoAjuste { ANULACION, CONCILIACION_SIN_SALIDA, CONCILIACION_CON_SALIDA }
+
+    public record Ajuste(TipoAjuste tipo, String justificacion, UUID responsableId, Instant registradaEn,
+                         UUID claveOperacion) {
+    }
 }
