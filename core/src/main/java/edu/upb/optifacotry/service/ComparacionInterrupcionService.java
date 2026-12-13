@@ -44,6 +44,7 @@ public class ComparacionInterrupcionService {
     private final AlternativaRepository alternativas;
     private final OrdenProduccionService avance;
     private final CalculoAlternativasOperativas calculo;
+    private final DecisionAlternativaService decisiones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final JsonMapper json;
@@ -51,7 +52,8 @@ public class ComparacionInterrupcionService {
 
     public ComparacionInterrupcionService(OrdenProduccionRepository ordenes, ParadaRepository paradas,
             LineaRepository lineas, EvaluacionInterrupcionRepository evaluaciones, AlternativaRepository alternativas,
-            OrdenProduccionService avance, CalculoAlternativasOperativas calculo, PermisosService permisos,
+            OrdenProduccionService avance, CalculoAlternativasOperativas calculo, DecisionAlternativaService decisiones,
+            PermisosService permisos,
             EntidadesJpa entidades, JsonMapper json, @Value("${optifactory.hu27.zona:America/La_Paz}") String zona) {
         this.ordenes = ordenes;
         this.paradas = paradas;
@@ -60,6 +62,7 @@ public class ComparacionInterrupcionService {
         this.alternativas = alternativas;
         this.avance = avance;
         this.calculo = calculo;
+        this.decisiones = decisiones;
         this.permisos = permisos;
         this.entidades = entidades;
         this.json = json;
@@ -179,7 +182,7 @@ public class ComparacionInterrupcionService {
         if (opciones.size() < 2) throw new ResourceNotFoundException(evaluacion.getId());
         var contexto = opciones.getFirst().supuesto().contexto();
         return new ComparacionInterrupcionResponseDto(evaluacion.getId(), entidades.id(evaluacion.getAutor()),
-                contexto, opciones.stream().map(item -> toOpcion(contexto, item)).toList());
+                contexto, opciones.stream().map(item -> toOpcion(contexto, item)).toList(), decisiones.decisionDe(evaluacion));
     }
 
     private Opcion toOpcion(Contexto contexto, AlternativaGuardada guardada) {

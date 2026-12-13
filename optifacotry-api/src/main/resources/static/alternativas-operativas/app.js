@@ -7,6 +7,8 @@ const fecha = value => value ? date.format(new Date(value)) : 'Sin verificar';
 const tipos = {ESPERAR_REPARACION: 'Esperar reparación', TRASLADAR_PRODUCCION: 'Trasladar producción'};
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 let revision = 0;
+let comparacionVisible;
+const decisionForm = el('decision-form');
 
 function notice(message, error = false) {
   const node = el('notice');
@@ -24,13 +26,18 @@ async function request(url, data) {
     options.body = JSON.stringify(data);
   }
   const response = await fetch(url, options);
+  if (response.status === 204) return null;
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.detail || ({
-    400: 'Revisa los datos de los escenarios.',
-    401: 'Inicia sesión para consultar esta página.',
-    403: 'Se requiere el rol de supervisión de producción.',
-    404: 'El recurso solicitado no está disponible en el área de la orden.',
-  })[response.status] || 'No se completó la consulta (' + response.status + ').');
+  if (!response.ok) {
+    const error = new Error(result.detail || ({
+      400: 'Revisa los datos enviados.',
+      401: 'Inicia sesión para consultar esta página.',
+      403: 'Se requiere el rol de supervisión de producción.',
+      404: 'El recurso solicitado no está disponible en el área de la orden.',
+    })[response.status] || 'No se completó la consulta (' + response.status + ').');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -132,7 +139,31 @@ function list(parent, title, values) {
   parent.append(label, items);
 }
 
+function renderDecision(result) {
+  const decision = result.decision;
+  const summary = el('approved-decision');
+  summary.hidden = !decision;
+  decisionForm.hidden = Boolean(decision);
+  if (decision) {
+    const elegida = result.alternativas.find(item => item.id === decision.alternativaId);
+    fields(summary, {
+      Aprobada: elegida?.nombre || decision.alternativaId,
+      Justificación: decision.justificacion,
+      Responsable: decision.nombreResponsable || decision.aprobadoPor,
+      Fecha: fecha(decision.aprobadoEn),
+    });
+    return;
+  }
+  decisionForm.reset();
+  const select = decisionForm.elements.namedItem('alternativaId');
+  select.replaceChildren(new Option('Selecciona una alternativa', ''), ...result.alternativas.map(
+    item => new Option(item.nombre, item.id),
+  ));
+}
+
 function render(result) {
+  comparacionVisible = result;
+  el('decision-message').textContent = '';
   renderContext(result.contexto);
   el('result-options').replaceChildren();
   for (const item of result.alternativas) {
@@ -159,9 +190,43 @@ function render(result) {
     list(card, 'Datos sin verificar', Object.values(item.datosNoVerificables));
     el('result-options').append(card);
   }
+  renderDecision(result);
   el('results').hidden = false;
   el('result-title').focus();
 }
+
+decisionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const actual = comparacionVisible;
+  const button = decisionForm.querySelector('button');
+  if (!actual || actual.decision || button.disabled) return;
+  const datos = Object.fromEntries(new FormData(decisionForm));
+  datos.justificacion = datos.justificacion.trim();
+  const message = el('decision-message');
+  if (!datos.justificacion) {
+    message.textContent = 'Escribe la justificación antes de aprobar.';
+    return;
+  }
+
+  const url = base + '/' + actual.id + '/decision';
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    actual.decision = await request(url, datos);
+    if (comparacionVisible === actual) {
+      renderDecision(actual);
+      message.textContent = 'Decisión registrada. Queda disponible para su aplicación posterior.';
+    }
+  } catch (error) {
+    if (comparacionVisible === actual && error.status === 409) {
+      actual.decision = await request(url).catch(() => null);
+      if (comparacionVisible === actual && actual.decision) renderDecision(actual);
+    }
+    if (comparacionVisible === actual) message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 el('context').addEventListener('click', async () => {
   const version = ++revision;

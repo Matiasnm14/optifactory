@@ -12,4 +12,6 @@ dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 
 dt { font-weight: 650; }
 dd { margin: 0; overflow-wrap: anywhere; }
 .scenario h3 { margin-top: 0; }
+.decision { margin-top: 24px; padding-top: 12px; border-top: 1px solid #d9e5e8; }
+#approved-decision dd { white-space: pre-wrap; }
 .scenario ul { padding-left: 20px; }
