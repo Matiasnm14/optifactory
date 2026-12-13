@@ -423,23 +423,29 @@ public class OrdenProduccionService {
     }
 
     private OrdenProduccionResponseDto toResponse(OrdenProduccion entity) {
+        VersionProducto version = entity.getVersion();
+        Producto producto = version == null ? null : version.getProducto();
+        Linea linea = entity.getLinea();
+        UUID areaId = entidades.id(entity.getArea());
         return new OrdenProduccionResponseDto(
             entity.getId(),
             entity.getCodigo(),
-            entidades.id(entity.getVersion()),
+            entidades.id(version),
             entity.getCantidadObjetivo(),
             entity.getPrioridad(),
             entity.getFechaObjetivo(),
             entity.getEstado(),
-            entidades.id(entity.getArea()),
-            entidades.id(entity.getLinea()),
+            areaId,
+            entidades.id(linea),
             entidades.id(entity.getTurno()),
             entity.getInicioProgramado(),
             entity.getFinProgramado(),
             entidades.id(entity.getProgramadoPor()),
             entity.getProgramadoEn(),
             entidades.id(entity.getCreadoPor()),
-            entity.getCreadoEn()
+            entity.getCreadoEn(),
+            producto == null ? null : producto.getNombre(),
+            linea != null && areaId.equals(entidades.id(linea.getArea())) ? linea.getNombre() : null
         );
     }
 }

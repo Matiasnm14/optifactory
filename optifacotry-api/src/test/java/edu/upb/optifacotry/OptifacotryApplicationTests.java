@@ -53,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -3935,6 +3936,48 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
 		mvc.perform(get("/api/v1/lineas/{id}", libre).with(responsable))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.areaId").value(areaDestino));
+	}
+
+	@Test
+	void listaNombresDeCatalogoYPaginaSoloLasOrdenesDelArea() throws Exception {
+		String area = altaArea("Área del listado de órdenes");
+		String otraArea = altaArea("Área fuera del listado de órdenes");
+		var supervisor = usuarioDeArea("supervisor-listado-ordenes", area, "SUPERVISION_PRODUCCION");
+		var supervisorAjeno = usuarioDeArea("supervisor-listado-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		var mantenimiento = usuarioDeArea("mantenimiento-listado-ordenes", area, "RESPONSABLE_MANTENIMIENTO");
+		String linea = altaComo("lineas", """
+				{"nombre":"Línea del listado","areaId":"%s","activo":true}
+				""".formatted(area), mantenimiento).path("id").asText();
+		String version = altaVersionParaOrden(true);
+		var conLinea = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		var sinLinea = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor);
+		var ajena = altaComo("ordenes-produccion", datosAltaOrden(otraArea, version), supervisorAjeno);
+		mvc.perform(put("/api/v1/ordenes-produccion/{id}", conLinea.path("id").asText()).with(supervisor).with(csrf())
+						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(linea)))
+				.andExpect(status().isOk());
+
+		String listado = "/api/v1/ordenes-produccion";
+		mvc.perform(get(listado).param("sort", "codigo", "id").param("size", "1").with(supervisor))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.page.totalPages").value(2))
+				.andExpect(jsonPath("$.content[0].id").value(conLinea.path("id").asText()))
+				.andExpect(jsonPath("$.content[0].codigo").value(conLinea.path("codigo").asText()))
+				.andExpect(jsonPath("$.content[0].versionId").value(version))
+				.andExpect(jsonPath("$.content[0].productoNombre").value("Producto de orden de prueba"))
+				.andExpect(jsonPath("$.content[0].lineaId").value(linea))
+				.andExpect(jsonPath("$.content[0].lineaNombre").value("Línea del listado"))
+				.andExpect(jsonPath("$.content[0].cantidadObjetivo").value(12.5))
+				.andExpect(jsonPath("$.content[0].fechaObjetivo").value("2026-12-15"));
+		mvc.perform(get(listado).param("sort", "codigo", "id").param("size", "1").param("page", "1").with(supervisor))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.content[0].id").value(sinLinea.path("id").asText()))
+				.andExpect(jsonPath("$.content[0].lineaNombre").value(nullValue()));
+		mvc.perform(get(listado).with(supervisorAjeno))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(ajena.path("id").asText()));
 	}
 
 	@Test
