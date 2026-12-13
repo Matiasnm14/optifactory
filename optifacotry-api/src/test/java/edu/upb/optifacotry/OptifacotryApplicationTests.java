@@ -7464,4 +7464,51 @@ class OptifacotryApplicationTests {
 		return jsonMapper.readTree(resultado.andReturn().getResponse().getContentAsString());
 	}
 
+
+	@Test
+	void recepcionControlaParcialesLotesYContabilizacionUnica() throws Exception {
+		String area = altaArea("Área de recepción HU15");
+		var inventario = usuarioDeArea("inventario-hu15", area, "INVENTARIO");
+		var ajeno = usuarioDeArea("ajeno-hu15", areaPruebas, "INVENTARIO");
+		UUID proveedor = UUID.randomUUID(), articulo = UUID.randomUUID(), lote = UUID.randomUUID();
+		UUID almacen = UUID.randomUUID(), otroAlmacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO proveedores (id, activo) VALUES (?, true)", proveedor);
+		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote) VALUES (?, true, true)", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true), (?, true)", almacen, otroAlmacen);
+		String cabecera = """
+				{"proveedorId":"%s","areaId":"%s","referenciaCompra":"OC-15"}
+				""".formatted(proveedor, area);
+		String primera = altaComo("recepciones", cabecera, inventario).path("id").asText();
+		String segunda = altaComo("recepciones", cabecera, inventario).path("id").asText();
+		mvc.perform(get("/api/v1/recepciones/{id}", primera).with(ajeno)).andExpect(status().isNotFound());
+
+		String detalle = """
+				{"recepcionId":"%s","articuloId":"%s","loteId":"%s","cantidad":%d,
+				 "cantidadEsperada":10,"referenciaLineaCompra":"1","condicion":"%s","observaciones":"%s"}
+				""";
+		enviarAlta("detalles-recepcion", detalle.formatted(primera, articulo, UUID.randomUUID(), 4, "CONFORME", ""),
+				inventario).andExpect(status().isNotFound());
+		var parcial = altaComo("detalles-recepcion", detalle.formatted(primera, articulo, lote, 4, "CONFORME", ""), inventario);
+		assertThat(parcial.path("cantidadPendiente").asInt()).isEqualTo(6);
+		var pendiente = altaComo("detalles-recepcion",
+				detalle.formatted(segunda, articulo, lote, 6, "PENDIENTE_INSPECCION", "Embalaje húmedo"), inventario);
+		assertThat(pendiente.path("cantidadRecibidaAcumulada").asInt()).isEqualTo(10);
+		assertThat(pendiente.path("cantidadPendiente").asInt()).isZero();
+		enviarAlta("detalles-recepcion", detalle.formatted(segunda, articulo, lote, 1, "CONFORME", ""),
+				inventario).andExpect(status().isBadRequest());
+
+		String destino = "{\"almacenId\":\"%s\"}".formatted(almacen);
+		String entrada = "detalles-recepcion/" + parcial.path("id").asText() + "/contabilizacion";
+		enviarAlta(entrada, destino, ajeno).andExpect(status().isNotFound());
+		enviarAlta("detalles-recepcion/" + pendiente.path("id").asText() + "/contabilizacion", destino, inventario)
+				.andExpect(status().isConflict());
+		var movimiento = deserializar(enviarAlta(entrada, destino, inventario).andExpect(status().isOk()));
+		var reintento = deserializar(enviarAlta(entrada, destino, inventario).andExpect(status().isOk()));
+		assertThat(reintento).isEqualTo(movimiento);
+		enviarAlta(entrada, "{\"almacenId\":\"%s\"}".formatted(otroAlmacen), inventario)
+				.andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT sum(cantidad) FROM movimientos_inventario WHERE articulo_id = ?",
+				java.math.BigDecimal.class, articulo)).isEqualByComparingTo("4");
+	}
 }

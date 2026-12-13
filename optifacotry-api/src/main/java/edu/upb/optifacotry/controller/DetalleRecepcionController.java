@@ -60,4 +60,10 @@ public class DetalleRecepcionController {
     public void delete(@PathVariable UUID id) {
         service.delete(id);
     }
+    @PostMapping("/{id}/contabilizacion")
+    public java.util.Map<String, UUID> contabilizar(@PathVariable UUID id, @RequestBody Contabilizacion datos) {
+        return java.util.Map.of("movimientoId", service.contabilizar(id, datos.almacenId()));
+    }
+
+    public record Contabilizacion(UUID almacenId) {}
 }

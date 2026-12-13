@@ -2,7 +2,11 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.DetalleRecepcionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.DetalleRecepcionResponseDto;
+import edu.upb.optifacotry.repository.entity.Almacen;
 import edu.upb.optifacotry.repository.entity.Articulo;
+import edu.upb.optifacotry.repository.entity.MovimientoInventario;
+import edu.upb.optifacotry.repository.entity.Usuario;
+import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.repository.entity.DetalleRecepcion;
 import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.Proveedor;
@@ -24,13 +28,15 @@ import java.util.UUID;
 @Service
 public class DetalleRecepcionService {
     private final DetalleRecepcionRepository repository;
+    private final MovimientoInventarioRepository movimientos;
     private final RecepcionService recepciones;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
 
     public DetalleRecepcionService(DetalleRecepcionRepository repository, RecepcionService recepciones,
-                                   PermisosService permisos, EntidadesJpa entidades) {
+                                   PermisosService permisos, EntidadesJpa entidades, MovimientoInventarioRepository movimientos) {
         this.repository = repository;
+        this.movimientos = movimientos;
         this.recepciones = recepciones;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -114,6 +120,49 @@ public class DetalleRecepcionService {
         detalle.setCondicion(condicion);
         detalle.setObservaciones(observaciones);
         return respuesta(repository.saveAndFlush(detalle));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @Transactional
+    public UUID contabilizar(UUID detalleId, UUID almacenId) {
+        if (almacenId == null) throw new InvalidRequestException("Indique el almacén de entrada.");
+        buscar(detalleId);
+        var detalle = entidades.bloquear(DetalleRecepcion.class, detalleId);
+        var previa = movimientos.findByDetalleRecepcion_Id(detalleId);
+        if (previa.isPresent()) {
+            var movimiento = previa.get();
+            if (!almacenId.equals(entidades.id(movimiento.getAlmacen()))) {
+                throw new ConflictException("El detalle ya se contabilizó en otro almacén.");
+            }
+            return movimiento.getId();
+        }
+        if (!"CONFORME".equals(detalle.getCondicion())) {
+            throw new ConflictException("Solo se puede contabilizar material conforme.");
+        }
+        validarCantidad(detalle.getCantidad());
+        var articulo = entidades.bloquear(Articulo.class, entidades.id(detalle.getArticulo()));
+        var almacen = entidades.bloquear(Almacen.class, almacenId);
+        UUID loteId = entidades.id(detalle.getLote());
+        var lote = loteId == null ? null : entidades.bloquear(Lote.class, loteId);
+        if (!Boolean.TRUE.equals(articulo.getActivo()) || !Boolean.TRUE.equals(almacen.getActivo())) {
+            throw new ConflictException("El artículo y el almacén deben estar activos.");
+        }
+        if ((lote != null) != Boolean.TRUE.equals(articulo.getRequiereLote())
+                || (lote != null && (!articulo.getId().equals(entidades.id(lote.getArticulo()))
+                || lote.getOperacionOrigen() != null))) {
+            throw new ConflictException("El lote registrado dejó de ser válido para la recepción.");
+        }
+        var movimiento = new MovimientoInventario();
+        movimiento.setTipo("ENTRADA");
+        movimiento.setArticulo(articulo);
+        movimiento.setAlmacen(almacen);
+        movimiento.setLote(lote);
+        movimiento.setCantidad(detalle.getCantidad());
+        movimiento.setDetalleRecepcion(detalle);
+        movimiento.setResponsable(entidades.referencia(Usuario.class, permisos.actorActual().usuarioId()));
+        movimiento.setRegistradoEn(java.time.Instant.now());
+        movimiento.setClaveOperacion(UUID.randomUUID());
+        return movimientos.saveAndFlush(movimiento).getId();
     }
 
     private static void validarCantidad(BigDecimal cantidad) {
