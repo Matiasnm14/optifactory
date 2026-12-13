@@ -123,15 +123,17 @@ public class OrdenProduccionService {
     }
 
     private UUID resolverIdentificador(String identificador, Set<UUID> areas) {
+        UUID uuid = null;
         if (identificador.length() == 36) {
             try {
-                UUID id = UUID.fromString(identificador);
-                if (id.toString().equalsIgnoreCase(identificador)) {
-                    return id;
-                }
+                uuid = UUID.fromString(identificador);
             } catch (IllegalArgumentException ignored) {
                 // Puede ser un código histórico con la misma longitud que un UUID.
             }
+        }
+        if (uuid != null && uuid.toString().equalsIgnoreCase(identificador)
+                && repository.exists(filtroOrdenVisible(uuid, areas))) {
+            return uuid;
         }
         var coincidencias = repository.buscarCodigoVisible(identificador, areas, PageRequest.ofSize(2));
         if (coincidencias.isEmpty()) {
@@ -327,7 +329,7 @@ public class OrdenProduccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public void configurarOperacionConsolidacion(UUID id, UUID operacionId) {
-        if (!repository.exists(filtroOrdenVisible(id))) {
+        if (!repository.exists(filtroOrdenVisible(id, permisos.actorActual().areas()))) {
             throw new ResourceNotFoundException(id);
         }
         // Mismo orden de bloqueo que en el alta de avances: primero la operación, después la orden.
@@ -347,12 +349,12 @@ public class OrdenProduccionService {
     }
 
     private OrdenProduccion ordenVisible(UUID id) {
-        return repository.findOne(filtroOrdenVisible(id))
+        return repository.findOne(filtroOrdenVisible(id, permisos.actorActual().areas()))
                 .orElseThrow(() -> new ResourceNotFoundException(id));
     }
 
-    private Specification<OrdenProduccion> filtroOrdenVisible(UUID id) {
-        var filtro = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
+    private Specification<OrdenProduccion> filtroOrdenVisible(UUID id, Set<UUID> areas) {
+        var filtro = OrdenProduccionRepository.visibles(areas);
         return filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id));
     }
 

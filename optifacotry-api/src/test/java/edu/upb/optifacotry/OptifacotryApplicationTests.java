@@ -4383,6 +4383,46 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void buscaCodigosHistoricosConFormatoUuidRespetandoLaPrioridadYElArea() throws Exception {
+		String area = altaArea("Área con códigos de orden en formato UUID");
+		String otraArea = altaArea("Área con un UUID coincidente");
+		var supervisor = usuarioDeArea("supervisor-codigo-uuid", area, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-codigo-uuid-ajeno", otraArea, "SUPERVISION_PRODUCCION");
+		UUID codigoSinOrden = UUID.randomUUID();
+		UUID codigoConOrdenAjena = UUID.randomUUID();
+		UUID legadoSinColision = UUID.randomUUID();
+		UUID legadoConColision = UUID.randomUUID();
+		String insertar = """
+				INSERT INTO ordenes_produccion (id, codigo, area_id, estado)
+				VALUES (?, ?, ?::uuid, ?)
+				""";
+		jdbc.update(insertar, legadoSinColision, codigoSinOrden.toString(), area, "PROGRAMADA");
+		jdbc.update(insertar, legadoConColision, codigoConOrdenAjena.toString(), area, "PROGRAMADA");
+		jdbc.update(insertar, codigoConOrdenAjena, "OP-UUID-DE-OTRA-AREA", otraArea, "BORRADOR");
+
+		String ruta = "/api/v1/ordenes-produccion";
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString().toUpperCase(Locale.ROOT)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(legadoSinColision.toString()));
+		mvc.perform(get(ruta).with(ajeno).param("identificador", codigoSinOrden.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoConOrdenAjena.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(legadoConColision.toString()));
+		mvc.perform(get(ruta).with(ajeno).param("identificador", codigoConOrdenAjena.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(codigoConOrdenAjena.toString()));
+
+		jdbc.update(insertar, codigoSinOrden, "OP-UUID-DE-LA-MISMA-AREA", area, "BORRADOR");
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(codigoSinOrden.toString()));
+		mvc.perform(get(ruta).with(supervisor).param("identificador", codigoSinOrden.toString())
+						.param("estado", "PROGRAMADA"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+	}
+
+	@Test
 	void prefiereElCodigoLiteralYDetectaAmbiguedadesSoloEntreOrdenesVisibles() throws Exception {
 		String area = altaArea("Área de códigos históricos");
 		String otraArea = altaArea("Área ajena de códigos históricos");
