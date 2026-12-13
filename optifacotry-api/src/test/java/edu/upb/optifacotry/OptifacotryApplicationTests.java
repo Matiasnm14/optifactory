@@ -6105,6 +6105,71 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void editaLaVersionYCreaUnRecursoConElMismoOrdenDeBloqueos() throws Exception {
+		var catalogo = user("operador");
+		var recursos = usuarioDeArea("supervisor-recurso-en-edicion-de-catalogo", areaPruebas, "SUPERVISION_PRODUCCION");
+		String linea = altaLineaPersonal("Línea para verificar el orden de los bloqueos");
+		String versionOrigen = altaVersionParaOrden(true);
+		String versionDestino = altaVersionParaOrden(true);
+		String operacionEstable = altaOperacionProducto(versionOrigen, "Operación que conserva la cobertura", 1);
+		String operacionMovida = altaOperacionProducto(versionOrigen, "Operación que cambia de versión", 2);
+		altaRecursoParaCompatibilidad(operacionEstable, linea, null, catalogo);
+		altaRecursoParaCompatibilidad(operacionMovida, linea, null, catalogo);
+		UUID maquina = maquinaDeProgramacion(linea, "Máquina para el recurso nuevo");
+		String orden = altaComo("ordenes-produccion", datosAltaOrden(areaPruebas, versionOrigen), catalogo).path("id").asText();
+		String turno = alta("turnos", """
+				{"nombre":"Turno para verificar el orden de bloqueos","inicio":"06:00","fin":"14:00"}
+				""").path("id").asText();
+		enviarProgramacion(orden, datosProgramacion(linea, turno, "2026-12-27T10:00:00Z", "2026-12-27T14:00:00Z"), catalogo)
+				.andExpect(status().isOk());
+
+		try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = jdbc.getDataSource().getConnection()) {
+			conexion.setAutoCommit(false);
+			int bloqueador;
+			try (var sentencia = conexion.prepareStatement("SELECT pg_backend_pid() FROM lineas WHERE id = ? FOR UPDATE")) {
+				sentencia.setObject(1, UUID.fromString(linea));
+				try (var filas = sentencia.executeQuery()) {
+					assertThat(filas.next()).isTrue();
+					bloqueador = filas.getInt(1);
+				}
+			}
+			try {
+				var edicion = ejecutor.submit(() -> mvc.perform(put("/api/v1/operaciones-producto/{id}", operacionMovida)
+						.with(catalogo).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("""
+								{"versionId":"%s","nombre":"Operación trasladada","secuencia":1}
+								""".formatted(versionDestino))).andReturn().getResponse().getStatus());
+				int pidEdicion = esperarBloqueoPostgresql(bloqueador, "lineas");
+				var alta = ejecutor.submit(() -> enviarAlta("recursos-compatibles", """
+						{"operacionId":"%s","maquinaId":"%s"}
+						""".formatted(operacionMovida, maquina), recursos).andReturn().getResponse().getStatus());
+				// Mientras el catálogo espera la línea, el alta debe esperar la operación que ya tiene bloqueada.
+				esperarBloqueoPostgresql(pidEdicion, "operaciones_producto");
+				conexion.rollback();
+				assertThat(edicion.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+				assertThat(alta.get(10, TimeUnit.SECONDS)).isEqualTo(201);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(catalogo))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+				.andExpect(jsonPath("$.lineaId").value(linea));
+	}
+
+	private int esperarBloqueoPostgresql(int bloqueador, String tabla) throws InterruptedException {
+		long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (System.nanoTime() < limite) {
+			var procesos = jdbc.queryForList("""
+					SELECT pid FROM pg_stat_activity
+					WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)) AND query ILIKE ?
+					""", Integer.class, bloqueador, "%" + tabla + "%");
+			if (!procesos.isEmpty()) return procesos.getFirst();
+			Thread.sleep(25);
+		}
+		throw new AssertionError("No apareció la espera de bloqueo esperada sobre " + tabla);
+	}
+
+	@Test
 	void serializaLaConfirmacionYElAltaDeUnaOperacionRequeridaPorLaVersion() throws Exception {
 		var supervisor = user("operador");
 		String linea = altaLineaPersonal("Línea de catálogo concurrente");

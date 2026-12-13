@@ -71,6 +71,8 @@ La desactivación de una máquina o línea también conserva la cobertura de las
 
 La confirmación también comparte el bloqueo de la versión con el catálogo. Si agregar, trasladar o quitar una operación de producto deja sin cobertura una orden vigente, el cambio devuelve `409`. Los cambios de nombre o secuencia de una operación conservan su flujo habitual.
 
+La edición de una operación de producto y los cambios en sus recursos compatibles bloquean primero la operación. Si se reasigna un recurso a otra operación, se bloquean ambas operaciones en un orden estable antes de tomar los bloqueos de recursos, máquinas o líneas.
+
 Al reprogramar, la vista conserva el instante original de cada extremo del período que el usuario deja intacto, incluidos sus microsegundos. Para validar el intervalo, el servidor recibe para cada extremo la hora local editada o el instante original.
 
 Reactivar una máquina o mover una máquina activa toma ese bloqueo en la línea de destino. Si una ventana confirmada pendiente de la máquina cruza una orden vigente o impide confirmar que el período está libre, el cambio devuelve `409` y conserva la asignación y el estado de la máquina.

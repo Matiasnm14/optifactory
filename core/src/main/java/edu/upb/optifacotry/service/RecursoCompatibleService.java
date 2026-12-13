@@ -71,8 +71,9 @@ public class RecursoCompatibleService {
         RecursoCompatible entidad = new RecursoCompatible();
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
+        bloquearOperaciones(request.operacionId());
         bloquearAsignaciones(null, null, request.lineaId(), request.maquinaId());
-        verificarAreas(entidad, actor.areas());
+        verificarAreas(entidad, actorVigente().areas());
         validarDestino(entidad);
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
@@ -85,8 +86,7 @@ public class RecursoCompatibleService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RecursoCompatibleResponseDto update(UUID id, RecursoCompatibleUpdateDto request) {
         var actor = permisos.actorActual();
-        RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
-        verificarAreas(entidad, actor.areas());
+        var entidad = bloquearRecursoYOperaciones(id, request.operacionId(), actor.areas());
         var anterior = toResponse(entidad);
         UUID operacionId = request.operacionId() == null ? anterior.operacionId() : request.operacionId();
         boolean reasigna = !Objects.equals(anterior.operacionId(), operacionId)
@@ -118,9 +118,7 @@ public class RecursoCompatibleService {
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(UUID id) {
-        var actor = permisos.actorActual();
-        RecursoCompatible entidad = entidades.bloquear(RecursoCompatible.class, id);
-        verificarAreas(entidad, actor.areas());
+        var entidad = bloquearRecursoYOperaciones(id, null, permisos.actorActual().areas());
         var anterior = toResponse(entidad);
         bloquearAsignaciones(anterior.lineaId(), anterior.maquinaId(), null, null);
         verificarAreas(entidad, actorVigente().areas());
@@ -129,6 +127,32 @@ public class RecursoCompatibleService {
         repository.flush();
         cobertura.verificar(asignaciones);
         auditoria.auditarCambioDeCatalogo("recursos_compatibles", id, "ELIMINAR", anterior, null);
+    }
+
+    private RecursoCompatible bloquearRecursoYOperaciones(UUID id, UUID destino, Set<UUID> areas) {
+        var recurso = repository.findById(id).orElseThrow(() -> new ResourceNotFoundException(id));
+        verificarAreas(recurso, areas);
+        UUID operacionAnterior = entidades.id(recurso.getOperacion());
+        bloquearOperaciones(operacionAnterior, destino);
+
+        var bloqueado = entidades.bloquear(RecursoCompatible.class, id);
+        entidades.refrescar(bloqueado);
+        if (!Objects.equals(operacionAnterior, entidades.id(bloqueado.getOperacion()))) {
+            throw new ConflictException("La operación del recurso cambió. Consultá el recurso y volvé a intentar.");
+        }
+        verificarAreas(bloqueado, areas);
+        return bloqueado;
+    }
+
+    private void bloquearOperaciones(UUID... ids) {
+        // El catálogo bloquea primero la operación y después las líneas afectadas.
+        for (UUID id : new TreeSet<>(AmbitoAreas.presentes(ids))) {
+            try {
+                entidades.bloquear(OperacionProducto.class, id);
+            } catch (ResourceNotFoundException exception) {
+                throw new ConflictException("La operación requiere una referencia existente.");
+            }
+        }
     }
 
     private PermisosService.Actor actorVigente() {
