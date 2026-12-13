@@ -22,6 +22,23 @@ public class RetornoServicio extends BaseEntity {
     @JoinColumn(name = "intervencion_id", foreignKey = @ForeignKey(name = "fk_retornos_servicio_intervencion_id"))
     private Intervencion intervencion;
 
+    @Column(name = "orden_evaluacion", insertable = false, updatable = false)
+    private Long ordenEvaluacion;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "maquina_id")
+    private Maquina maquina;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "registrado_por")
+    private Usuario registradoPor;
+
+    @Column(name = "registrado_en")
+    private Instant registradoEn;
+
+    @Column(name = "sin_condiciones_pendientes")
+    private Boolean sinCondicionesPendientes;
+
     @Column(name = "verificaciones", columnDefinition = "text")
     private String verificaciones;
 
@@ -30,6 +47,9 @@ public class RetornoServicio extends BaseEntity {
 
     @Column(name = "condiciones_pendientes", columnDefinition = "text")
     private String condicionesPendientes;
+
+    @Column(name = "restricciones_revisadas")
+    private Boolean restriccionesRevisadas;
 
     @Column(name = "decision", columnDefinition = "text")
     private String decision;

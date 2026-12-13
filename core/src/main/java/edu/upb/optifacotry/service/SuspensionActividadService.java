@@ -37,16 +37,18 @@ public class SuspensionActividadService {
     private final AuditoriaSeguridad auditoria;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final BloqueoSeguridadArea bloqueoSeguridad;
 
     public SuspensionActividadService(SuspensionActividadRepository repository, AreaRepository areas,
                                       AuditoriaSeguridad auditoria,
                                       PermisosService permisos,
-                                      EntidadesJpa entidades) {
+                                      EntidadesJpa entidades, BloqueoSeguridadArea bloqueoSeguridad) {
         this.repository = repository;
         this.areas = areas;
         this.auditoria = auditoria;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.bloqueoSeguridad = bloqueoSeguridad;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SEGURIDAD_INDUSTRIAL')")
@@ -75,6 +77,7 @@ public class SuspensionActividadService {
         UUID lineaId = entidades.id(alcance.linea());
         UUID operacionId = entidades.id(alcance.operacion());
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(areaId));
+        bloqueoSeguridad.bloquear(areaId);
         if (repository.exists(SuspensionActividadRepository.activaEn(reporteId, areaId, lineaId, operacionId))) {
             throw new ConflictException("El reporte ya tiene una suspensión vigente para ese alcance.");
         }
