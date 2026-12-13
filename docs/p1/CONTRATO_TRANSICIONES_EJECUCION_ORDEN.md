@@ -1,0 +1,38 @@
+# Inicio, pausa y reanudación de una orden
+
+La #139 define las acciones permitidas durante la ejecución de una orden y quién puede realizarlas. La #142 implementará las acciones de la API. [Tarea #139](https://github.com/Matiasnm14/optifactory/issues/139) · [HU-34](https://github.com/Matiasnm14/optifactory/issues/137) · [Tarea #142](https://github.com/Matiasnm14/optifactory/issues/142)
+
+## Autorización y relevo de turnos
+
+Puede ejecutar las tres acciones cualquier usuario activo con el rol `OPERACION` y acceso vigente al área de la orden. La autorización se comprueba al ejecutar cada acción. La orden puede iniciarse en un turno y pausarse o reanudarse en otro. Cada evento identifica al operario que efectivamente ejecutó la acción, con independencia del responsable que inició la orden o del turno programado.
+
+## Transiciones permitidas
+
+| Acción | Estado de origen | Estado de destino | Condiciones |
+| --- | --- | --- | --- |
+| Iniciar | `PROGRAMADA` | `EN_PRODUCCION` | La orden debe tener una línea activa de su área y debe poder comenzar conforme a las restricciones de seguridad vigentes. |
+| Pausar | `EN_PRODUCCION` | `PAUSADA` | El operario debe registrar un motivo no vacío. |
+| Reanudar | `PAUSADA` | `EN_PRODUCCION` | La orden debe tener una línea activa de su área y debe poder continuar conforme a las restricciones de seguridad vigentes. |
+
+Una suspensión de Seguridad Industrial que impida operar en el alcance de la orden debe resolverse por el flujo de seguridad antes de iniciar o reanudar la producción. La autorización para levantar esa suspensión corresponde a `SEGURIDAD_INDUSTRIAL`. [Matriz de roles y permisos](../p4/MATRIZ_PERMISOS.md)
+
+Asignar una línea a una orden en `BORRADOR` conserva el estado. El flujo de programación de la #16 debe proporcionar el estado `PROGRAMADA` para iniciar desde la API. Después del primer inicio, el objetivo queda fijo durante la ejecución, incluidas las pausas. La finalización, el cierre y la cancelación siguen su contrato. [Programación #16](https://github.com/Matiasnm14/optifactory/issues/16) · [Reglas de finalización, cierre y cancelación](CONTRATO_TRANSICIONES_CIERRE_ORDEN.md)
+
+## Registro y concurrencia
+
+- El servidor guarda el tipo de acción, el estado anterior y el nuevo, el responsable autenticado, la fecha y el motivo cuando corresponda. El modelo `EventoOrden` ya contiene esos datos. [Modelo de evento](../../data/src/main/java/edu/upb/optifacotry/repository/entity/EventoOrden.java)
+- El cambio de estado y el evento se guardan en una misma transacción. Si el estado de origen ya cambió, la acción devuelve un conflicto y conserva el historial. Dos solicitudes simultáneas para la misma transición deben generar un solo evento.
+- Con la #142, las altas ordinarias de avances y los reportes parciales se aceptan en `EN_PRODUCCION`. Un reintento válido de un reporte guardado devuelve el registro original aunque haya cambiado el estado. El resultado global final conserva sus propias reglas. [Contrato de cantidades](CONTRATO_CANTIDADES_PRODUCCION.md)
+
+## Casos de aceptación
+
+| Caso | Resultado esperado |
+| --- | --- |
+| Una operaria del área inicia la orden y otro operario autorizado la pausa y la reanuda en el turno siguiente. | La orden sigue su ciclo y cada evento conserva el responsable real. |
+| Una cuenta sin `OPERACION` o un operario de otra área intenta ejecutar una acción. | Se rechaza la acción y se mantiene el estado previo y su historial. |
+| Se intenta iniciar una orden en borrador o pausar una orden sin indicar un motivo. | Se rechaza la acción. Se puede reintentar la pausa con un motivo válido. |
+| Se intenta reanudar una orden con una suspensión de seguridad aplicable. | Se bloquea la reanudación hasta que Seguridad Industrial levante la suspensión. |
+| Llegan dos solicitudes para reanudar la misma orden pausada. | Solo una cambia el estado y guarda el evento. |
+| Se intenta guardar un avance nuevo mientras la orden está pausada y se vuelve a enviar un reporte existente. | El alta nueva se rechaza. El reintento válido devuelve el reporte existente. |
+
+Las reglas se implementarán en la #142. La #143 cubre fechas y motivos y la #145 cubre el historial de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)

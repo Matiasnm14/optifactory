@@ -336,6 +336,7 @@ public class OrdenProduccionService {
         OrdenProduccion entidad = entidades.bloquear(OrdenProduccion.class, id);
         UUID areaId = entidades.id(entidad.getArea());
         verificarArea(actor.areas(), areaId);
+        verificarEdicionProgramacion(request, entidad);
         actualizarDatosEditables(request, entidad);
         UUID lineaId = request.getLineaId();
         if (lineaId != null && !lineaId.equals(entidades.id(entidad.getLinea()))) {
@@ -360,7 +361,7 @@ public class OrdenProduccionService {
         AmbitoAreas.verificar(autorizadas, () -> AmbitoAreas.presentes(areaId));
     }
 
-    private VersionProducto versionActiva(UUID versionId) {
+    VersionProducto versionActiva(UUID versionId) {
         var version = entidades.bloquear(VersionProducto.class, versionId);
         UUID productoId = entidades.id(version.getProducto());
         if (productoId == null || !Boolean.TRUE.equals(entidades.bloquear(Producto.class, productoId).getActivo())) {
@@ -376,6 +377,30 @@ public class OrdenProduccionService {
         }
         RecursosActivos.verificarLineaActiva(linea);
         return linea;
+    }
+
+    private void verificarEdicionProgramacion(OrdenProduccionRequestDto request, OrdenProduccion orden) {
+        boolean cambiaAutor = request.incluye(CampoProgramacion.PROGRAMADO_POR)
+                && !Objects.equals(request.getProgramadoPor(), entidades.id(orden.getProgramadoPor()));
+        boolean cambiaFecha = request.incluye(CampoProgramacion.PROGRAMADO_EN)
+                && !Objects.equals(request.getProgramadoEn(), orden.getProgramadoEn());
+        if (cambiaAutor || cambiaFecha) {
+            throw new ConflictException("El responsable y la fecha de programación los registra el servidor.");
+        }
+        if (ESTADO_INICIAL.equals(orden.getEstado())) {
+            return;
+        }
+        boolean cambiaLinea = request.getLineaId() != null && !request.getLineaId().equals(entidades.id(orden.getLinea()));
+        boolean cambiaVersion = request.getVersionId() != null && !request.getVersionId().equals(entidades.id(orden.getVersion()));
+        boolean cambiaTurno = request.incluye(CampoProgramacion.TURNO)
+                && !Objects.equals(request.getTurnoId(), entidades.id(orden.getTurno()));
+        boolean cambiaInicio = request.incluye(CampoProgramacion.INICIO)
+                && !Objects.equals(request.getInicioProgramado(), orden.getInicioProgramado());
+        boolean cambiaFin = request.incluye(CampoProgramacion.FIN)
+                && !Objects.equals(request.getFinProgramado(), orden.getFinProgramado());
+        if (cambiaLinea || cambiaVersion || cambiaTurno || cambiaInicio || cambiaFin) {
+            throw new ConflictException("Los datos de una orden programada se modifican desde la programación.");
+        }
     }
 
     private void actualizarDatosEditables(OrdenProduccionRequestDto request, OrdenProduccion entity) {
@@ -414,15 +439,9 @@ public class OrdenProduccionService {
         if (request.incluye(CampoProgramacion.FIN)) {
             entity.setFinProgramado(request.getFinProgramado());
         }
-        if (request.incluye(CampoProgramacion.PROGRAMADO_POR)) {
-            entity.setProgramadoPor(entidades.referencia(Usuario.class, request.getProgramadoPor()));
-        }
-        if (request.incluye(CampoProgramacion.PROGRAMADO_EN)) {
-            entity.setProgramadoEn(request.getProgramadoEn());
-        }
     }
 
-    private OrdenProduccionResponseDto toResponse(OrdenProduccion entity) {
+    OrdenProduccionResponseDto toResponse(OrdenProduccion entity) {
         return new OrdenProduccionResponseDto(
             entity.getId(),
             entity.getCodigo(),

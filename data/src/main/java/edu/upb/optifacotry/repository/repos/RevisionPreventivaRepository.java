@@ -5,9 +5,11 @@ import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -22,6 +24,34 @@ public interface RevisionPreventivaRepository extends JpaRepository<RevisionPrev
             UUID planId, UUID maquinaId, Collection<String> estados);
 
     boolean existsByPlan_Id(UUID planId);
+
+    @Query("""
+            select r from RevisionPreventiva r join fetch r.maquina m
+            where m.linea.id = :lineaId and m.activo = true and r.ventanaConfirmada = true
+              and (r.estado is null or r.estado <> 'COMPLETADA')
+              and (r.inicioIndisponibilidad >= r.finIndisponibilidad
+                or ((r.inicioIndisponibilidad is null or r.inicioIndisponibilidad < :hasta)
+                and (r.finIndisponibilidad is null or r.finIndisponibilidad > :desde)))
+            order by r.inicioIndisponibilidad, r.id
+            """)
+    List<RevisionPreventiva> ventanasParaProgramar(UUID lineaId, Instant desde, Instant hasta);
+
+    @Query("""
+            select (count(r) > 0) from RevisionPreventiva r
+            where r.maquina.id = :maquinaId and r.ventanaConfirmada = true
+              and (r.estado is null or r.estado <> 'COMPLETADA')
+              and exists (
+                  select 1 from OrdenProduccion o
+                  where o.linea.id = :lineaId and o.area.id = :areaId and o.estado in :estadosOrden
+                    and (o.inicioProgramado >= o.finProgramado
+                      or r.inicioIndisponibilidad >= r.finIndisponibilidad
+                      or ((o.finProgramado is null or r.inicioIndisponibilidad is null
+                            or o.finProgramado > r.inicioIndisponibilidad)
+                        and (o.inicioProgramado is null or r.finIndisponibilidad is null
+                            or o.inicioProgramado < r.finIndisponibilidad)))
+              )
+            """)
+    boolean interfiereConOrdenVigente(UUID maquinaId, UUID lineaId, UUID areaId, Collection<String> estadosOrden);
 
     static Specification<RevisionPreventiva> ventanasConfirmadas(Instant desde, Instant hasta) {
         return (raiz, consulta, criterios) -> criterios.and(

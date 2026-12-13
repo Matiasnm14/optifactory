@@ -4,12 +4,8 @@ import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionRes
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Material;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Materiales;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
-import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.MaterialRequeridoRepository;
 import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
-import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
-import edu.upb.optifacotry.service.exception.ConflictException;
-import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -30,42 +26,28 @@ import static edu.upb.optifacotry.repository.dto.response.DisponibilidadPrograma
 @Service
 public class DisponibilidadProgramacionService {
 
-    private final OrdenProduccionRepository ordenes;
-    private final LineaRepository lineas;
+    private final SeleccionProgramacion seleccion;
     private final OperacionProductoRepository operaciones;
     private final MaterialRequeridoRepository materiales;
     private final CoberturaPersonalProgramacion personal;
-    private final PermisosService permisos;
-    private final EntidadesJpa entidades;
 
-    public DisponibilidadProgramacionService(OrdenProduccionRepository ordenes, LineaRepository lineas,
+    public DisponibilidadProgramacionService(SeleccionProgramacion seleccion,
                                              OperacionProductoRepository operaciones, MaterialRequeridoRepository materiales,
-                                             CoberturaPersonalProgramacion personal, PermisosService permisos,
-                                             EntidadesJpa entidades) {
-        this.ordenes = ordenes;
-        this.lineas = lineas;
+                                             CoberturaPersonalProgramacion personal) {
+        this.seleccion = seleccion;
         this.operaciones = operaciones;
         this.materiales = materiales;
         this.personal = personal;
-        this.permisos = permisos;
-        this.entidades = entidades;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public DisponibilidadProgramacionResponseDto consultar(UUID ordenId, UUID lineaId, Instant inicio, Instant fin) {
         var intervalo = new IntervaloConsulta(inicio, fin);
-        var visibles = OrdenProduccionRepository.visibles(permisos.actorActual().areas());
-        var orden = ordenes.findOne(visibles.and((r, q, c) -> c.equal(r.get("id"), ordenId)))
-                .orElseThrow(() -> new ResourceNotFoundException(ordenId));
-        UUID versionId = entidades.id(orden.getVersion());
-        if (versionId == null) {
-            throw new ConflictException("La orden requiere una versión de producto para consultar la programación.");
-        }
-        var linea = lineas.findCompatibleConVersion(entidades.id(orden.getArea()), versionId, lineaId)
-                .orElseThrow(() -> new ConflictException("La línea seleccionada no es compatible con la orden."));
+        var propuesta = seleccion.consultar(ordenId, lineaId);
         return new DisponibilidadProgramacionResponseDto(lineaId, inicio, fin,
-                requerimientoMateriales(versionId, orden.getCantidadObjetivo()), personal.evaluar(orden, linea, intervalo));
+                requerimientoMateriales(propuesta.versionId(), propuesta.orden().getCantidadObjetivo()),
+                personal.evaluar(propuesta.orden(), propuesta.linea(), intervalo));
     }
 
     private Materiales requerimientoMateriales(UUID versionId, BigDecimal objetivo) {
