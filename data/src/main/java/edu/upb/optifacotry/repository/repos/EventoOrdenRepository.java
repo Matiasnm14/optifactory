@@ -21,6 +21,8 @@ public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>,
     @EntityGraph(attributePaths = "responsable")
     Page<EventoOrden> findByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos, Pageable pageable);
 
+    long countByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos);
+
     // El inicio es el primero; la pausa y la reanudación interesan por su ocurrencia más reciente.
     @Query(value = """
             SELECT DISTINCT ON (e.tipo) e.*

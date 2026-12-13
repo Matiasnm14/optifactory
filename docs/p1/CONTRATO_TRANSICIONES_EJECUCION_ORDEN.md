@@ -36,6 +36,10 @@ Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de orige
 
 `GET /api/v1/ordenes-produccion/{id}/ejecucion` devuelve `inicioReal`, `ultimaPausa` (con `ocurridaEn` y `motivo`) y `ultimaReanudacionEn`. Pueden consultarlo Operación y Supervisión de Producción con acceso al área de la orden. Las fechas salen de los eventos registrados por el servidor. Un dato queda en `null` hasta que exista un evento de ejecución con fecha, también para las órdenes históricas sin ese registro.
 
+`GET /api/v1/ordenes-produccion/{id}/ejecucion/historial` devuelve los eventos `INICIAR`, `PAUSAR` y `REANUDAR` con la fecha, el responsable, los estados y el motivo cuando consta. Acepta `page` y `size`, con 20 eventos por página por defecto. Ordena por fecha descendente, coloca las fechas desconocidas al final y desempata por UUID descendente.
+
+Operación y Supervisión de Producción pueden consultar el historial de órdenes de su área. Una orden inexistente o fuera de alcance devuelve `404`. Una orden visible sin eventos devuelve una página vacía. La consulta del historial y el resumen de fechas usan los mismos eventos de ejecución.
+
 ## Casos de aceptación
 
 | Caso | Resultado esperado |
@@ -47,4 +51,4 @@ Cada acción exitosa devuelve `200` con la orden actualizada. Un estado de orige
 | Llegan dos solicitudes para reanudar la misma orden pausada. | Solo una cambia el estado y guarda el evento. |
 | Se intenta guardar un avance nuevo mientras la orden está pausada y se vuelve a enviar un reporte existente. | El alta nueva se rechaza. El reintento válido devuelve el reporte existente. |
 
-La #142 implementa las transiciones y sus eventos. La #143 cubre la consulta de fechas y motivos y la #145 cubre el historial completo de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)
+La #142 implementa las transiciones y sus eventos. La #143 cubre la consulta de fechas y motivos y la #145 cubre el historial paginado de ejecución de la orden. [Tarea #143](https://github.com/Matiasnm14/optifactory/issues/143) · [Tarea #145](https://github.com/Matiasnm14/optifactory/issues/145)

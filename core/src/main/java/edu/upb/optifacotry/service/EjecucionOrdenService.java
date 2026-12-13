@@ -17,11 +17,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION')")
 public class EjecucionOrdenService {
+    static final List<String> TIPOS_EVENTO = Arrays.stream(Accion.values()).map(Accion::name).toList();
+
     private final OrdenProduccionRepository ordenes;
     private final EventoOrdenRepository eventos;
     private final SuspensionActividadRepository suspensiones;

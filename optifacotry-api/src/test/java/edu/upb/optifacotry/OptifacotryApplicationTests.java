@@ -4745,8 +4745,14 @@ class OptifacotryApplicationTests {
 		UUID ordenId = UUID.fromString(orden);
 		jdbc.update("UPDATE ordenes_produccion SET inicio_programado = '2000-01-01T12:00:00Z' WHERE id = ?", ordenId);
 		var operador = usuarioDeArea("operador-fechas-ejecucion", areaPruebas, "OPERACION");
+		var relevo = usuarioDeArea("relevo-historial-ejecucion", areaPruebas, "OPERACION");
 		var supervisor = usuarioDeArea("supervisor-fechas-ejecucion", areaPruebas, "SUPERVISION_PRODUCCION");
 		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		String historial = ruta + "/historial";
+		jdbc.update("INSERT INTO eventos_orden (id, orden_id, tipo, ocurrido_en) VALUES (?, ?, 'PROGRAMACION_CONFIRMADA', now())",
+				UUID.randomUUID(), ordenId);
+		mvc.perform(get(historial, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.size").value(20)).andExpect(jsonPath("$.page.totalElements").value(0));
 		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()))
@@ -4754,6 +4760,7 @@ class OptifacotryApplicationTests {
 
 		var antesDelInicio = Instant.now().truncatedTo(ChronoUnit.MICROS);
 		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
 		var iniciada = deserializar(mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk()));
 		var inicioReal = Instant.parse(iniciada.path("inicioReal").asText());
 		assertThat(inicioReal).isBetween(antesDelInicio, Instant.now());
@@ -4769,9 +4776,9 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Cambio de turno"))
 				.andExpect(jsonPath("$.ultimaReanudacionEn").value(org.hamcrest.Matchers.nullValue())));
 		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
-		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\" Ajuste de formato \"}", operador)
+		enviarAlta("ordenes-produccion/" + orden + "/pausar", "{\"motivo\":\" Ajuste de formato \"}", relevo)
 				.andExpect(status().isOk());
-		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", relevo).andExpect(status().isOk());
 
 		var fechas = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Ajuste de formato")));
@@ -4780,6 +4787,75 @@ class OptifacotryApplicationTests {
 		assertThat(Instant.parse(fechas.path("inicioReal").asText())).isEqualTo(inicioReal);
 		assertThat(ultimaPausa).isAfter(Instant.parse(primeraPausa.path("ultimaPausa").path("ocurridaEn").asText()));
 		assertThat(ultimaReanudacion).isAfter(ultimaPausa);
+
+		var pagina = deserializar(mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.size").value(20)).andExpect(jsonPath("$.page.totalElements").value(5)));
+		var eventos = StreamSupport.stream(pagina.path("content").spliterator(), false).toList();
+		assertThat(eventos).extracting(e -> e.path("tipo").asText())
+				.containsExactly("REANUDAR", "PAUSAR", "REANUDAR", "PAUSAR", "INICIAR");
+		assertThat(eventos.get(0).path("estadoAnterior").asText()).isEqualTo("PAUSADA");
+		assertThat(eventos.get(0).path("estadoNuevo").asText()).isEqualTo("EN_PRODUCCION");
+		assertThat(eventos).extracting(e -> e.path("responsableNombre").asText()).containsExactly(
+				"relevo-historial-ejecucion", "relevo-historial-ejecucion",
+				"operador-fechas-ejecucion", "operador-fechas-ejecucion", "operador-fechas-ejecucion");
+		assertThat(eventos.get(0).path("ocurridoEn")).isEqualTo(fechas.path("ultimaReanudacionEn"));
+		assertThat(eventos.get(1).path("ocurridoEn")).isEqualTo(fechas.path("ultimaPausa").path("ocurridaEn"));
+		assertThat(eventos.get(1).path("motivo")).isEqualTo(fechas.path("ultimaPausa").path("motivo"));
+		assertThat(eventos.get(4).path("ocurridoEn")).isEqualTo(fechas.path("inicioReal"));
+		for (int numero = 0; numero < 3; numero++) {
+			var parcial = deserializar(mvc.perform(get(historial, orden).with(operador).param("size", "2")
+							.param("page", Integer.toString(numero)).param("sort", "ocurridoEn,asc")).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.number").value(numero)).andExpect(jsonPath("$.page.totalElements").value(5))
+					.andExpect(jsonPath("$.page.totalPages").value(3)));
+			assertThat(StreamSupport.stream(parcial.path("content").spliterator(), false).toList())
+					.containsExactlyElementsOf(eventos.subList(numero * 2, Math.min(numero * 2 + 2, eventos.size())));
+		}
+		mvc.perform(get(historial, orden).with(supervisor).param("size", "2").param("page", "2147483647"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+				.andExpect(jsonPath("$.page.totalElements").value(5));
+	}
+
+	@Test
+	void historialEjecucionUsaElAreaDeLaOrdenYConservaLosDatosHistoricosDesconocidos() throws Exception {
+		String linea = altaLineaPersonal("Línea para historial de ejecución");
+		String orden = guardarOrdenProgramada(linea);
+		String otraOrden = guardarOrdenProgramada(linea);
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", UUID.fromString(orden));
+		UUID eventoSinFecha = UUID.randomUUID();
+		UUID primeraPausa = UUID.fromString("00000000-0000-4000-8000-000000000145");
+		UUID segundaPausa = UUID.fromString("00000000-0000-4000-8000-000000000146");
+		String insertar = """
+				INSERT INTO eventos_orden (id, orden_id, tipo, motivo, ocurrido_en)
+				VALUES (?, ?, ?, ?, ?)
+				""";
+		var fecha = Timestamp.from(Instant.parse("2026-12-13T12:00:00Z"));
+		jdbc.update(insertar, eventoSinFecha, UUID.fromString(orden), "INICIAR", null, null);
+		jdbc.update(insertar, primeraPausa, UUID.fromString(orden), "PAUSAR", "Primera pausa", fecha);
+		jdbc.update(insertar, segundaPausa, UUID.fromString(orden), "PAUSAR", "Segunda pausa", fecha);
+
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		String historial = ruta + "/historial";
+		var supervisor = usuarioDeArea("supervisor-historial-ejecucion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("ajeno-historial-ejecucion", altaArea("Área ajena de historial"), "OPERACION");
+		var inventario = usuarioDeArea("inventario-historial-ejecucion", areaPruebas, "INVENTARIO");
+		mvc.perform(get(historial, orden).accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+		mvc.perform(get(historial, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(historial, UUID.randomUUID()).with(supervisor)).andExpect(status().isNotFound());
+		mvc.perform(get(historial, orden).with(inventario)).andExpect(status().isForbidden());
+		mvc.perform(get(historial, otraOrden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content").isEmpty()).andExpect(jsonPath("$.page.totalElements").value(0));
+		var eventos = deserializar(mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(3))
+				.andExpect(jsonPath("$.content[0].id").value(segundaPausa.toString()))
+				.andExpect(jsonPath("$.content[1].id").value(primeraPausa.toString()))
+				.andExpect(jsonPath("$.content[2].id").value(eventoSinFecha.toString()))
+				.andExpect(jsonPath("$.content[2].ocurridoEn").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.content[2].responsableId").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.content[2].motivo").value(org.hamcrest.Matchers.nullValue())));
+		var fechas = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue())));
+		assertThat(fechas.path("ultimaPausa").path("motivo")).isEqualTo(eventos.path("content").get(0).path("motivo"));
+		assertThat(fechas.path("ultimaPausa").path("ocurridaEn")).isEqualTo(eventos.path("content").get(0).path("ocurridoEn"));
 	}
 
 	@Test

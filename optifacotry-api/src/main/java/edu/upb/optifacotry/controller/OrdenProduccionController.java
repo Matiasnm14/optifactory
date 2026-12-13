@@ -127,6 +127,12 @@ public class OrdenProduccionController {
         return eventos.fechasEjecucion(id);
     }
 
+    @GetMapping("/{id}/ejecucion/historial")
+    public PagedModel<EventoOrdenResponseDto> historialEjecucion(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(eventos.historialEjecucion(id, pageable));
+    }
+
     @GetMapping("/programacion/zona-horaria")
     public Map<String, String> zonaHorariaProgramacion() {
         return Map.of("zonaHoraria", programacion.zonaHoraria());

@@ -10,13 +10,16 @@ import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -56,10 +59,24 @@ public class EventoOrdenService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public Page<EventoOrdenResponseDto> historialProgramacion(UUID ordenId, Pageable pageable) {
-        verificarOrdenVisible(ordenId);
-        var ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+        return historial(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, pageable,
                 Sort.by(Sort.Direction.DESC, "ocurridoEn", "id"));
-        return repository.findByOrden_IdAndTipoIn(ordenId, ProgramacionOrdenService.TIPOS_EVENTO, ordenado)
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<EventoOrdenResponseDto> historialEjecucion(UUID ordenId, Pageable pageable) {
+        return historial(ordenId, EjecucionOrdenService.TIPOS_EVENTO, pageable,
+                Sort.by(Sort.Order.desc("ocurridoEn").nullsLast(), Sort.Order.desc("id")));
+    }
+
+    private Page<EventoOrdenResponseDto> historial(UUID ordenId, List<String> tipos, Pageable pageable, Sort orden) {
+        verificarOrdenVisible(ordenId);
+        var paginacion = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), orden);
+        if (paginacion.getOffset() > Integer.MAX_VALUE) {
+            return new PageImpl<>(List.of(), paginacion, repository.countByOrden_IdAndTipoIn(ordenId, tipos));
+        }
+        return repository.findByOrden_IdAndTipoIn(ordenId, tipos, paginacion)
                 .map(evento -> toResponse(evento, evento.getResponsable() == null
                         ? null : evento.getResponsable().getNombre()));
     }
