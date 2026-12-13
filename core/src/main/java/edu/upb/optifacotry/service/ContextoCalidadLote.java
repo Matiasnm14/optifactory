@@ -61,6 +61,12 @@ class ContextoCalidadLote {
         return entidades.bloquear(Articulo.class, articuloId);
     }
 
+    static void exigirArticuloActivo(Articulo articulo) {
+        if (!Boolean.TRUE.equals(articulo.getActivo())) {
+            throw new ConflictException("El artículo debe estar activo.");
+        }
+    }
+
     void protegerOrigenAlDarDeAltaHistorial(Lote lote) {
         // El alta comparte el bloqueo del lote y de su operación de origen con sus ediciones.
         entidades.refrescarParaLectura(lote);

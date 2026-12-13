@@ -5645,7 +5645,7 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
-	void conservaLasDecisionesHistoricasConYSinTipoAlMigrarDeV28AV31() {
+	void actualizaMainDesdeV34YConservaLasDecisionesHistoricasDeV28() {
 		String esquema = "disposicion_calidad_test";
 		var migraciones = Flyway.configure().dataSource(dataSource).schemas(esquema).defaultSchema(esquema)
 				.locations("classpath:db/migration");
@@ -5664,17 +5664,13 @@ class OptifacotryApplicationTests {
 				INSERT INTO disposicion_calidad_test.disposiciones_lote (id, bloqueo_id, cantidad, justificacion)
 				VALUES (?, ?, 30, 'Tipo sin registrar antes de migrar')
 				""", decisionSinTipo, bloqueoSinTipo);
-		migraciones.target(MigrationVersion.fromVersion("29")).load().migrate();
-		assertThat(jdbc.queryForObject("""
-				SELECT pendiente_ejecucion = 10 AND pendiente = 0 AND vigente = 10
-				FROM disposicion_calidad_test.saldos_bloqueo_lote WHERE id = ?
-				""", Boolean.class, bloqueo)).isTrue();
-		migraciones.target(MigrationVersion.fromVersion("30")).load().migrate();
-		assertThat(jdbc.queryForObject("""
-				SELECT pendiente_conciliacion = 0 AND pendiente = 0 AND vigente = 30
-				FROM disposicion_calidad_test.saldos_bloqueo_lote WHERE id = ?
-				""", Boolean.class, bloqueoSinTipo)).isTrue();
-		migraciones.target(MigrationVersion.LATEST).load().migrate();
+		migraciones.target(MigrationVersion.fromVersion("34")).load().migrate();
+		var calidad = migraciones.target(MigrationVersion.fromVersion("37")).load();
+		assertThat(calidad.info().current().getVersion()).isEqualTo(MigrationVersion.fromVersion("34"));
+		assertThat(calidad.info().pending()).extracting(m -> m.getVersion().getVersion())
+				.containsExactly("35", "36", "37");
+		assertThat(calidad.migrate().migrationsExecuted).isEqualTo(3);
+		calidad.validate();
 		assertThat(jdbc.queryForObject("""
 				SELECT b.pendiente_conciliacion = 10 AND b.pendiente_ejecucion = 0 AND b.pendiente = 0 AND b.vigente = 10
 				    AND d.decision = 'DESCARTE' AND d.justificacion = 'Antes de la migración' AND d.movimiento_id IS NULL
@@ -5807,6 +5803,36 @@ class OptifacotryApplicationTests {
 		var concedida = altaComo("disposiciones-lote", autorizacion, caso.calidad());
 		jdbc.update("UPDATE ordenes_produccion SET estado = 'CERRADA' WHERE id = ?", caso.orden());
 		assertThat(altaComo("disposiciones-lote", autorizacion, caso.calidad())).isEqualTo(concedida);
+	}
+
+	@Test
+	void unArticuloInactivoNoAdmiteUnaAutorizacionNuevaDeReproceso() throws Exception {
+		var caso = prepararCalidadLote("reproceso-articulo-inactivo", false);
+		String bloqueo = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 30, UUID.randomUUID(), "\"RESERVA\""),
+				caso.calidad()).path("id").asText();
+		String articulo = """
+				{"codigo":"%s","nombre":"Material de reproceso","categoria":"INSUMO","unidad":"ud",
+				 "requiereLote":true,"activo":%s}
+				""";
+		String rutaArticulo = "/api/v1/articulos/{id}";
+		mvc.perform(put(rutaArticulo, caso.articulo()).with(caso.inventario()).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articulo.formatted(caso.articulo(), false)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(false));
+		String autorizacion = agregarCampo(datosDisposicionCalidad(bloqueo, "REPROCESO", 10),
+				"operacionOrdenId", caso.operacion().toString());
+		enviarAlta("disposiciones-lote", autorizacion, caso.calidad()).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("artículo debe estar activo")));
+		mvc.perform(get("/api/v1/bloqueos-lote/{id}", bloqueo).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendienteDecision").value(30)).andExpect(jsonPath("$.asignadaReproceso").value(0));
+		mvc.perform(get("/api/v1/disposiciones-lote").param("bloqueoId", bloqueo).with(caso.calidad()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+
+		mvc.perform(put(rutaArticulo, caso.articulo()).with(caso.inventario()).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(articulo.formatted(caso.articulo(), true)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.activo").value(true));
+		String reproceso = altaComo("disposiciones-lote", autorizacion, caso.calidad()).path("id").asText();
+		enviarAlta("movimientos-inventario", agregarCampo(salidaCalidad(caso, 10), "reprocesoId", reproceso),
+				caso.inventario()).andExpect(status().isCreated());
 	}
 
 	@Test

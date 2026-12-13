@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto.Ajuste;
 import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto.Estado;
 import edu.upb.optifacotry.repository.dto.response.DisposicionLoteResponseDto.TipoAjuste;
+import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.BloqueoLote;
 import edu.upb.optifacotry.repository.entity.DecisionLote;
 import edu.upb.optifacotry.repository.entity.DisposicionLote;
@@ -91,7 +92,7 @@ public class DisposicionLoteService {
     public DisposicionLoteResponseDto create(DisposicionLoteRequestDto request) {
         var actor = permisos.actorActual();
         var bloqueo = contexto.bloqueoVisible(request.bloqueoId(), actor.areas());
-        contexto.bloquearArticulo(bloqueo.getLote());
+        var articulo = contexto.bloquearArticulo(bloqueo.getLote());
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
@@ -107,7 +108,7 @@ public class DisposicionLoteService {
         disposicion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         disposicion.setDecididaEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
         disposicion.setClaveOperacion(request.claveOperacion());
-        verificarTransicion(disposicion, request);
+        verificarTransicion(disposicion, request, articulo);
 
         return toResponse(repository.saveAndFlush(disposicion));
     }
@@ -255,7 +256,7 @@ public class DisposicionLoteService {
                 && !DecisionLote.LIBERACION.name().equals(decisionHistorica(d));
     }
 
-    private void verificarTransicion(DisposicionLote disposicion, DisposicionLoteRequestDto request) {
+    private void verificarTransicion(DisposicionLote disposicion, DisposicionLoteRequestDto request, Articulo articulo) {
         var bloqueo = disposicion.getBloqueo();
         boolean requiereStock = request.decision().requiereSalida() || request.decision() == DecisionLote.REPROCESO;
         if (requiereStock && bloqueo.getAlmacen() == null) {
@@ -270,8 +271,9 @@ public class DisposicionLoteService {
             if (!Objects.equals(contexto.area(bloqueo.getLote()), contexto.area(operacion))) {
                 throw new ResourceNotFoundException(request.operacionOrdenId());
             }
+            ContextoCalidadLote.exigirArticuloActivo(articulo);
             contexto.exigirOrdenEnProduccion(operacion);
-            movimientos.exigirMaterialRequerido(operacion, entidades.id(bloqueo.getLote().getArticulo()));
+            movimientos.exigirMaterialRequerido(operacion, articulo.getId());
             disposicion.setOperacionOrden(operacion);
         } else if (request.operacionOrdenId() != null) {
             throw new InvalidRequestException("La operación de orden solo se indica para autorizar el reproceso.");
