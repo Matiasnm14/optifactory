@@ -9,6 +9,8 @@ import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.repository.entity.DetalleRecepcion;
 import edu.upb.optifacotry.repository.entity.Lote;
+import edu.upb.optifacotry.repository.entity.Recepcion;
+import java.util.Objects;
 import edu.upb.optifacotry.repository.entity.Proveedor;
 import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
@@ -67,13 +69,30 @@ public class DetalleRecepcionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
     @Transactional
     public DetalleRecepcionResponseDto create(DetalleRecepcionRequestDto request) {
-        if (request.recepcionId() == null || request.articuloId() == null) {
-            throw new InvalidRequestException("El detalle requiere recepción y artículo.");
+        if (request.recepcionId() == null || request.articuloId() == null || request.claveOperacion() == null) {
+            throw new InvalidRequestException("El detalle requiere recepción, artículo y clave de operación.");
         }
         validarCantidad(request.cantidad());
-        var recepcion = recepciones.buscar(request.recepcionId());
+        recepciones.buscar(request.recepcionId());
+        var recepcion = entidades.bloquear(Recepcion.class, request.recepcionId());
         var referenciaLinea = RecepcionService.texto(request.referenciaLineaCompra());
         var esperada = request.cantidadEsperada();
+        var condicion = RecepcionService.texto(request.condicion());
+        var observaciones = RecepcionService.texto(request.observaciones());
+        var anterior = repository.findByRecepcion_IdAndClaveOperacion(recepcion.getId(), request.claveOperacion());
+        if (anterior.isPresent()) {
+            var detalle = anterior.get();
+            if (!request.articuloId().equals(entidades.id(detalle.getArticulo()))
+                    || !Objects.equals(request.loteId(), entidades.id(detalle.getLote()))
+                    || request.cantidad().compareTo(detalle.getCantidad()) != 0
+                    || !mismaCantidad(esperada, detalle.getCantidadEsperada())
+                    || !Objects.equals(referenciaLinea, detalle.getReferenciaLineaCompra())
+                    || !Objects.equals(condicion, detalle.getCondicion())
+                    || !Objects.equals(observaciones, detalle.getObservaciones())) {
+                throw new ConflictException("La clave de operación ya está en uso para otro detalle de esta recepción.");
+            }
+            return respuesta(detalle);
+        }
         boolean compra = recepcion.getReferenciaCompra() != null;
         if (compra != (referenciaLinea != null) || compra != (esperada != null)) {
             throw new InvalidRequestException("Una compra requiere referencia de línea y cantidad esperada en cada detalle.");
@@ -88,15 +107,14 @@ public class DetalleRecepcionService {
             throw new InvalidRequestException("Indique lote cuando el artículo lo requiera.");
         }
         var lote = request.loteId() == null ? null : entidades.bloquear(Lote.class, request.loteId());
+        verificarAreaLote(lote, recepcion);
         if (lote != null && (!articulo.getId().equals(entidades.id(lote.getArticulo()))
                 || lote.getOperacionOrigen() != null)) {
             throw new InvalidRequestException("Indique un lote de proveedor correspondiente al artículo.");
         }
-        var condicion = RecepcionService.texto(request.condicion());
         if (!"CONFORME".equals(condicion) && !"DANADO".equals(condicion) && !"PENDIENTE_INSPECCION".equals(condicion)) {
             throw new InvalidRequestException("Indique CONFORME, DANADO o PENDIENTE_INSPECCION.");
         }
-        var observaciones = RecepcionService.texto(request.observaciones());
         if (!"CONFORME".equals(condicion) && observaciones == null) {
             throw new InvalidRequestException("Describa el daño o el motivo de inspección.");
         }
@@ -112,6 +130,7 @@ public class DetalleRecepcionService {
         }
         var detalle = new DetalleRecepcion();
         detalle.setRecepcion(recepcion);
+        detalle.setClaveOperacion(request.claveOperacion());
         detalle.setArticulo(articulo);
         detalle.setLote(lote);
         detalle.setCantidad(request.cantidad());
@@ -144,6 +163,7 @@ public class DetalleRecepcionService {
         var almacen = entidades.bloquear(Almacen.class, almacenId);
         UUID loteId = entidades.id(detalle.getLote());
         var lote = loteId == null ? null : entidades.bloquear(Lote.class, loteId);
+        verificarAreaLote(lote, detalle.getRecepcion());
         if (!Boolean.TRUE.equals(articulo.getActivo()) || !Boolean.TRUE.equals(almacen.getActivo())) {
             throw new ConflictException("El artículo y el almacén deben estar activos.");
         }
@@ -163,6 +183,16 @@ public class DetalleRecepcionService {
         movimiento.setRegistradoEn(java.time.Instant.now());
         movimiento.setClaveOperacion(UUID.randomUUID());
         return movimientos.saveAndFlush(movimiento).getId();
+    }
+
+    private void verificarAreaLote(Lote lote, Recepcion recepcion) {
+        if (lote != null && !Objects.equals(entidades.id(recepcion.getArea()), entidades.id(lote.getArea()))) {
+            throw new ResourceNotFoundException(lote.getId());
+        }
+    }
+
+    private static boolean mismaCantidad(BigDecimal primera, BigDecimal segunda) {
+        return primera == null ? segunda == null : segunda != null && primera.compareTo(segunda) == 0;
     }
 
     private static void validarCantidad(BigDecimal cantidad) {

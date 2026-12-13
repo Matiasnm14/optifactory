@@ -11,6 +11,7 @@ public record DetalleRecepcionRequestDto(
     BigDecimal cantidadEsperada,
     String referenciaLineaCompra,
     String condicion,
-    String observaciones
+    String observaciones,
+    UUID claveOperacion
 ) {
 }

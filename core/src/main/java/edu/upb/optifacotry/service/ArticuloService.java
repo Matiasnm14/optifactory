@@ -4,6 +4,7 @@ import edu.upb.optifacotry.repository.dto.request.ArticuloRequestDto;
 import edu.upb.optifacotry.repository.dto.response.ArticuloResponseDto;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.repos.ArticuloRepository;
+import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
 import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -23,13 +24,16 @@ public class ArticuloService {
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
     private final MovimientoInventarioRepository movimientos;
+    private final DetalleRecepcionRepository detallesRecepcion;
 
     public ArticuloService(ArticuloRepository repository, EntidadesJpa entidades,
-                           AuditoriaCambioService auditoria, MovimientoInventarioRepository movimientos) {
+                           AuditoriaCambioService auditoria, MovimientoInventarioRepository movimientos,
+                           DetalleRecepcionRepository detallesRecepcion) {
         this.repository = repository;
         this.entidades = entidades;
         this.auditoria = auditoria;
         this.movimientos = movimientos;
+        this.detallesRecepcion = detallesRecepcion;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD', 'SUPERVISION_PRODUCCION')")
@@ -70,8 +74,8 @@ public class ArticuloService {
         boolean cambiaUnidad = !Objects.equals(entidad.getUnidad(), request.unidad());
         boolean cambiaLote = request.requiereLote() != null
                 && Boolean.TRUE.equals(entidad.getRequiereLote()) != request.requiereLote();
-        if ((cambiaUnidad || cambiaLote) && movimientos.existsByArticulo_Id(id)) {
-            throw new ConflictException("No se puede cambiar la unidad o el uso de lotes de un artículo con movimientos registrados.");
+        if ((cambiaUnidad || cambiaLote) && (movimientos.existsByArticulo_Id(id) || detallesRecepcion.existsByArticulo_Id(id))) {
+            throw new ConflictException("No se puede cambiar la unidad o el uso de lotes de un artículo con recepciones o movimientos registrados.");
         }
         var anterior = toResponse(entidad);
         applyRequest(request, entidad);

@@ -42,7 +42,10 @@ public interface MovimientoInventarioRepository extends JpaRepository<Movimiento
                     AmbitoConsulta.area(LoteRepository.areaDe(lote, criterios), areas),
                     AmbitoConsulta.area(ordenOperacionOrden.join("area", JoinType.LEFT).get("id"), areas),
                     AmbitoConsulta.area(ordenOperacionOrdenMovimientoOrigen.join("area", JoinType.LEFT).get("id"), areas)));
+            var detalleRecepcion = raiz.join("detalleRecepcion", JoinType.LEFT);
+            var recepcion = detalleRecepcion.join("recepcion", JoinType.LEFT);
             return criterios.and(ambitoProduccion,
+                    criterios.or(detalleRecepcion.get("id").isNull(), recepcion.get("area").get("id").in(areas)),
                     criterios.or(intervencion.get("id").isNull(), IntervencionRepository.visiblesDesde(intervencion, areas, criterios)),
                     criterios.or(intervencionOrigen.get("id").isNull(),
                             IntervencionRepository.visiblesDesde(intervencionOrigen, areas, criterios)));
