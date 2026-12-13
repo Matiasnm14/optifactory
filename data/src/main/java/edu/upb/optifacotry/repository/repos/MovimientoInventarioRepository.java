@@ -15,7 +15,7 @@ import java.util.UUID;
 
 public interface MovimientoInventarioRepository extends JpaRepository<MovimientoInventario, UUID>,
         JpaSpecificationExecutor<MovimientoInventario> {
-    java.util.Optional<MovimientoInventario> findByDetalleRecepcion_Id(UUID detalleId);
+    java.util.List<MovimientoInventario> findTop2ByDetalleRecepcion_IdOrderByIdAsc(UUID detalleId);
 
     Optional<MovimientoInventario> findByClaveOperacion(UUID claveOperacion);
     boolean existsByArticulo_Id(UUID articuloId);

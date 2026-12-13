@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import tools.jackson.databind.JsonNode;
 
 import java.util.UUID;
 
@@ -49,7 +50,7 @@ public class RecepcionController {
         return service.asignarAreaHistorica(id, datos.areaId(), datos.justificacion());
     }
 
-    public record AreaHistorica(UUID areaId, String justificacion) {}
+    public record AreaHistorica(UUID areaId, JsonNode justificacion) {}
 
     @GetMapping("/{id}")
     public RecepcionResponseDto findById(@PathVariable UUID id) {

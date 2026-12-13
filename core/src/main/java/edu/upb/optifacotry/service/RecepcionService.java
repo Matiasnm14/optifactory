@@ -17,13 +17,17 @@ import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -35,10 +39,13 @@ public class RecepcionService {
     private final DetalleRecepcionRepository detalles;
     private final AuditoriaCambioService auditoria;
     private final JsonMapper json;
+    private final ContextoCalidadLote contextoCalidad;
+    private final JdbcTemplate jdbc;
 
     public RecepcionService(RecepcionRepository repository, PermisosService permisos, EntidadesJpa entidades,
                             AreaRepository areas, DetalleRecepcionRepository detalles,
-                            AuditoriaCambioService auditoria, JsonMapper json) {
+                            AuditoriaCambioService auditoria, JsonMapper json, ContextoCalidadLote contextoCalidad,
+                            JdbcTemplate jdbc) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
@@ -46,6 +53,8 @@ public class RecepcionService {
         this.detalles = detalles;
         this.auditoria = auditoria;
         this.json = json;
+        this.contextoCalidad = contextoCalidad;
+        this.jdbc = jdbc;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -63,11 +72,21 @@ public class RecepcionService {
         return respuesta(buscar(id));
     }
 
-    Recepcion buscar(UUID id) {
+    private Recepcion buscar(UUID id) {
         var areas = permisos.actorActual().areas();
         Specification<Recepcion> visible = (r, q, c) -> areas.isEmpty() ? c.disjunction()
                 : c.and(c.equal(r.get("id"), id), r.get("area").get("id").in(areas));
         return repository.findOne(visible).orElseThrow(() -> new ResourceNotFoundException(id));
+    }
+
+    Recepcion bloquearVisible(UUID id) {
+        var recepcion = entidades.bloquear(Recepcion.class, id);
+        entidades.refrescar(recepcion);
+        UUID area = entidades.id(recepcion.getArea());
+        if (area == null || !permisos.actorActual().areas().contains(area)) {
+            throw new ResourceNotFoundException(id);
+        }
+        return recepcion;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
@@ -83,7 +102,7 @@ public class RecepcionService {
         var recepcion = new Recepcion();
         recepcion.setProveedor(proveedor);
         recepcion.setArea(entidades.referencia(Area.class, request.areaId()));
-        recepcion.setReferenciaCompra(texto(request.referenciaCompra()));
+        recepcion.setReferenciaCompra(referencia(request.referenciaCompra(), "referencia de compra"));
         recepcion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         recepcion.setRecibidaEn(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         return respuesta(repository.saveAndFlush(recepcion));
@@ -97,29 +116,50 @@ public class RecepcionService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('ADMIN')")
     @Transactional
-    public RecepcionResponseDto asignarAreaHistorica(UUID id, UUID areaId, String justificacion) {
+    public RecepcionResponseDto asignarAreaHistorica(UUID id, UUID areaId, JsonNode justificacion) {
         var actor = permisos.actorActualParaEscritura();
         if (!actor.roles().contains("ADMIN")) {
             throw new ForbiddenOperationException("Se requiere el rol de Administración vigente.");
         }
         if (areaId == null) throw new InvalidRequestException("Indique el área histórica de la recepción.");
-        String motivo = TextoVisible.exigir(texto(justificacion), "justificación");
+        if (justificacion == null || !justificacion.isString()) {
+            throw new InvalidRequestException("La justificación debe ser texto.");
+        }
+        String motivo = TextoVisible.exigir(texto(justificacion.asString()), "justificación");
         var recepcion = entidades.bloquear(Recepcion.class, id);
         UUID areaActual = entidades.id(recepcion.getArea());
-        if (areaId.equals(areaActual)) return respuesta(recepcion);
-        if (areaActual != null) throw new ConflictException("La recepción ya tiene un área asignada.");
         if (!areas.existsById(areaId)) throw new ResourceNotFoundException(areaId);
-        detalles.lotesDeRecepcion(id).forEach(loteId -> entidades.bloquear(Lote.class, loteId));
-        if (detalles.existeLoteConOtraArea(id, areaId)) {
-            throw new ConflictException("El área indicada contradice el ámbito de un lote de la recepción.");
+        if (detalles.existenIntervencionesHistoricas(id)) {
+            throw new ConflictException("La recepción incluye un movimiento asociado a una intervención que requiere revisión.");
+        }
+        var areasDocumentadas = new HashSet<>(detalles.areasDeOperacionesHistoricas(id));
+        detalles.lotesDeRecepcion(id).stream()
+                .map(loteId -> contextoCalidad.area(entidades.bloquear(Lote.class, loteId)))
+                .filter(Objects::nonNull).forEach(areasDocumentadas::add);
+        if (areasDocumentadas.stream().anyMatch(documentada -> !areaId.equals(documentada))) {
+            throw new ConflictException("El área indicada contradice el ámbito de los lotes o movimientos registrados.");
+        }
+        if (areaId.equals(areaActual)) return respuesta(recepcion);
+        if (areaActual != null && areasDocumentadas.isEmpty()) {
+            throw new ConflictException("Para corregir un área ya asignada se necesita evidencia de un área distinta.");
+        }
+        if (areaActual != null && detalles.existsByRecepcion_IdAndClaveOperacionIsNotNull(id)) {
+            throw new ConflictException("El área de una recepción con detalles nuevos queda fija.");
         }
         var anterior = respuesta(recepcion);
         recepcion.setArea(entidades.referencia(Area.class, areaId));
         var resultado = respuesta(recepcion);
-        auditoria.agregarAuditoria("recepciones", id, "ASIGNAR_AREA_HISTORICA",
+        String accion = areaActual == null ? "ASIGNAR_AREA_HISTORICA" : "RECTIFICAR_AREA_HISTORICA";
+        auditoria.agregarAuditoria("recepciones", id, accion,
                 json.valueToTree(anterior), json.valueToTree(resultado), motivo,
                 entidades.referencia(Usuario.class, actor.usuarioId()));
         return resultado;
+    }
+
+    String referencia(String valor, String campo) {
+        String limpia = texto(valor);
+        return limpia == null ? null : TextoVisible.exigir(jdbc.queryForObject(
+                "SELECT clave_referencia_recepcion(?)", String.class, limpia), campo);
     }
 
     static String texto(String valor) {

@@ -74,9 +74,8 @@ public class DetalleRecepcionService {
             throw new InvalidRequestException("El detalle requiere recepción, artículo y clave de operación.");
         }
         validarCantidad(request.cantidad());
-        recepciones.buscar(request.recepcionId());
-        var recepcion = entidades.bloquear(Recepcion.class, request.recepcionId());
-        var referenciaLinea = RecepcionService.texto(request.referenciaLineaCompra());
+        var recepcion = recepciones.bloquearVisible(request.recepcionId());
+        var referenciaLinea = recepciones.referencia(request.referenciaLineaCompra(), "referencia de línea de compra");
         var esperada = request.cantidadEsperada();
         var condicion = RecepcionService.texto(request.condicion());
         var observaciones = RecepcionService.texto(request.observaciones());
@@ -87,7 +86,7 @@ public class DetalleRecepcionService {
                     || !Objects.equals(request.loteId(), entidades.id(detalle.getLote()))
                     || request.cantidad().compareTo(detalle.getCantidad()) != 0
                     || !mismaCantidad(esperada, detalle.getCantidadEsperada())
-                    || !Objects.equals(referenciaLinea, detalle.getReferenciaLineaCompra())
+                    || !Objects.equals(referenciaLinea, recepciones.referencia(detalle.getReferenciaLineaCompra(), "referencia de línea de compra"))
                     || !Objects.equals(condicion, detalle.getCondicion())
                     || !Objects.equals(observaciones, detalle.getObservaciones())) {
                 throw new ConflictException("La clave de operación ya está en uso para otro detalle de esta recepción.");
@@ -147,11 +146,18 @@ public class DetalleRecepcionService {
     @Transactional
     public UUID contabilizar(UUID detalleId, UUID almacenId) {
         if (almacenId == null) throw new InvalidRequestException("Indique el almacén de entrada.");
-        buscar(detalleId);
+        var visible = buscar(detalleId);
+        recepciones.bloquearVisible(entidades.id(visible.getRecepcion()));
         var detalle = entidades.bloquear(DetalleRecepcion.class, detalleId);
-        var previa = movimientos.findByDetalleRecepcion_Id(detalleId);
-        if (previa.isPresent()) {
-            var movimiento = previa.get();
+        var entradas = movimientos.findTop2ByDetalleRecepcion_IdOrderByIdAsc(detalleId);
+        if (entradas.size() > 1) {
+            throw new ConflictException("El detalle histórico ya tiene varias contabilizaciones. Consulte su historial.");
+        }
+        if (!entradas.isEmpty()) {
+            var movimiento = entradas.getFirst();
+            if (!"ENTRADA".equals(movimiento.getTipo())) {
+                throw new ConflictException("El detalle histórico está vinculado a otro tipo de movimiento.");
+            }
             if (!almacenId.equals(entidades.id(movimiento.getAlmacen()))) {
                 throw new ConflictException("El detalle ya se contabilizó en otro almacén.");
             }
@@ -181,6 +187,7 @@ public class DetalleRecepcionService {
         movimiento.setLote(lote);
         movimiento.setCantidad(detalle.getCantidad());
         movimiento.setDetalleRecepcion(detalle);
+        movimiento.setContabilizacionRecepcion(true);
         movimiento.setResponsable(entidades.referencia(Usuario.class, permisos.actorActual().usuarioId()));
         movimiento.setRegistradoEn(java.time.Instant.now());
         movimiento.setClaveOperacion(UUID.randomUUID());
@@ -205,7 +212,7 @@ public class DetalleRecepcionService {
     }
 
     private List<DetalleRecepcion> entregasDeCompra(Recepcion recepcion, String linea) {
-        return repository.findByRecepcion_Area_IdAndRecepcion_Proveedor_IdAndRecepcion_ReferenciaCompraAndReferenciaLineaCompra(
+        return repository.entregasDeCompra(
                 entidades.id(recepcion.getArea()), entidades.id(recepcion.getProveedor()), recepcion.getReferenciaCompra(), linea);
     }
 
