@@ -8,6 +8,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.Set;
 import java.util.List;
@@ -19,6 +20,20 @@ public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>,
 
     @EntityGraph(attributePaths = "responsable")
     Page<EventoOrden> findByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos, Pageable pageable);
+
+    long countByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos);
+
+    // El inicio es el primero; la pausa y la reanudación interesan por su ocurrencia más reciente.
+    @Query(value = """
+            SELECT DISTINCT ON (e.tipo) e.*
+            FROM eventos_orden e
+            WHERE e.orden_id = :ordenId AND e.ocurrido_en IS NOT NULL
+              AND e.tipo IN ('INICIAR', 'PAUSAR', 'REANUDAR')
+            ORDER BY e.tipo,
+                     CASE WHEN e.tipo = 'INICIAR' THEN e.ocurrido_en END ASC,
+                     e.ocurrido_en DESC, e.id DESC
+            """, nativeQuery = true)
+    List<EventoOrden> fechasDeEjecucion(UUID ordenId);
 
     static Specification<EventoOrden> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {

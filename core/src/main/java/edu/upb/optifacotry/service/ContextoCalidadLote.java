@@ -11,7 +11,6 @@ import edu.upb.optifacotry.repository.repos.BloqueoLoteRepository;
 import edu.upb.optifacotry.repository.repos.DisposicionLoteRepository;
 import edu.upb.optifacotry.repository.repos.LoteRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
-import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -20,13 +19,10 @@ import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 @Component
 class ContextoCalidadLote {
     private static final Set<String> RESERVAS_CERRADAS = Set.of("LIBERADA", "CANCELADA", "CONSUMIDA");
-    private static final Pattern CARACTER_VISIBLE = Pattern.compile(
-            "[^\\p{Z}\\p{C}\\p{M}\\x{115F}\\x{1160}\\x{2800}\\x{3164}\\x{FFA0}]");
 
     private final EntidadesJpa entidades;
     private final LoteRepository lotes;
@@ -79,11 +75,7 @@ class ContextoCalidadLote {
     }
 
     static String textoVisible(String texto, String campo) {
-        String normalizado = texto == null ? "" : texto.strip();
-        if (!CARACTER_VISIBLE.matcher(normalizado).find()) {
-            throw new InvalidRequestException("El campo " + campo + " debe contener texto visible.");
-        }
-        return normalizado;
+        return TextoVisible.exigir(texto, campo);
     }
 
     void protegerOrigenAlDarDeAltaHistorial(Lote lote) {

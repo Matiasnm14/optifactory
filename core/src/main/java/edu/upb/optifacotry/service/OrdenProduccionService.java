@@ -284,8 +284,8 @@ public class OrdenProduccionService {
             if (request.pendientes().signum() > 0) {
                 throw new ConflictException("Se deben resolver las unidades pendientes antes de confirmar el resultado final.");
             }
-        } else if ("CERRADA".equals(estado) || "CANCELADA".equals(estado) || "FINALIZADA".equals(estado)) {
-            throw new ConflictException("El estado de la orden no admite este reporte de avance.");
+        } else if (!"EN_PRODUCCION".equals(estado)) {
+            throw new ConflictException("Solo se pueden registrar reportes parciales nuevos en una orden en producción.");
         }
         if (orden.getLinea() == null) {
             throw new ConflictException("La orden debe tener una línea asignada para reportar el avance.");
@@ -468,6 +468,9 @@ public class OrdenProduccionService {
                 || request.getCantidadObjetivo().compareTo(entity.getCantidadObjetivo()) != 0)) {
             if (request.getCantidadObjetivo().signum() <= 0) {
                 throw new InvalidRequestException("La cantidad objetivo debe ser mayor que cero.");
+            }
+            if (!ESTADO_INICIAL.equals(entity.getEstado()) && !"PROGRAMADA".equals(entity.getEstado())) {
+                throw new ConflictException("La cantidad objetivo solo se puede cambiar antes de iniciar la producción.");
             }
             if (reportes.existsByOrdenId(entity.getId())) {
                 throw new ConflictException("No se puede cambiar el objetivo de una orden con reportes de avance.");

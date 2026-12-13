@@ -4,17 +4,21 @@ import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequest
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.PausarOrdenRequestDto;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.repository.dto.request.ProgramarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.ReporteAvanceOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
+import edu.upb.optifacotry.service.EjecucionOrdenService;
 import edu.upb.optifacotry.service.EventoOrdenService;
 import edu.upb.optifacotry.service.OrdenProduccionService;
 import edu.upb.optifacotry.service.ProgramacionOrdenService;
@@ -32,6 +36,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -50,20 +55,25 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 @RequestMapping("/api/v1/ordenes-produccion")
 public class OrdenProduccionController {
 
+    private static final String REVISION_EJECUCION = "X-Revision-Ejecucion";
+    private static final String CONFIRMAR_LINEA_COMPARTIDA = "X-Confirmar-Linea-Compartida";
+
     private final OrdenProduccionService service;
     private final DisponibilidadProgramacionService disponibilidad;
     private final ConflictosProgramacionService conflictos;
     private final ProgramacionOrdenService programacion;
     private final EventoOrdenService eventos;
+    private final EjecucionOrdenService ejecucion;
 
     public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
                                      ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
-                                     EventoOrdenService eventos) {
+                                     EventoOrdenService eventos, EjecucionOrdenService ejecucion) {
         this.service = service;
         this.disponibilidad = disponibilidad;
         this.conflictos = conflictos;
         this.programacion = programacion;
         this.eventos = eventos;
+        this.ejecucion = ejecucion;
     }
 
     @GetMapping
@@ -100,6 +110,46 @@ public class OrdenProduccionController {
     public OrdenProduccionResponseDto guardarProgramacion(@PathVariable UUID id,
             @Valid @RequestBody ProgramarOrdenRequestDto request) {
         return programacion.guardar(id, request);
+    }
+
+    @PostMapping("/{id}/iniciar")
+    public ResponseEntity<OrdenProduccionResponseDto> iniciar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, required = false) UUID lineaConfirmadaId) {
+        return respuestaEjecucion(ejecucion.iniciar(id, revisionEsperada, lineaConfirmadaId));
+    }
+
+    @PostMapping("/{id}/pausar")
+    public ResponseEntity<OrdenProduccionResponseDto> pausar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada, @RequestBody PausarOrdenRequestDto request) {
+        if (request.motivo() == null || !request.motivo().isString()) {
+            throw new InvalidRequestException("El motivo debe enviarse como texto.");
+        }
+        return respuestaEjecucion(ejecucion.pausar(id, request.motivo().stringValue(), revisionEsperada));
+    }
+
+    @PostMapping("/{id}/reanudar")
+    public ResponseEntity<OrdenProduccionResponseDto> reanudar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
+            @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, required = false) UUID lineaConfirmadaId) {
+        return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada, lineaConfirmadaId));
+    }
+
+    private ResponseEntity<OrdenProduccionResponseDto> respuestaEjecucion(EjecucionOrdenService.Transicion resultado) {
+        return ResponseEntity.ok()
+                .header(REVISION_EJECUCION, Long.toString(resultado.revisionEjecucion()))
+                .body(resultado.orden());
+    }
+
+    @GetMapping("/{id}/ejecucion")
+    public FechasEjecucionOrdenResponseDto fechasEjecucion(@PathVariable UUID id) {
+        return eventos.fechasEjecucion(id);
+    }
+
+    @GetMapping("/{id}/ejecucion/historial")
+    public PagedModel<EventoOrdenResponseDto> historialEjecucion(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(eventos.historialEjecucion(id, pageable));
     }
 
     @GetMapping("/programacion/zona-horaria")

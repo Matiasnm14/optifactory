@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -4636,6 +4638,7 @@ class OptifacotryApplicationTests {
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionAjena, turno, UUID.randomUUID()), operador).andExpect(status().isForbidden());
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(propia));
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","lineaId":"%s","turnoId":"%s","claveOperacion":"%s","total":4,"aceptadas":4,"rechazadas":0,"pendientes":0}
 				""".formatted(operacionPropia, lineaAjena, turno, UUID.randomUUID()), operador).andExpect(status().isBadRequest());
@@ -4668,6 +4671,8 @@ class OptifacotryApplicationTests {
 								{"ordenId":"%s","secuencia":1}
 								""".formatted(otraOrdenPropia)))
 				.andExpect(status().isConflict());
+		// Una orden histórica en borrador puede conservar avances creados antes de #142.
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'BORRADOR' WHERE id = ?", UUID.fromString(propia));
 		mvc.perform(put("/api/v1/ordenes-produccion/{id}", propia).with(supervisorLocal).with(csrf())
 						.contentType(MediaType.APPLICATION_JSON).content(datosTrasladoOrden(destinoLocal)))
 				.andExpect(status().isOk());
@@ -4690,9 +4695,567 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void ejecutaLaOrdenConRelevoYProtegeElObjetivoDesdeElInicio() throws Exception {
+		String linea = altaLineaPersonal("Línea para relevo de producción");
+		String orden = guardarOrdenConLinea(linea, "BORRADOR");
+		var turnoA = usuarioDeArea("ejecucion-operario-inicio", areaPruebas, "OPERACION");
+		var turnoB = usuarioDeArea("ejecucion-operario-relevo", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("ejecucion-supervisor", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("ejecucion-fuera-de-area", altaArea("Área ajena de ejecución"), "OPERACION");
+		String inactivo = altaUsuario("ejecucion-operario-inactivo", areaPruebas, false);
+		asignarRol(inactivo, "OPERACION");
+
+		moverEjecucion(orden, "iniciar", supervisor).andExpect(status().isForbidden());
+		moverEjecucion(orden, "iniciar", user("ejecucion-operario-inactivo"))
+				.andExpect(status().isForbidden());
+		moverEjecucion(orden, "iniciar", ajeno).andExpect(status().isNotFound());
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isConflict());
+		editarObjetivo(orden, 90, supervisor).andExpect(status().isOk());
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'PROGRAMADA' WHERE id = ?", UUID.fromString(orden));
+		editarObjetivo(orden, 100, supervisor).andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", turnoA).andExpect(status().isConflict());
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+		moverEjecucion(orden, "iniciar", turnoA).andExpect(status().isConflict());
+		pausarEjecucion(orden, "{\"motivo\":\"  \"}", turnoB)
+				.andExpect(status().isBadRequest());
+		editarObjetivo(orden, 110, supervisor).andExpect(status().isConflict());
+		pausarEjecucion(orden, "{\"motivo\":\" Relevo y ajuste \"}", turnoB)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PAUSADA"));
+		editarObjetivo(orden, 110, supervisor).andExpect(status().isConflict());
+		moverEjecucion(orden, "reanudar", turnoB).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"))
+				.andExpect(jsonPath("$.cantidadObjetivo").value(100));
+
+		UUID inicioPor = usuarios.findTop2ByReferenciaAutenticacion("ejecucion-operario-inicio").getFirst().getId();
+		UUID relevoPor = usuarios.findTop2ByReferenciaAutenticacion("ejecucion-operario-relevo").getFirst().getId();
+		var eventos = jdbc.queryForList("""
+				SELECT tipo, estado_anterior, estado_nuevo, motivo, responsable_id, ocurrido_en
+				FROM eventos_orden WHERE orden_id = ? ORDER BY ocurrido_en, id
+				""", UUID.fromString(orden));
+		assertThat(eventos).extracting(e -> e.get("tipo")).containsExactly("INICIAR", "PAUSAR", "REANUDAR");
+		assertThat(eventos).extracting(e -> e.get("responsable_id")).containsExactly(inicioPor, relevoPor, relevoPor);
+		assertThat(eventos).extracting(e -> e.get("estado_anterior")).containsExactly("PROGRAMADA", "EN_PRODUCCION", "PAUSADA");
+		assertThat(eventos).extracting(e -> e.get("estado_nuevo")).containsExactly("EN_PRODUCCION", "PAUSADA", "EN_PRODUCCION");
+		assertThat(eventos).extracting(e -> e.get("motivo")).containsExactly(null, "Relevo y ajuste", null);
+		assertThat(eventos).allSatisfy(e -> assertThat(e.get("ocurrido_en")).isNotNull());
+	}
+
+	@Test
+	void solicitaConfirmacionAlIniciarOtraOrdenEnLaMismaLinea() throws Exception {
+		String linea = altaLineaPersonal("Línea compartida durante el inicio de órdenes");
+		String primera = guardarOrdenProgramada(linea);
+		String segunda = guardarOrdenProgramada(linea);
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		List<String> ordenes = List.of(primera, segunda);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var solicitudes = ordenes.stream().<Callable<MvcResult>>map(orden -> () -> {
+				barrera.await(10, TimeUnit.SECONDS);
+				return enviarEjecucion(orden, "iniciar", 0, "", user("operador")).andReturn();
+			}).toList();
+			var resultados = ejecutor.invokeAll(solicitudes, 15, TimeUnit.SECONDS);
+			var respuestaPrimera = resultados.get(0).get().getResponse();
+			var respuestaSegunda = resultados.get(1).get().getResponse();
+			assertThat(List.of(respuestaPrimera.getStatus(), respuestaSegunda.getStatus())).containsExactlyInAnyOrder(200, 409);
+			boolean primeraInicio = respuestaPrimera.getStatus() == 200;
+			var respuestaAviso = primeraInicio ? respuestaSegunda : respuestaPrimera;
+			var problema = jsonMapper.readTree(respuestaAviso.getContentAsString(StandardCharsets.UTF_8));
+			assertThat(problema.path("codigo").asText()).isEqualTo("LINEA_COMPARTIDA_REQUIERE_CONFIRMACION");
+			assertThat(problema.path("lineaId").asText()).isEqualTo(linea);
+			assertThat(problema.path("detail").asText()).contains("Confirmá que la máquina que vas a usar esté libre.");
+			String esperando = primeraInicio ? segunda : primera;
+			String iniciada = primeraInicio ? primera : segunda;
+			mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion", esperando).with(user("operador")))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+					.andExpect(jsonPath("$.revisionEjecucion").value(0));
+			confirmarLineaCompartida(esperando, "iniciar", 0, linea, user("operador")).andExpect(status().isOk())
+					.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+			String historial = "/api/v1/ordenes-produccion/{id}/ejecucion/historial";
+			mvc.perform(get(historial, esperando).with(user("operador"))).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(1))
+					.andExpect(jsonPath("$.content[0].detalle.lineaCompartidaConfirmada").value(true))
+					.andExpect(jsonPath("$.content[0].detalle.lineaId").value(linea));
+			mvc.perform(get(historial, iniciada).with(user("operador"))).andExpect(status().isOk())
+					.andExpect(jsonPath("$.content[0].detalle").value(org.hamcrest.Matchers.nullValue()));
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE linea_id = ? AND estado = 'EN_PRODUCCION'",
+				Long.class, UUID.fromString(linea))).isEqualTo(2L);
+	}
+
+	@Test
+	void confirmaLineaCompartidaAlReanudarYRespetaLasSuspensiones() throws Exception {
+		String linea = altaLineaPersonal("Línea compartida durante una reanudación");
+		String enProduccion = guardarOrdenConLinea(linea, "EN_PRODUCCION");
+		String esperando = guardarOrdenConLinea(linea, "PAUSADA");
+		var operador = user("operador");
+		moverEjecucion(esperando, "reanudar", operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.codigo").value("LINEA_COMPARTIDA_REQUIERE_CONFIRMACION"));
+
+		var seguridad = usuarioDeArea("seguridad-linea-compartida", areaPruebas, "SEGURIDAD_INDUSTRIAL");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		String suspension = altaComo(ruta, datosSuspensionEjecucion("lineaId", linea), seguridad).path("id").asText();
+		confirmarLineaCompartida(esperando, "reanudar", 0, linea, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(containsString("suspensión de seguridad")))
+				.andExpect(jsonPath("$.codigo").doesNotExist());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspension).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		confirmarLineaCompartida(esperando, "reanudar", 0, linea, operador).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion/historial", esperando).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].detalle.lineaCompartidaConfirmada").value(true));
+
+		pausarEjecucion(enProduccion, "{\"motivo\":\"Máquina liberada\"}", operador).andExpect(status().isOk());
+		pausarEjecucion(esperando, "{\"motivo\":\"Fin del tramo\"}", operador).andExpect(status().isOk());
+		moverEjecucion(enProduccion, "reanudar", operador).andExpect(status().isOk());
+	}
+
+	@Test
+	void exigeOtraConfirmacionSiCambiaLaLineaAvisada() throws Exception {
+		String lineaInicial = altaLineaPersonal("Línea del aviso original");
+		String lineaNueva = altaLineaPersonal("Línea después del aviso");
+		guardarOrdenConLinea(lineaInicial, "EN_PRODUCCION");
+		String orden = guardarOrdenProgramada(lineaInicial);
+		var operador = user("operador");
+		enviarEjecucion(orden, "iniciar", 0, "", operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.lineaId").value(lineaInicial));
+		confirmarLineaCompartida(orden, "iniciar", 0, "true", operador).andExpect(status().isBadRequest());
+
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?",
+				UUID.fromString(lineaNueva), UUID.fromString(orden));
+		confirmarLineaCompartida(orden, "iniciar", 0, lineaInicial, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.lineaId").value(lineaNueva));
+		guardarOrdenConLinea(lineaNueva, "EN_PRODUCCION");
+		confirmarLineaCompartida(orden, "iniciar", 0, lineaInicial, operador).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.lineaId").value(lineaNueva));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion", orden).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+				.andExpect(jsonPath("$.revisionEjecucion").value(0));
+		confirmarLineaCompartida(orden, "iniciar", 0, lineaNueva, operador).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+	}
+
+	@Test
+	void soloPausaConUnMotivoJsonDeTextoVisible() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para motivos de pausa"), "EN_PRODUCCION");
+		var operador = user("operador");
+		for (String motivo : List.of("123", "true", "null", "[]", "{}", "\"\\u200B\"", "\"\\u00A0\"",
+				"\"\\u2800\\u034F\"", "\"   \"")) {
+			enviarEjecucion(orden, "pausar", 0, "{\"motivo\":" + motivo + "}", operador)
+					.andExpect(status().isBadRequest());
+		}
+		enviarEjecucion(orden, "pausar", 0, "{}", operador).andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion", orden).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("EN_PRODUCCION"))
+				.andExpect(jsonPath("$.revisionEjecucion").value(0));
+		enviarEjecucion(orden, "pausar", 0, "{\"motivo\":\" Revisión de máquina \"}", operador)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PAUSADA"));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/ejecucion/historial", orden).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].motivo").value("Revisión de máquina"));
+	}
+
+	private ResultActions confirmarLineaCompartida(String orden, String accion, long revision, String linea,
+			RequestPostProcessor actor)
+			throws Exception {
+		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/" + accion, orden).with(actor).with(csrf())
+				.header("X-Revision-Ejecucion", Long.toString(revision)).header("X-Confirmar-Linea-Compartida", linea));
+	}
+
+	@Test
+	void rechazaReenviosTardiosAunqueLaOrdenVuelvaAlMismoEstado() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea con reenvíos tardíos de ejecución"));
+		var operador = usuarioDeArea("operador-ejecucion-reenvio", areaPruebas, "OPERACION");
+		var relevo = usuarioDeArea("operador-ejecucion-relevo-reenvio", areaPruebas, "OPERACION");
+		String ejecucion = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		String pausa = "{\"motivo\":\"Cambio de turno\"}";
+
+		mvc.perform(get(ejecucion, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PROGRAMADA"))
+				.andExpect(jsonPath("$.revisionEjecucion").value(0));
+		mvc.perform(post("/api/v1/ordenes-produccion/{id}/iniciar", orden).with(operador).with(csrf()))
+				.andExpect(status().isBadRequest());
+		enviarEjecucion(orden, "iniciar", -1, "", operador).andExpect(status().isBadRequest());
+		enviarEjecucion(orden, "iniciar", 0, "", operador).andExpect(status().isOk())
+				.andExpect(header().string("X-Revision-Ejecucion", "1"));
+		enviarEjecucion(orden, "pausar", 1, pausa, operador).andExpect(status().isOk())
+				.andExpect(header().string("X-Revision-Ejecucion", "2"));
+		enviarEjecucion(orden, "reanudar", 2, "", relevo).andExpect(status().isOk())
+				.andExpect(header().string("X-Revision-Ejecucion", "3"));
+
+		enviarEjecucion(orden, "pausar", 1, pausa, operador).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(relevo)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("EN_PRODUCCION"));
+		mvc.perform(get(ejecucion + "/historial", orden).with(relevo)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(3));
+		enviarEjecucion(orden, "pausar", 3, pausa, operador).andExpect(status().isOk())
+				.andExpect(header().string("X-Revision-Ejecucion", "4"));
+		enviarEjecucion(orden, "reanudar", 2, "", relevo).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(relevo)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PAUSADA"));
+		mvc.perform(get(ejecucion, orden).with(relevo)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("PAUSADA"))
+				.andExpect(jsonPath("$.revisionEjecucion").value(4));
+		enviarEjecucion(orden, "reanudar", 4, "", relevo).andExpect(status().isOk())
+				.andExpect(header().string("X-Revision-Ejecucion", "5"));
+		mvc.perform(get(ejecucion + "/historial", orden).with(relevo)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(5));
+	}
+
+	@Test
+	void consultaFechasRealesYElMotivoDeLaUltimaPausa() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para fechas de ejecución"));
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET inicio_programado = '2000-01-01T12:00:00Z' WHERE id = ?", ordenId);
+		var operador = usuarioDeArea("operador-fechas-ejecucion", areaPruebas, "OPERACION");
+		var relevo = usuarioDeArea("relevo-historial-ejecucion", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-fechas-ejecucion", areaPruebas, "SUPERVISION_PRODUCCION");
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		String historial = ruta + "/historial";
+		jdbc.update("INSERT INTO eventos_orden (id, orden_id, tipo, ocurrido_en) VALUES (?, ?, 'PROGRAMACION_CONFIRMADA', now())",
+				UUID.randomUUID(), ordenId);
+		mvc.perform(get(historial, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.size").value(20)).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").value(org.hamcrest.Matchers.nullValue()));
+
+		var antesDelInicio = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
+		var iniciada = deserializar(mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk()));
+		var inicioReal = Instant.parse(iniciada.path("inicioReal").asText());
+		assertThat(inicioReal).isBetween(antesDelInicio, Instant.now());
+		var motivoExcesivo = jsonMapper.createObjectNode().put("motivo", "x".repeat(2001));
+		pausarEjecucion(orden, motivoExcesivo.toString(), operador)
+				.andExpect(status().isBadRequest());
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()));
+
+		pausarEjecucion(orden, "{\"motivo\":\" Cambio de turno \"}", operador)
+				.andExpect(status().isOk());
+		var primeraPausa = deserializar(mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Cambio de turno"))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").value(org.hamcrest.Matchers.nullValue())));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		pausarEjecucion(orden, "{\"motivo\":\" Ajuste de formato \"}", relevo)
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", relevo).andExpect(status().isOk());
+
+		var fechas = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.ultimaPausa.motivo").value("Ajuste de formato")));
+		var ultimaPausa = Instant.parse(fechas.path("ultimaPausa").path("ocurridaEn").asText());
+		var ultimaReanudacion = Instant.parse(fechas.path("ultimaReanudacionEn").asText());
+		assertThat(Instant.parse(fechas.path("inicioReal").asText())).isEqualTo(inicioReal);
+		assertThat(ultimaPausa).isAfter(Instant.parse(primeraPausa.path("ultimaPausa").path("ocurridaEn").asText()));
+		assertThat(ultimaReanudacion).isAfter(ultimaPausa);
+
+		var pagina = deserializar(mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.size").value(20)).andExpect(jsonPath("$.page.totalElements").value(5)));
+		var eventos = StreamSupport.stream(pagina.path("content").spliterator(), false).toList();
+		assertThat(eventos).extracting(e -> e.path("tipo").asText())
+				.containsExactly("REANUDAR", "PAUSAR", "REANUDAR", "PAUSAR", "INICIAR");
+		assertThat(eventos.get(0).path("estadoAnterior").asText()).isEqualTo("PAUSADA");
+		assertThat(eventos.get(0).path("estadoNuevo").asText()).isEqualTo("EN_PRODUCCION");
+		assertThat(eventos).extracting(e -> e.path("responsableNombre").asText()).containsExactly(
+				"relevo-historial-ejecucion", "relevo-historial-ejecucion",
+				"operador-fechas-ejecucion", "operador-fechas-ejecucion", "operador-fechas-ejecucion");
+		assertThat(eventos.get(0).path("ocurridoEn")).isEqualTo(fechas.path("ultimaReanudacionEn"));
+		assertThat(eventos.get(1).path("ocurridoEn")).isEqualTo(fechas.path("ultimaPausa").path("ocurridaEn"));
+		assertThat(eventos.get(1).path("motivo")).isEqualTo(fechas.path("ultimaPausa").path("motivo"));
+		assertThat(eventos.get(4).path("ocurridoEn")).isEqualTo(fechas.path("inicioReal"));
+		for (int numero = 0; numero < 3; numero++) {
+			var parcial = deserializar(mvc.perform(get(historial, orden).with(operador).param("size", "2")
+							.param("page", Integer.toString(numero)).param("sort", "ocurridoEn,asc")).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.number").value(numero)).andExpect(jsonPath("$.page.totalElements").value(5))
+					.andExpect(jsonPath("$.page.totalPages").value(3)));
+			assertThat(StreamSupport.stream(parcial.path("content").spliterator(), false).toList())
+					.containsExactlyElementsOf(eventos.subList(numero * 2, Math.min(numero * 2 + 2, eventos.size())));
+		}
+		mvc.perform(get(historial, orden).with(supervisor).param("size", "2").param("page", "2147483647"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+				.andExpect(jsonPath("$.page.totalElements").value(5));
+	}
+
+	@Test
+	void historialEjecucionUsaElAreaDeLaOrdenYConservaLosDatosHistoricosDesconocidos() throws Exception {
+		String linea = altaLineaPersonal("Línea para historial de ejecución");
+		String orden = guardarOrdenProgramada(linea);
+		String otraOrden = guardarOrdenProgramada(linea);
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", UUID.fromString(orden));
+		UUID eventoSinFecha = UUID.randomUUID();
+		UUID primeraPausa = UUID.fromString("00000000-0000-4000-8000-000000000145");
+		UUID segundaPausa = UUID.fromString("00000000-0000-4000-8000-000000000146");
+		String insertar = """
+				INSERT INTO eventos_orden (id, orden_id, tipo, motivo, ocurrido_en)
+				VALUES (?, ?, ?, ?, ?)
+				""";
+		var fecha = Timestamp.from(Instant.parse("2026-12-13T12:00:00Z"));
+		jdbc.update(insertar, eventoSinFecha, UUID.fromString(orden), "INICIAR", null, null);
+		jdbc.update(insertar, primeraPausa, UUID.fromString(orden), "PAUSAR", "Primera pausa", fecha);
+		jdbc.update(insertar, segundaPausa, UUID.fromString(orden), "PAUSAR", "Segunda pausa", fecha);
+
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		String historial = ruta + "/historial";
+		var supervisor = usuarioDeArea("supervisor-historial-ejecucion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("ajeno-historial-ejecucion", altaArea("Área ajena de historial"), "OPERACION");
+		var inventario = usuarioDeArea("inventario-historial-ejecucion", areaPruebas, "INVENTARIO");
+		mvc.perform(get(historial, orden).accept(MediaType.APPLICATION_JSON)).andExpect(status().isUnauthorized());
+		mvc.perform(get(historial, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(historial, UUID.randomUUID()).with(supervisor)).andExpect(status().isNotFound());
+		mvc.perform(get(historial, orden).with(inventario)).andExpect(status().isForbidden());
+		mvc.perform(get(historial, otraOrden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content").isEmpty()).andExpect(jsonPath("$.page.totalElements").value(0));
+		var eventos = deserializar(mvc.perform(get(historial, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(3))
+				.andExpect(jsonPath("$.content[0].id").value(segundaPausa.toString()))
+				.andExpect(jsonPath("$.content[1].id").value(primeraPausa.toString()))
+				.andExpect(jsonPath("$.content[2].id").value(eventoSinFecha.toString()))
+				.andExpect(jsonPath("$.content[2].ocurridoEn").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.content[2].responsableId").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.content[2].motivo").value(org.hamcrest.Matchers.nullValue())));
+		var fechas = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue())));
+		assertThat(fechas.path("ultimaPausa").path("motivo")).isEqualTo(eventos.path("content").get(0).path("motivo"));
+		assertThat(fechas.path("ultimaPausa").path("ocurridaEn")).isEqualTo(eventos.path("content").get(0).path("ocurridoEn"));
+	}
+
+	@Test
+	void restringeLasFechasDeEjecucionPorAreaYConservaLosDatosHistoricosDesconocidos() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea con historial de ejecución incompleto"), "PAUSADA");
+		String ruta = "/api/v1/ordenes-produccion/{id}/ejecucion";
+		var ajeno = usuarioDeArea("ajeno-fechas-ejecucion", altaArea("Área ajena de fechas de ejecución"), "OPERACION");
+		var inventario = usuarioDeArea("inventario-fechas-ejecucion", areaPruebas, "INVENTARIO");
+		mvc.perform(get(ruta, orden).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, UUID.randomUUID()).with(user("operador"))).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(inventario)).andExpect(status().isForbidden());
+		moverEjecucion(orden, "reanudar", user("operador")).andExpect(status().isOk());
+		mvc.perform(get(ruta, orden).with(user("operador"))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.inicioReal").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaPausa").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.ultimaReanudacionEn").isNotEmpty());
+	}
+
+	@Test
+	void ejecucionRespetaSuspensionesPorAreaLineaYOperacion() throws Exception {
+		String linea = altaLineaPersonal("Línea para suspensiones de ejecución");
+		String otraLinea = altaLineaPersonal("Otra línea para suspensiones de ejecución");
+		String orden = guardarOrdenProgramada(linea);
+		String otraOrden = guardarOrdenProgramada(linea);
+		String operacion = alta("operaciones-orden", "{\"ordenId\":\"%s\",\"secuencia\":1}".formatted(orden)).path("id").asText();
+		String otraOperacion = alta("operaciones-orden", "{\"ordenId\":\"%s\",\"secuencia\":1}".formatted(otraOrden)).path("id").asText();
+		var operador = user("operador");
+		var seguridad = usuarioDeArea("seguridad-ejecucion", areaPruebas, "SEGURIDAD_INDUSTRIAL");
+		String reporte = altaComo("reportes-seguridad", reporteEn(areaPruebas), seguridad).path("id").asText();
+		String ruta = "reportes-seguridad/" + reporte + "/suspensiones";
+		altaComo(ruta, datosSuspensionEjecucion("operacionOrdenId", otraOperacion), seguridad);
+		altaComo(ruta, datosSuspensionEjecucion("lineaId", otraLinea), seguridad);
+		String area = altaComo(ruta, datosSuspensionEjecucion("areaId", areaPruebas), seguridad).path("id").asText();
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", area).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		String suspendidaLinea = altaComo(ruta, datosSuspensionEjecucion("lineaId", linea), seguridad).path("id").asText();
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", suspendidaLinea).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+
+		String actividad = altaComo(ruta, datosSuspensionEjecucion("operacionOrdenId", operacion), seguridad).path("id").asText();
+		pausarEjecucion(orden, "{\"motivo\":\"Control de seguridad\"}", operador)
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", actividad).with(operador).with(csrf()))
+				.andExpect(status().isForbidden());
+		mvc.perform(post("/api/v1/" + ruta + "/{id}/reanudar", actividad).with(seguridad).with(csrf()))
+				.andExpect(status().isOk());
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+	}
+
+	@Test
+	void ejecucionExigeLineaActivaYSerializaDosReanudaciones() throws Exception {
+		String linea = altaLineaPersonal("Línea para reanudación concurrente");
+		String orden = guardarOrdenConLinea(linea, "PAUSADA");
+		var operador = user("operador");
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", UUID.fromString(orden));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", UUID.fromString(linea), UUID.fromString(orden));
+		jdbc.update("UPDATE lineas SET activo = false WHERE id = ?", UUID.fromString(linea));
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isConflict());
+		jdbc.update("UPDATE lineas SET activo = true WHERE id = ?", UUID.fromString(linea));
+		CyclicBarrier barrera = new CyclicBarrier(2);
+		java.util.concurrent.Callable<Integer> solicitud = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return enviarEjecucion(orden, "reanudar", 0, "", user("operador")).andReturn().getResponse().getStatus();
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var respuestas = ejecutor.invokeAll(List.of(solicitud, solicitud), 15, TimeUnit.SECONDS);
+			assertThat(List.of(respuestas.get(0).get(), respuestas.get(1).get())).containsExactlyInAnyOrder(200, 409);
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id = ? AND tipo = 'REANUDAR'",
+				Long.class, UUID.fromString(orden))).isEqualTo(1L);
+	}
+
+	@Test
+	void ejecucionEsperaUnaSuspensionDeSeguridadEnCursoAntesDeIniciar() throws Exception {
+		String area = altaArea("Área para suspensión concurrente con el inicio");
+		var operador = usuarioDeArea("ejecucion-suspension-concurrente", area, "OPERACION");
+		UUID linea = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id, nombre, activo) VALUES (?, ?, ?, true)",
+				linea, UUID.fromString(area), "Línea para suspensión concurrente");
+		String orden = guardarOrdenProgramada(linea.toString());
+
+		try (var ejecutor = Executors.newSingleThreadExecutor(); var conexion = dataSource.getConnection()) {
+			conexion.setAutoCommit(false);
+			try {
+				int bloqueador;
+				try (var sentencia = conexion.prepareStatement(
+						"SELECT pg_backend_pid(), pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+					sentencia.setString(1, "retorno-suspension:" + area);
+					try (var filas = sentencia.executeQuery()) {
+						assertThat(filas.next()).isTrue();
+						bloqueador = filas.getInt(1);
+					}
+				}
+				var inicio = ejecutor.submit(() -> moverEjecucion(orden, "iniciar", operador).andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(bloqueador, "pg_advisory_xact_lock");
+				try (var alta = conexion.prepareStatement("""
+						INSERT INTO suspensiones_actividad (id, area_id, motivo, inicio)
+						VALUES (?, ?, 'Suspensión vigente de Seguridad Industrial', now())
+						""")) {
+					alta.setObject(1, UUID.randomUUID());
+					alta.setObject(2, UUID.fromString(area));
+					alta.executeUpdate();
+				}
+				conexion.commit();
+				assertThat(inicio.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id = ?",
+				Long.class, UUID.fromString(orden))).isZero();
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", orden).with(operador))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PROGRAMADA"));
+	}
+
+	@Test
+	void elConsumoQueEsperaUnaPausaValidaElEstadoActualDeLaOrden() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para pausa y consumo concurrentes"));
+		UUID ordenId = UUID.fromString(orden);
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID(), lote = UUID.randomUUID();
+		String version = altaVersionParaOrden(true);
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?", UUID.fromString(version), ordenId);
+		String operacion = altaOperacionDeOrden(orden, version);
+		jdbc.update("INSERT INTO articulos (id, unidad, activo, requiere_lote) VALUES (?, 'ud', true, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
+		jdbc.update("INSERT INTO lotes (id, articulo_id) VALUES (?, ?)", lote, articulo);
+		jdbc.update("""
+				INSERT INTO materiales_requeridos (id, operacion_id, articulo_id, cantidad_por_unidad)
+				SELECT ?, operacion_producto_id, ?, 1 FROM operaciones_orden WHERE id = ?
+				""", UUID.randomUUID(), articulo, UUID.fromString(operacion));
+		var inventario = usuarioDeArea("inventario-pausa-consumo", areaPruebas, "INVENTARIO");
+		var operador = user("operador");
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 10, UUID.randomUUID()), inventario);
+		String salida = agregarCampo(datosMovimiento("SALIDA", articulo, almacen, lote, 4, UUID.randomUUID()),
+				"operacionOrdenId", operacion);
+		String motivo = "{\"motivo\":\"Pausa durante el consumo\"}";
+		UUID operadorId = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId();
+
+		try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
+			conexion.setAutoCommit(false);
+			try {
+				int bloqueador;
+				try (var candado = conexion.prepareStatement("SELECT pg_backend_pid() FROM usuarios WHERE id = ? FOR UPDATE")) {
+					candado.setObject(1, operadorId);
+					try (var filas = candado.executeQuery()) {
+						assertThat(filas.next()).isTrue();
+						bloqueador = filas.getInt(1);
+					}
+				}
+				var pausa = ejecutor.submit(() -> enviarEjecucion(orden, "pausar", 1, motivo, user("operador"))
+						.andReturn().getResponse().getStatus());
+				int pidPausa = esperarBloqueoPostgresql(bloqueador, "usuarios");
+				var consumo = ejecutor.submit(() -> enviarAlta("movimientos-inventario", salida, inventario)
+						.andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(pidPausa, "ordenes_produccion");
+				conexion.rollback();
+				assertThat(pausa.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+				assertThat(consumo.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE operacion_orden_id = ?",
+				Long.class, UUID.fromString(operacion))).isZero();
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		var original = altaComo("movimientos-inventario", salida, inventario);
+		pausarEjecucion(orden, motivo, operador).andExpect(status().isOk());
+		assertThat(altaComo("movimientos-inventario", salida, inventario)).isEqualTo(original);
+	}
+
+	@Test
+	void ejecucionProtegeAltasDeAvanceYReportesPeroAdmiteReintentosEnPausa() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para avances durante la ejecución"));
+		var operador = user("operador");
+		String operacion = configurarConsolidacionParaPrueba(orden, operador);
+		String turno = alta("turnos", "{\"nombre\":\"Turno ejecución\",\"inicio\":\"06:00\",\"fin\":\"14:00\"}").path("id").asText();
+		String avance = datosAvance(operacion, turno);
+		String parcial = datosReporteAvance(turno, 0, 4, 4, 0, false).toString();
+		enviarAlta("registros-produccion", avance, operador).andExpect(status().isConflict());
+		enviarReporteAvance(orden, parcial, operador).andExpect(status().isConflict());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		var guardado = deserializar(enviarAlta("registros-produccion", avance, operador).andExpect(status().isCreated()));
+		var reporte = deserializar(enviarReporteAvance(orden, parcial, operador).andExpect(status().isCreated()));
+		pausarEjecucion(orden, "{\"motivo\":\"Pausa de turno\"}", operador)
+				.andExpect(status().isOk());
+		String otroAvance = datosAvance(operacion, turno);
+		String otroReporte = datosReporteAvance(turno, 1, 5, 5, 0, false).toString();
+		enviarAlta("registros-produccion", otroAvance, operador).andExpect(status().isConflict());
+		enviarReporteAvance(orden, otroReporte, operador).andExpect(status().isConflict());
+		assertThat(deserializar(enviarAlta("registros-produccion", avance, operador).andExpect(status().isCreated())))
+				.isEqualTo(guardado);
+		assertThat(deserializar(enviarReporteAvance(orden, parcial, operador).andExpect(status().isCreated())))
+				.isEqualTo(reporte);
+		moverEjecucion(orden, "reanudar", operador).andExpect(status().isOk());
+		enviarAlta("registros-produccion", otroAvance, operador).andExpect(status().isCreated());
+		enviarReporteAvance(orden, otroReporte, operador).andExpect(status().isCreated());
+	}
+
+	private ResultActions moverEjecucion(String orden, String accion, RequestPostProcessor actor) throws Exception {
+		return enviarEjecucion(orden, accion, revisionEjecucion(orden), "", actor);
+	}
+
+	private ResultActions pausarEjecucion(String orden, String datos, RequestPostProcessor actor) throws Exception {
+		return enviarEjecucion(orden, "pausar", revisionEjecucion(orden), datos, actor);
+	}
+
+	private long revisionEjecucion(String orden) {
+		return jdbc.queryForObject("""
+				SELECT count(*) FROM eventos_orden WHERE orden_id = ? AND tipo IN ('INICIAR', 'PAUSAR', 'REANUDAR')
+				""", Long.class, UUID.fromString(orden));
+	}
+
+	private ResultActions enviarEjecucion(String orden, String accion, long revision, String datos,
+	                                     RequestPostProcessor actor) throws Exception {
+		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/" + accion, orden).with(actor).with(csrf())
+				.header("X-Revision-Ejecucion", Long.toString(revision)).contentType(MediaType.APPLICATION_JSON).content(datos));
+	}
+
+	private ResultActions editarObjetivo(String orden, int objetivo, RequestPostProcessor supervisor) throws Exception {
+		return mvc.perform(put("/api/v1/ordenes-produccion/{id}", orden).with(supervisor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"cantidadObjetivo\":%d}".formatted(objetivo)));
+	}
+
+	private static String datosSuspensionEjecucion(String campo, String id) {
+		return "{\"%s\":\"%s\",\"motivo\":\"Aislar el alcance afectado\"}".formatted(campo, id);
+	}
+
+	@Test
 	void validaCantidadesExactasDelAvanceYConservaElHistorico() throws Exception {
 		String linea = altaLineaPersonal("Línea para validar cantidades");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4748,7 +5311,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void unReintentoConcurrenteDevuelveElMismoAvance() throws Exception {
 		String linea = altaLineaPersonal("Línea para probar reintentos");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4799,11 +5362,13 @@ class OptifacotryApplicationTests {
 				.put("claveOperacion", UUID.randomUUID().toString())
 				.put("total", 4).put("aceptadas", 4).put("rechazadas", 0).put("pendientes", 0);
 		var operador = user("operador");
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
 		var creado = deserializar(enviarAlta("registros-produccion", avance.toString(), operador)
 				.andExpect(status().isCreated()));
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'BORRADOR' WHERE id = ?", UUID.fromString(orden));
 		mvc.perform(put(ruta, orden).with(supervisor).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"versionId\":\"%s\"}".formatted(otraVersion)))
-				.andExpect(status().isConflict());
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value(containsString("con avances registrados")));
 		mvc.perform(get(ruta, orden).with(supervisor))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.versionId").value(version));
 
@@ -4851,6 +5416,7 @@ class OptifacotryApplicationTests {
 		String turno = alta("turnos", """
 				{"nombre":"Turno para validar operaciones con avances","inicio":"06:00","fin":"14:00"}
 				""").path("id").asText();
+		jdbc.update("UPDATE ordenes_produccion SET estado = 'EN_PRODUCCION' WHERE id = ?", UUID.fromString(orden));
 		enviarAlta("registros-produccion", """
 				{"operacionOrdenId":"%s","turnoId":"%s","claveOperacion":"%s",
 				 "total":50,"aceptadas":50,"rechazadas":0,"pendientes":0}
@@ -4867,7 +5433,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void conservaLaUnidadDelAvanceAnteCambiosDeCatalogo() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para proteger la unidad"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para proteger la unidad"), "EN_PRODUCCION");
 		String codigo = "PRUEBA-UNIDAD-" + UUID.randomUUID();
 		var productoRequest = jsonMapper.createObjectNode().put("codigo", codigo)
 				.put("nombre", "Producto de prueba").put("unidad", "ud").put("activo", true);
@@ -4906,7 +5472,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void exigeOperacionDeCatalogoAntesDelAltaYRespetaLosReintentosHistoricos() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para validar referencia de avance"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para validar referencia de avance"), "EN_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		jdbc.update("UPDATE ordenes_produccion SET version_id = ? WHERE id = ?",
 				UUID.fromString(version), UUID.fromString(orden));
@@ -4958,7 +5524,7 @@ class OptifacotryApplicationTests {
 	@Test
 	void consolidaReportesAcumuladosYConservaElHistorial() throws Exception {
 		String linea = altaLineaPersonal("Línea para reportar el acumulado");
-		String orden = guardarOrdenProgramada(linea);
+		String orden = guardarOrdenConLinea(linea, "EN_PRODUCCION");
 		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", UUID.fromString(orden));
 		var operador = usuarioDeArea("operador-reportes", areaPruebas, "OPERACION");
 		var supervisor = usuarioDeArea("supervisor-reportes", areaPruebas, "SUPERVISION_PRODUCCION");
@@ -5080,7 +5646,7 @@ class OptifacotryApplicationTests {
 
 	@Test
 	void protegeElCatalogoCuandoLaOrdenSoloTieneUnReporteAcumulado() throws Exception {
-		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para proteger catálogo del reporte"));
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para proteger catálogo del reporte"), "EN_PRODUCCION");
 		var supervisor = user("operador");
 		String operacion = configurarConsolidacionParaPrueba(orden, supervisor);
 		UUID operacionId = UUID.fromString(operacion);

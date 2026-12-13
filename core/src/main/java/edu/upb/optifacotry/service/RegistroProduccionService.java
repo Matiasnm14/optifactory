@@ -21,13 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class RegistroProduccionService {
 
-    private static final Set<String> ESTADOS_SIN_ALTAS = Set.of("FINALIZADA", "CERRADA", "CANCELADA");
 
     private final RegistroProduccionRepository repository;
     private final ReporteAvanceOrdenRepository reportes;
@@ -80,8 +78,8 @@ public class RegistroProduccionService {
         if (anterior.isPresent()) {
             return responderReintento(anterior.get(), request, actor.usuarioId());
         }
-        if (orden.getEstado() != null && ESTADOS_SIN_ALTAS.contains(orden.getEstado())) {
-            throw new ConflictException("El estado de la orden no admite nuevos avances de producción.");
+        if (!"EN_PRODUCCION".equals(orden.getEstado())) {
+            throw new ConflictException("Solo se pueden registrar avances nuevos en una orden en producción.");
         }
         // La confirmación del reporte final toma el mismo bloqueo de la orden.
         if (reportes.existsByOrdenIdAndResultadoFinalTrue(ordenId)) {
