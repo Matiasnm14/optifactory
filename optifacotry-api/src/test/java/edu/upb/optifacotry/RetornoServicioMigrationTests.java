@@ -37,15 +37,15 @@ class RetornoServicioMigrationTests {
     static void cerrar() { if (postgres.isRunning()) postgres.stop(); }
 
     @Test
-    void v29ConservaRetornosHistoricosSinInventarResponsables() {
-        String esquema = "retorno_v29";
+    void v30ConservaRetornosHistoricosSinInventarResponsables() {
+        String esquema = "retorno_v30";
         migrar(esquema, "28");
         var dataSource = new DriverManagerDataSource(url, usuario, clave);
         dataSource.setSchema(esquema);
         var jdbc = new JdbcTemplate(dataSource);
         UUID antiguo = UUID.randomUUID();
         jdbc.update("INSERT INTO retornos_servicio (id, verificaciones) VALUES (?, ?)", antiguo, "Histórico");
-        migrar(esquema, "29");
+        migrar(esquema, "30");
         assertThat(jdbc.queryForObject("SELECT verificaciones FROM retornos_servicio WHERE id = ?", String.class, antiguo))
                 .isEqualTo("Histórico");
         assertThat(jdbc.queryForObject("SELECT registrado_por FROM retornos_servicio WHERE id = ?", UUID.class, antiguo)).isNull();
@@ -58,15 +58,15 @@ class RetornoServicioMigrationTests {
     }
 
     @Test
-    void v30ConservaDecisionesHistoricasYProtegeLasNuevas() {
-        String esquema = "decision_v30";
-        migrar(esquema, "29");
+    void v31ConservaDecisionesHistoricasYProtegeLasNuevas() {
+        String esquema = "decision_v31";
+        migrar(esquema, "30");
         var dataSource = new DriverManagerDataSource(url, usuario, clave);
         dataSource.setSchema(esquema);
         var jdbc = new JdbcTemplate(dataSource);
         UUID historica = UUID.randomUUID();
         jdbc.update("INSERT INTO retornos_servicio (id, decision) VALUES (?, ?)", historica, "DECISION ANTIGUA");
-        migrar(esquema, "30");
+        migrar(esquema, "31");
         assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, historica))
                 .isEqualTo("DECISION ANTIGUA");
         UUID actor = UUID.randomUUID();
@@ -89,15 +89,15 @@ class RetornoServicioMigrationTests {
     }
 
     @Test
-    void v31NoInventaDisponibilidadHistoricaYValidaElHistorialNuevo() {
-        String esquema = "disponibilidad_v31";
-        migrar(esquema, "30");
+    void v32NoInventaDisponibilidadHistoricaYValidaElHistorialNuevo() {
+        String esquema = "disponibilidad_v32";
+        migrar(esquema, "31");
         var dataSource = new DriverManagerDataSource(url, usuario, clave);
         dataSource.setSchema(esquema);
         var jdbc = new JdbcTemplate(dataSource);
         UUID antiguo = UUID.randomUUID();
         jdbc.update("INSERT INTO retornos_servicio (id, decision) VALUES (?, ?)", antiguo, "APROBADA");
-        migrar(esquema, "31");
+        migrar(esquema, "32");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM historial_disponibilidad_retorno", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT decision FROM retornos_servicio WHERE id = ?", String.class, antiguo)).isEqualTo("APROBADA");
         UUID actor = UUID.randomUUID();
