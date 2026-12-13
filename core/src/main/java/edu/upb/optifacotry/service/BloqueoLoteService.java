@@ -82,7 +82,7 @@ public class BloqueoLoteService {
         }
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
         String usos = request.usosRestringidos().stream().map(Enum::name).sorted().collect(Collectors.joining(","));
-        String motivo = request.motivo().strip();
+        String motivo = ContextoCalidadLote.textoVisible(request.motivo(), "motivo");
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
             var bloqueo = anterior.get();

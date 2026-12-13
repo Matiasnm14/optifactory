@@ -32,7 +32,7 @@ Una disposición histórica sin clave operativa que retiene una cantidad positiv
 
 Desde V38, las cantidades pendientes de conciliación se excluyen de todos los usos de inventario, incluida la salida general. También se descuentan del saldo físico que Calidad puede comprometer en nuevas decisiones. Después de conciliar una decisión sin salida física, el bloqueo vuelve a restringir esas unidades según sus usos originales y Calidad puede decidir sobre ellas.
 
-- Si se acredita una salida física, Inventario vincula una `SALIDA` existente del mismo artículo, lote, almacén y cantidad, registrada desde la fecha del bloqueo cuando consta. El movimiento debe estar sin reversión ni otra disposición asociada. Para un reproceso, la evidencia debe incluir su operación de orden. La conciliación reduce la restricción y conserva el saldo físico registrado.
+- Si se acredita una salida física, Inventario vincula una `SALIDA` existente del mismo artículo, lote y cantidad, registrada desde la fecha del bloqueo cuando consta. Cuando el bloqueo identifica un almacén, la salida debe coincidir con él. Para un bloqueo sin almacén, la salida registrada acredita el almacén de esa disposición. El movimiento debe estar sin reversión ni otra disposición asociada. Para un reproceso, la evidencia debe incluir su operación de orden. La conciliación reduce la restricción y conserva el saldo físico registrado.
 - Si se verifica que no hubo salida, Calidad registra esa constatación con su justificación. La cantidad vuelve al saldo pendiente de decisión y sigue restringida hasta una nueva decisión. La consulta del historial devuelve `CONCILIADA_SIN_SALIDA` o `CONCILIADA_CON_SALIDA` y el ajuste con su responsable y fecha.
 
 ## Permisos y ámbitos
@@ -44,9 +44,10 @@ Desde V38, las cantidades pendientes de conciliación se excluyen de todos los u
 | Confirmar descarte o devolución a proveedor | `INVENTARIO` | Área del lote y el contexto del movimiento. |
 | Anular una salida pendiente o conciliar sin salida | `CALIDAD` | Área del lote. |
 | Conciliar con una salida registrada | `INVENTARIO` | Área del lote y el contexto del movimiento. |
+| Asignar el área inicial de un lote sin origen de producción | `INVENTARIO` | Área asignada a la cuenta. |
 | Consultar materiales disponibles para una operación | `OPERACION`, `SUPERVISION_PRODUCCION` | Área de la orden. La consulta solo incluye artículos de la receta de esa operación. |
 
-El lote producido hereda `ordenes_produccion.area_id`, incluso cuando la orden está sin línea. Para lotes sin orden, Inventario asigna el área explícita mediante `areaId` al dar de alta el lote. Quien registra el lote debe tener esa área asignada. Los lotes históricos sin ámbito verificable quedan fuera del flujo de Calidad, y sus bloqueos siguen afectando el saldo. Los historiales y totales paginados respetan el área. [Matriz de permisos](MATRIZ_PERMISOS.md)
+El lote producido hereda `ordenes_produccion.area_id`, incluso cuando la orden está sin línea. Para lotes sin orden, Inventario asigna el área explícita mediante `areaId` al dar de alta el lote. También puede asignar el área por primera vez a un lote histórico sin origen de producción, incluso con movimientos o bloqueos registrados. La asignación conserva los datos del lote y registra el área, la cuenta y la fecha en auditoría. Calidad accede al lote desde el área asignada. Los historiales y totales paginados respetan el área. [Matriz de permisos](MATRIZ_PERMISOS.md)
 
 Cuando el lote producido tiene movimientos o bloqueos, cambiar la orden o la operación de catálogo de su operación de origen devuelve `409`.
 
@@ -69,6 +70,7 @@ Con 100 físicas, una reserva de 30 y un bloqueo de 20, el mínimo garantizado e
 
 ## API y reintentos
 
+- `PUT /api/v1/lotes/{id}` acepta un cuerpo con solo `areaId` para asignar el área inicial del lote histórico.
 - `POST /api/v1/bloqueos-lote` recibe `loteId`, `almacenId`, `cantidad`, `usosRestringidos`, `motivo`, `claveOperacion` y el `reservaId` opcional.
 - `POST /api/v1/disposiciones-lote` recibe `bloqueoId`, `decision`, `cantidad`, `justificacion` y `claveOperacion`. `REPROCESO` requiere `operacionOrdenId`. Para disponer de unidades ya asignadas, se envía `reprocesoOrigenId`.
 - `POST /api/v1/disposiciones-lote/{id}/confirmar` recibe `claveOperacion`. Ejecuta toda la cantidad pendiente de esa disposición y devuelve el movimiento vinculado.
@@ -78,5 +80,7 @@ Con 100 físicas, una reserva de 30 y un bloqueo de 20, el mínimo garantizado e
 - `GET /api/v1/operaciones-orden/{id}/disponibilidad-materiales` expone el saldo para consumo ordinario de esa operación.
 
 El mismo actor que reenvía una clave con un comando equivalente obtiene el identificador y los datos de registro originales. Si cambia el comando, recibe `409`. Al confirmar la salida se vincula el movimiento dentro de la misma transacción. Las altas de Calidad, los movimientos y las reservas comparten el bloqueo por artículo.
+
+Los motivos y justificaciones deben contener al menos un carácter visible. Un texto compuesto solo por espacios, controles, marcas de composición o caracteres invisibles devuelve `400`.
 
 Las decisiones de ámbito, reproceso y confirmación de este documento se implementan sobre los contratos publicados de P3 y las rutas de consumo disponibles en P1. La revisión conjunta queda en el PR de esta HU.

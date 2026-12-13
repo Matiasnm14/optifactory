@@ -31,16 +31,18 @@ public class LoteService {
     private final MovimientoInventarioRepository movimientos;
     private final BloqueoLoteRepository bloqueos;
     private final ContextoCalidadLote contextoCalidad;
+    private final AuditoriaCambioService auditoria;
 
     public LoteService(LoteRepository repository, PermisosService permisos, EntidadesJpa entidades,
                        MovimientoInventarioRepository movimientos, BloqueoLoteRepository bloqueos,
-                       ContextoCalidadLote contextoCalidad) {
+                       ContextoCalidadLote contextoCalidad, AuditoriaCambioService auditoria) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.movimientos = movimientos;
         this.bloqueos = bloqueos;
         this.contextoCalidad = contextoCalidad;
+        this.auditoria = auditoria;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD')")
@@ -76,7 +78,16 @@ public class LoteService {
     public LoteResponseDto update(UUID id, LoteRequestDto request) {
         var actor = permisos.actorActual();
         Lote entidad = entidades.bloquear(Lote.class, id);
+        if (entidad.getOperacionOrigen() == null && entidad.getArea() == null && request.areaId() != null) {
+            return asignarAreaInicial(entidad, request, actor.areas());
+        }
         verificarAreas(entidad, actor.areas());
+        if (soloArea(request)) {
+            if (!request.areaId().equals(entidades.id(entidad.getArea()))) {
+                throw new ConflictException("La asignación inicial es para lotes sin área ni operación de origen.");
+            }
+            return toResponse(entidad);
+        }
         boolean conMovimientos = movimientos.existsByLote_Id(id);
         boolean conBloqueos = bloqueos.existsByLote_Id(id);
         if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId()) && (conMovimientos || conBloqueos)) {
@@ -91,6 +102,28 @@ public class LoteService {
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
+    }
+
+    private LoteResponseDto asignarAreaInicial(Lote lote, LoteRequestDto request, Set<UUID> areas) {
+        AmbitoAreas.verificar(areas, () -> AmbitoAreas.presentes(request.areaId()));
+        var anterior = toResponse(lote);
+        if (!soloArea(request) && (request.operacionOrigenId() != null
+                || !Objects.equals(request.articuloId(), anterior.articuloId())
+                || !Objects.equals(request.codigo(), anterior.codigo())
+                || !Objects.equals(request.fecha(), anterior.fecha())
+                || !Objects.equals(request.vencimiento(), anterior.vencimiento()))) {
+            throw new ConflictException("La asignación inicial solo permite indicar el área del lote.");
+        }
+        lote.setArea(entidades.referencia(Area.class, request.areaId()));
+        repository.flush();
+        var respuesta = toResponse(lote);
+        auditoria.auditarCambioDeCatalogo("lotes", lote.getId(), "ASIGNAR_AREA", anterior, respuesta);
+        return respuesta;
+    }
+
+    private static boolean soloArea(LoteRequestDto request) {
+        return request.areaId() != null && request.articuloId() == null && request.operacionOrigenId() == null
+                && request.codigo() == null && request.fecha() == null && request.vencimiento() == null;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")

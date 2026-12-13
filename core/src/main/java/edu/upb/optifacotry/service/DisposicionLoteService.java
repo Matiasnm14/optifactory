@@ -94,9 +94,10 @@ public class DisposicionLoteService {
         var bloqueo = contexto.bloqueoVisible(request.bloqueoId(), actor.areas());
         var articulo = contexto.bloquearArticulo(bloqueo.getLote());
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
+        String justificacion = ContextoCalidadLote.textoVisible(request.justificacion(), "justificación");
         var anterior = repository.findByClaveOperacion(request.claveOperacion());
         if (anterior.isPresent()) {
-            verificarReintento(anterior.get(), request, actor.usuarioId());
+            verificarReintento(anterior.get(), request, actor.usuarioId(), justificacion);
             return toResponse(anterior.get());
         }
 
@@ -104,7 +105,7 @@ public class DisposicionLoteService {
         disposicion.setBloqueo(bloqueo);
         disposicion.setDecision(request.decision().name());
         disposicion.setCantidad(request.cantidad());
-        disposicion.setJustificacion(request.justificacion().strip());
+        disposicion.setJustificacion(justificacion);
         disposicion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         disposicion.setDecididaEn(Instant.now().truncatedTo(ChronoUnit.MICROS));
         disposicion.setClaveOperacion(request.claveOperacion());
@@ -177,7 +178,7 @@ public class DisposicionLoteService {
 
     private void registrarAjuste(DisposicionLote disposicion, TipoAjuste tipo, UUID clave, String justificacion,
                                  PermisosService.Actor actor, UUID movimientoId) {
-        String motivo = justificacion.strip();
+        String motivo = ContextoCalidadLote.textoVisible(justificacion, "justificación");
         var anterior = ajusteDe(disposicion.getId());
         if (anterior != null) {
             if (anterior.tipo() != tipo || !anterior.claveOperacion().equals(clave)
@@ -207,6 +208,8 @@ public class DisposicionLoteService {
         var salida = movimientosRepository.findOne(filtro.and((r, c, b) -> b.equal(r.get("id"), movimientoId)))
                 .orElseThrow(() -> new ResourceNotFoundException(movimientoId));
         var bloqueo = disposicion.getBloqueo();
+        UUID almacenBloqueo = entidades.id(bloqueo.getAlmacen());
+        UUID almacenSalida = entidades.id(salida.getAlmacen());
         String decision = decisionHistorica(disposicion);
         boolean destinoInvalido = switch (decision) {
             case "REPROCESO" -> salida.getOperacionOrden() == null;
@@ -216,7 +219,7 @@ public class DisposicionLoteService {
         if (!TipoMovimientoInventario.SALIDA.name().equals(salida.getTipo())
                 || !Objects.equals(entidades.id(bloqueo.getLote().getArticulo()), entidades.id(salida.getArticulo()))
                 || !Objects.equals(entidades.id(bloqueo.getLote()), entidades.id(salida.getLote()))
-                || bloqueo.getAlmacen() == null || !entidades.id(bloqueo.getAlmacen()).equals(entidades.id(salida.getAlmacen()))
+                || almacenSalida == null || (almacenBloqueo != null && !almacenBloqueo.equals(almacenSalida))
                 || salida.getCantidad() == null || disposicion.getCantidad() == null || salida.getCantidad().signum() <= 0
                 || salida.getCantidad().compareTo(disposicion.getCantidad()) != 0
                 || salida.getRegistradoEn() == null
@@ -326,12 +329,13 @@ public class DisposicionLoteService {
         return contexto.saldoReproceso(reprocesoId);
     }
 
-    private void verificarReintento(DisposicionLote anterior, DisposicionLoteRequestDto request, UUID actor) {
+    private void verificarReintento(DisposicionLote anterior, DisposicionLoteRequestDto request, UUID actor,
+                                    String justificacion) {
         if (!request.bloqueoId().equals(entidades.id(anterior.getBloqueo()))
                 || !actor.equals(entidades.id(anterior.getResponsable()))
                 || !request.decision().name().equals(anterior.getDecision())
                 || request.cantidad().compareTo(anterior.getCantidad()) != 0
-                || !request.justificacion().strip().equals(anterior.getJustificacion())
+                || !justificacion.equals(anterior.getJustificacion())
                 || !Objects.equals(request.reprocesoOrigenId(), entidades.id(anterior.getReprocesoOrigen()))
                 || !Objects.equals(request.operacionOrdenId(), entidades.id(anterior.getOperacionOrden()))) {
             throw new ConflictException("La clave de operación ya está en uso.");
