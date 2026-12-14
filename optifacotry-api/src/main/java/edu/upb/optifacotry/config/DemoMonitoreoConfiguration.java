@@ -13,6 +13,8 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 public class DemoMonitoreoConfiguration {
     @Bean
     ApplicationRunner datosMonitoreoDemo(DataSource dataSource) {
-        return args -> new ResourceDatabasePopulator(new ClassPathResource("demo/monitoreo.sql")).execute(dataSource);
+        return args -> new ResourceDatabasePopulator(
+                new ClassPathResource("demo/monitoreo.sql"),
+                new ClassPathResource("demo/panel.sql")).execute(dataSource);
     }
 }
