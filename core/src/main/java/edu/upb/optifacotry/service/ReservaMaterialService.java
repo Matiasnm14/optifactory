@@ -3,12 +3,14 @@ package edu.upb.optifacotry.service;
 import edu.upb.optifacotry.repository.dto.request.ReservaMaterialRequestDto;
 import edu.upb.optifacotry.repository.dto.response.ReservaMaterialResponseDto;
 import edu.upb.optifacotry.repository.entity.Almacen;
+import edu.upb.optifacotry.repository.entity.EventoReserva;
+import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.ReservaMaterial;
 import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
-import edu.upb.optifacotry.repository.repos.BloqueoLoteRepository;
+import edu.upb.optifacotry.repository.repos.EventoReservaRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -18,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -25,34 +28,36 @@ import java.util.UUID;
 
 @Service
 public class ReservaMaterialService {
-    private static final Set<String> CERRADAS = Set.of("LIBERADA", "CANCELADA", "CONSUMIDA");
 
     private final ReservaMaterialRepository repository;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final MaterialesOrdenService materiales;
     private final MovimientoInventarioService inventario;
-    private final BloqueoLoteRepository bloqueos;
+    private final EventoReservaRepository eventos;
     private final ContextoCalidadLote contextoCalidad;
 
     public ReservaMaterialService(ReservaMaterialRepository repository,
                                   PermisosService permisos,
                                   EntidadesJpa entidades, MovimientoInventarioService inventario, MaterialesOrdenService materiales,
-                                  BloqueoLoteRepository bloqueos, ContextoCalidadLote contextoCalidad) {
+                                  EventoReservaRepository eventos, ContextoCalidadLote contextoCalidad) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.inventario = inventario;
         this.materiales = materiales;
-        this.bloqueos = bloqueos;
+        this.eventos = eventos;
         this.contextoCalidad = contextoCalidad;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<ReservaMaterialResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                ReservaMaterialRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<ReservaMaterialResponseDto> findAll(UUID ordenId, Pageable pageable) {
+        var filtro = ReservaMaterialRepository.visibles(permisos.actorActual().areas());
+        if (ordenId != null) {
+            filtro = filtro.and((r, q, b) -> b.equal(r.get("orden").get("id"), ordenId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
@@ -84,7 +89,11 @@ public class ReservaMaterialService {
 
         // Serializar también órdenes distintas que compiten por el mismo saldo.
         var articulo = entidades.bloquear(Articulo.class, request.articuloId());
-        var lote = request.loteId() == null ? null : contextoCalidad.loteVisible(request.loteId(), actor.areas());
+        var lote = entidades.referencia(Lote.class, request.loteId());
+        if (lote != null) {
+            AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(
+                    entidades.id(orden.getArea()), contextoCalidad.area(lote)));
+        }
         if (lote != null && (!Boolean.TRUE.equals(articulo.getRequiereLote())
                 || !request.articuloId().equals(entidades.id(lote.getArticulo())))) {
             throw new InvalidRequestException("El lote no corresponde al artículo de la reserva.");
@@ -117,88 +126,60 @@ public class ReservaMaterialService {
         return toResponse(guardada);
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional
     public ReservaMaterialResponseDto update(UUID id, ReservaMaterialRequestDto request) {
-        var actor = permisos.actorActual();
-        ReservaMaterial entidad = entidades.bloquear(ReservaMaterial.class, id);
-        verificarAreas(entidad, actor.areas());
-        if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId())) {
-            throw new InvalidRequestException("La reserva conserva su artículo de origen.");
+        var reserva = bloquearVisible(id);
+        if (!"LIBERADA".equalsIgnoreCase(request.estado())
+                || !Objects.equals(entidades.id(reserva.getArticulo()), request.articuloId())
+                || !Objects.equals(entidades.id(reserva.getAlmacen()), request.almacenId())
+                || !Objects.equals(entidades.id(reserva.getLote()), request.loteId())
+                || !Objects.equals(entidades.id(reserva.getOrden()), request.ordenId())
+                || request.cantidad() == null || reserva.getCantidad() == null
+                || reserva.getCantidad().compareTo(request.cantidad()) != 0) {
+            throw new ConflictException("Solo se permite liberar la reserva conservando sus referencias y cantidad.");
         }
-        if (request.articuloId() != null) entidades.bloquear(Articulo.class, request.articuloId());
-        protegerCruceConfirmado(entidad, request);
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
-        verificarSaldo(entidad);
-        repository.flush();
-        entidades.refrescar(entidad);
-        return toResponse(entidad);
+        return liberar(reserva, request.motivo());
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional
-    public void delete(UUID id) {
-        var actor = permisos.actorActual();
-        ReservaMaterial entidad = entidades.bloquear(ReservaMaterial.class, id);
-        verificarAreas(entidad, actor.areas());
-        if (entidad.getArticulo() != null) entidades.bloquear(Articulo.class, entidades.id(entidad.getArticulo()));
-        repository.delete(entidad);
-        repository.flush();
+    public ReservaMaterialResponseDto liberar(UUID id, String motivo) {
+        return liberar(bloquearVisible(id), motivo);
     }
 
-    private void verificarAreas(ReservaMaterial entidad, Set<UUID> areas) {
-        AmbitoAreas.verificar(areas, () -> {
-            var orden = entidad.getOrden();
-            var lote = entidad.getLote();
-            return AmbitoAreas.presentes(orden == null ? null : entidades.id(orden.getArea()),
-                    lote == null ? null : contextoCalidad.area(lote));
-        });
+    private ReservaMaterial bloquearVisible(UUID id) {
+        var reserva = entidades.bloquear(ReservaMaterial.class, id);
+        var filtro = ReservaMaterialRepository.visibles(permisos.actorActual().areas());
+        if (!repository.exists(filtro.and((r, q, b) -> b.equal(r.get("id"), id)))) {
+            throw new ResourceNotFoundException(id);
+        }
+        return reserva;
     }
 
-    private void protegerCruceConfirmado(ReservaMaterial reserva, ReservaMaterialRequestDto request) {
-        if (bloqueos.existsByReserva_Id(reserva.getId())
-                && (!Objects.equals(entidades.id(reserva.getAlmacen()), request.almacenId())
-                    || !Objects.equals(entidades.id(reserva.getLote()), request.loteId())
-                    || !Objects.equals(entidades.id(reserva.getOrden()), request.ordenId())
-                    || request.cantidad() == null || reserva.getCantidad() == null
-                    || reserva.getCantidad().compareTo(request.cantidad()) != 0
-                    || (!ContextoCalidadLote.reservaVigente(reserva) && request.estado() != null
-                        && "ACTIVA".equalsIgnoreCase(request.estado().strip())))) {
-            throw new ConflictException("Una reserva con cruce confirmado conserva sus referencias y cantidad y solo puede cerrarse.");
+    private ReservaMaterialResponseDto liberar(ReservaMaterial reserva, String motivo) {
+        String razon = TextoVisible.exigir(motivo, "motivo");
+        if (!ContextoCalidadLote.reservaVigente(reserva)) {
+            throw new ConflictException("La reserva ya no está vigente.");
         }
+        if (reserva.getArticulo() == null || reserva.getCantidad() == null || reserva.getCantidad().signum() <= 0) {
+            throw new ConflictException("Revise el material y la cantidad de la reserva histórica.");
+        }
+        entidades.bloquear(Articulo.class, entidades.id(reserva.getArticulo()));
+        reserva.setEstado("LIBERADA");
+        registrarEvento(reserva, "LIBERACION", razon);
+        return toResponse(reserva);
     }
 
-    private void applyRequest(ReservaMaterialRequestDto request, ReservaMaterial entity) {
-        entity.setOrden(entidades.referencia(OrdenProduccion.class, request.ordenId()));
-        entity.setArticulo(entidades.referencia(Articulo.class, request.articuloId()));
-        entity.setAlmacen(entidades.referencia(Almacen.class, request.almacenId()));
-        entity.setLote(entidades.referencia(Lote.class, request.loteId()));
-        entity.setCantidad(request.cantidad());
-        String estado = request.estado() == null ? "" : request.estado().strip().toUpperCase(Locale.ROOT);
-        if (!"ACTIVA".equals(estado) && !CERRADAS.contains(estado)) {
-            throw new InvalidRequestException("Estado de reserva inválido.");
-        }
-        entity.setEstado(estado);
-    }
-
-    private void verificarSaldo(ReservaMaterial reserva) {
-        UUID articuloId = entidades.id(reserva.getArticulo());
-        UUID almacenId = entidades.id(reserva.getAlmacen());
-        if (articuloId == null || almacenId == null || reserva.getCantidad() == null
-                || reserva.getCantidad().signum() <= 0) {
-            throw new InvalidRequestException("La reserva requiere artículo, almacén y cantidad positiva.");
-        }
-        var articulo = entidades.bloquear(Articulo.class, articuloId);
-        var lote = reserva.getLote();
-        if (lote != null && (!Boolean.TRUE.equals(articulo.getRequiereLote())
-                || !articuloId.equals(entidades.id(lote.getArticulo())))) {
-            throw new InvalidRequestException("El lote no corresponde al artículo de la reserva.");
-        }
-        if (!CERRADAS.contains(reserva.getEstado()) && reserva.getCantidad().compareTo(inventario.saldoUtilizable(
-                articuloId, almacenId, entidades.id(lote), lote == null, reserva.getId())) > 0) {
-            throw new ConflictException("La reserva supera la cantidad utilizable verificable.");
-        }
+    private void registrarEvento(ReservaMaterial reserva, String accion, String motivo) {
+        var evento = new EventoReserva();
+        evento.setReserva(reserva);
+        evento.setAccion(accion);
+        evento.setCantidad(reserva.getCantidad());
+        evento.setMotivo(motivo);
+        evento.setResponsable(entidades.referencia(Usuario.class, permisos.actorActual().usuarioId()));
+        evento.setOcurridoEn(Instant.now());
+        eventos.saveAndFlush(evento);
     }
 
     private ReservaMaterialResponseDto toResponse(ReservaMaterial entity) {

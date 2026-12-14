@@ -6365,6 +6365,8 @@ class OptifacotryApplicationTests {
 				.contentType(MediaType.APPLICATION_JSON).content(datosReservaCalidad(caso, 25))).andExpect(status().isConflict());
 		mvc.perform(put("/api/v1/reservas-materiales/{id}", reserva).with(caso.inventario()).with(csrf())
 				.contentType(MediaType.APPLICATION_JSON).content(datosReservaCalidad(caso, 30).replace("ACTIVA", "LIBERADA")))
+				.andExpect(status().isBadRequest());
+		enviarAlta("reservas-materiales/" + reserva + "/liberacion", "{\"motivo\":\"Autorizar disposición\"}", caso.inventario())
 				.andExpect(status().isOk());
 		confirmarCalidad(pendiente, claveConfirmacionCalidad(), caso.inventario());
 		comprobarSaldoCalidad(caso, 95, 15, 80);
@@ -10601,5 +10603,24 @@ class OptifacotryApplicationTests {
 			mvc.perform(get("/api/v1/ordenes-produccion/{id}/materiales", orden).with(caso.inventario()))
 					.andExpect(status().isOk()).andExpect(jsonPath("$[0].disponible").value(3));
 		}
+	}
+
+	@Test
+	void reservasHu13LiberarExigeMotivoYRespetaCalidad() throws Exception {
+		var caso = prepararCalidadLote("hu13-liberar", false, 10);
+		var id = altaComo("reservas-materiales", datosReservaCalidad(caso, 6), caso.inventario()).path("id").asText();
+		altaComo("bloqueos-lote", agregarCampo(datosBloqueoCalidad(caso, 4, UUID.randomUUID(), "\"RESERVA\""),
+				"reservaId", id), caso.calidad());
+		String ruta = "reservas-materiales/" + id + "/liberacion";
+		enviarAlta(ruta, "{\"motivo\":\"  \u200B\"}", caso.inventario()).andExpect(status().isBadRequest());
+		mvc.perform(get("/api/v1/reservas-materiales").param("ordenId", caso.orden().toString()).with(caso.inventario()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(1))
+				.andExpect(jsonPath("$.content[0].estado").value("ACTIVA"));
+		String motivo = "{\"motivo\":\"Cambio de plan\"}";
+		enviarAlta(ruta, motivo, caso.inventario()).andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("LIBERADA"));
+		enviarAlta(ruta, motivo, caso.inventario()).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/materiales", caso.orden()).with(caso.inventario()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$[0].reservada").value(0))
+				.andExpect(jsonPath("$[0].disponible").value(6));
 	}
 }

@@ -9,6 +9,7 @@ public record ReservaMaterialRequestDto(
     UUID almacenId,
     UUID loteId,
     BigDecimal cantidad,
-    String estado
+    String estado,
+    String motivo
 ) {
 }
