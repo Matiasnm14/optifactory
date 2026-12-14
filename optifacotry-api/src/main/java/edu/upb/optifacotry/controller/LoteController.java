@@ -2,9 +2,14 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.LoteRequestDto;
 import edu.upb.optifacotry.repository.dto.response.LoteResponseDto;
+import edu.upb.optifacotry.repository.dto.response.TrazabilidadLoteResponseDto;
+import edu.upb.optifacotry.repository.repos.LoteRepository;
 import edu.upb.optifacotry.service.LoteService;
+import edu.upb.optifacotry.service.TrazabilidadLoteService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -29,7 +34,10 @@ public class LoteController {
 
     private final LoteService service;
 
-    public LoteController(LoteService service) {
+    private final TrazabilidadLoteService trazabilidad;
+
+    public LoteController(LoteService service, TrazabilidadLoteService trazabilidad) {
+        this.trazabilidad = trazabilidad;
         this.service = service;
     }
 
@@ -38,9 +46,21 @@ public class LoteController {
         return new PagedModel<>(service.findAll(pageable));
     }
 
+    @GetMapping("/selector")
+    public PagedModel<LoteRepository.Opcion> opciones(@RequestParam(defaultValue = "") String texto,
+                                                      @PageableDefault(size = 25) Pageable pageable) {
+        var pagina = PageRequest.of(pageable.getPageNumber(), Math.min(100, pageable.getPageSize()));
+        return new PagedModel<>(service.opciones(texto, pagina));
+    }
+
     @GetMapping("/{id}")
     public LoteResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/trazabilidad")
+    public TrazabilidadLoteResponseDto trazabilidad(@PathVariable UUID id) {
+        return trazabilidad.consultar(id);
     }
 
     @PostMapping

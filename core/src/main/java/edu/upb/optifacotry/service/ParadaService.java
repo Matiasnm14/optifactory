@@ -50,14 +50,14 @@ public class ParadaService {
         this.alertas = alertas;
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @PreAuthorize("@permisosService.puedeConsultarParadas()")
     @Transactional(readOnly = true)
     public Page<ParadaResponseDto> findAll(Pageable pageable) {
         return repository.findAll(
                 ParadaRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO')")
+    @PreAuthorize("@permisosService.puedeConsultarParadas()")
     @Transactional(readOnly = true)
     public ParadaResponseDto findById(UUID id) {
         var filtro = ParadaRepository.visibles(permisos.actorActual().areas());

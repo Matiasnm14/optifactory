@@ -10,6 +10,7 @@ public record InspeccionResponseDto(
     UUID inspectorId,
     Instant realizadaEn,
     Integer cantidadMuestras,
-    String estado
+    String estado,
+    String codigoLote
 ) {
 }

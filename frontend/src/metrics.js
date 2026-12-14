@@ -63,3 +63,12 @@ export function totalsByUnit(orders) {
 export function normalize(value) {
   return String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es').trim();
 }
+
+// Mismo criterio de contenido visible que TextoVisible en el servidor.
+const visibleCharacter = /[^\p{Z}\p{C}\p{M}\u115F\u1160\u2800\u3164\uFFA0]/u;
+
+export function lotLabel({ codigo, id, duplicado }) {
+  const code = codigo?.trim();
+  if (!code || !visibleCharacter.test(code)) return id;
+  return duplicado ? code + ' · ' + id : code;
+}

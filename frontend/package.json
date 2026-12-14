@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "scripts": { "build": "node build.mjs", "test": "node --test src/metrics.test.js" },
+  "scripts": { "build": "node build.mjs", "test": "node --test src/metrics.test.js && esbuild src/traceability.test.jsx --bundle --platform=node --jsx=automatic --packages=external --outfile=node_modules/.cache/traceability.test.cjs && node node_modules/.cache/traceability.test.cjs" },
   "dependencies": { "react": "19.2.0", "react-dom": "19.2.0" },
   "devDependencies": { "esbuild": "0.25.12" }
 }
