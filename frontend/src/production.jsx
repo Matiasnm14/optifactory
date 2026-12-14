@@ -91,7 +91,7 @@ export function Production({ id, session, navigate }) {
           <div><dt>Fecha objetivo</dt><dd>{detail.fechaObjetivo || 'Sin fecha'}</dd></div>
           <div><dt>Creada</dt><dd>{showDate(detail.creadoEn)}</dd></div>
         </dl><Progress value={detail.progress} label={detail.codigo || 'Orden'} />
-        {session?.roles.includes('SUPERVISION_PRODUCCION') && <OrderMaterials key={id} orderId={id} />}
+        {session?.roles.includes('SUPERVISION_PRODUCCION') && <OrderMaterials key={id} orderId={id} state={detail.estado} />}
         <p className="decision"><a className="button" href={`/ordenes-produccion/${detail.id}`}>Gestionar orden</a></p>
       </> : <Empty>Esta orden no está disponible en tus áreas.</Empty>}</Query>
     </Dialog>}

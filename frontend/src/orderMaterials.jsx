@@ -1,22 +1,71 @@
-import { useCallback } from 'react';
-import { api, useRequest } from './api.js';
-import { formatNumber } from './metrics.js';
-import { Query, Table } from './ui.jsx';
+import { useCallback, useState } from 'react';
+import { api, post, useRequest } from './api.js';
+import { completedOrder, formatNumber } from './metrics.js';
+import { Query, Select, Table } from './ui.jsx';
 
 const quantity = value => value == null ? 'Sin verificar' : formatNumber(value);
 
-export function OrderMaterials({ orderId }) {
+function Reserve({ orderId, material, saved }) {
+  const [index, setIndex] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const option = material.opciones[index];
+  const maximum = option && Math.min(option.disponible, material.pendiente);
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !option) return;
+    const cantidad = new FormData(event.currentTarget).get('quantity');
+    setBusy(true);
+    setError('');
+    try {
+      await post('reservas-materiales', { ordenId: orderId, articuloId: material.articuloId,
+        almacenId: option.almacenId, loteId: option.loteId, cantidad });
+      saved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  return <form onSubmit={submit}>
+    <h4>Reservar {material.nombre || material.codigo || material.articuloId}</h4>
+    <Select label="Almacén · lote · disponible" required value={index} disabled={busy}
+      onChange={event => setIndex(event.target.value)}
+      options={material.opciones.map((o, i) => [i, [o.almacen || o.almacenId,
+        o.loteId && ((o.lote?.trim() || 'Lote') + ' (' + o.loteId + ')'),
+        quantity(o.disponible) + ' ' + material.unidad].filter(Boolean).join(' · ')])} />
+    {option && <label>Cantidad ({material.unidad})
+      <input key={index} type="number" name="quantity" step="any" min="0" max={maximum}
+        defaultValue={maximum} required disabled={busy} />
+    </label>}
+    {error && <p role="alert">{error}</p>}
+    <button className="primary" disabled={!option || busy}>Confirmar reserva</button>
+  </form>;
+}
+
+export function OrderMaterials({ orderId, state }) {
+  const [selected, select] = useState(null);
+  const [message, setMessage] = useState('');
+  const open = !completedOrder.has(state) && state !== 'CANCELADA';
   const request = useRequest(useCallback(signal =>
     api('/api/v1/ordenes-produccion/' + orderId + '/materiales', { signal }), [orderId]));
   return <section>
     <h3>Materiales de la orden</h3>
-    <Query request={request}>{rows => <Table caption="Necesidades de materiales" rows={rows}
-      headers={['Material', 'Unidad', 'Requerida', 'Reservada', 'Por reservar', 'Disponible', 'Falta en stock']}
+    {message && <p role="status">{message}</p>}
+    <button onClick={() => { select(null); request.refresh(); }} disabled={request.pending}>Actualizar saldos</button>
+    <Query request={request}>{rows => <><Table caption="Necesidades de materiales" rows={rows}
+      headers={['Material', 'Unidad', 'Requerida', 'Reservada', 'Por reservar', 'Disponible', 'Falta en stock', 'Acción']}
       empty="La orden no tiene materiales requeridos."
       row={m => <tr key={m.articuloId}>
         <td>{m.nombre || m.codigo || m.articuloId}</td><td>{m.unidad}</td>
         <td>{quantity(m.requerida)}</td><td>{quantity(m.reservada)}</td><td>{quantity(m.pendiente)}</td>
         <td>{quantity(m.disponible)}</td><td>{quantity(m.faltante)}</td>
-      </tr>} />}</Query>
+        <td>{open && m.pendiente > 0 && m.disponible > 0 &&
+          <button disabled={request.pending} onClick={() => { select(selected === m ? null : m); setMessage(''); }}>
+            {selected === m ? 'Cancelar' : 'Reservar'}
+          </button>}</td>
+      </tr>} />
+      {selected && rows.includes(selected) && <Reserve key={selected.articuloId} orderId={orderId} material={selected}
+        saved={() => { select(null); setMessage('Reserva registrada.'); request.refresh(); }} />}
+    </>}</Query>
   </section>;
 }
