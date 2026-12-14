@@ -9,6 +9,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Formula;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -24,7 +26,11 @@ public class SolicitudReposicion extends BaseEntity {
     private Articulo articulo;
 
     @Column(name = "cantidad", columnDefinition = "numeric")
+    @ColumnTransformer(read = "case when abs(cantidad) < cast('Infinity' as numeric) then cantidad end")
     private BigDecimal cantidad;
+
+    @Formula("case when abs(cantidad) >= cast('Infinity' as numeric) then cast(cantidad as text) end")
+    private String cantidadNoFinita;
 
     @Column(name = "motivo", columnDefinition = "text")
     private String motivo;
@@ -32,6 +38,10 @@ public class SolicitudReposicion extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "orden_id", foreignKey = @ForeignKey(name = "fk_solicitudes_reposicion_orden_id"))
     private OrdenProduccion orden;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "area_id")
+    private Area area;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "solicitante_id", foreignKey = @ForeignKey(name = "fk_solicitudes_reposicion_solicitante_id"))

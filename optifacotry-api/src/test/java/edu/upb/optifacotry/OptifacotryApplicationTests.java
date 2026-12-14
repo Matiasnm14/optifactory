@@ -10082,4 +10082,180 @@ class OptifacotryApplicationTests {
 				inventario).andExpect(status().isConflict());
 		altaComo("reservas-materiales", reservaSinLote.formatted(caso.articulo(), caso.almacen(), caso.orden(), 100), inventario);
 	}
+
+	@Test
+	void reposicionConYSinOrdenQuedaPendienteEnSuArea() throws Exception {
+		var caso = prepararCalidadLote("reposicion-alta", false, 0);
+		String base = """
+				{"articuloId":"%s","cantidad":2.5,"motivo":"  Bajo mínimo  "}
+				""".formatted(caso.articulo()).strip();
+		var sesion = deserializar(mvc.perform(get("/api/v1/sesion").with(caso.inventario())).andExpect(status().isOk()));
+		var libre = altaComo("solicitudes-reposicion", base, caso.inventario());
+		assertThat(libre.path("solicitanteId").asText()).isEqualTo(sesion.path("usuarioId").asText());
+		assertThat(libre.path("creadaEn").asText()).isNotBlank();
+		assertThat(libre.path("estado").asText()).isEqualTo("PENDIENTE");
+		assertThat(libre.path("motivo").asText()).isEqualTo("Bajo mínimo");
+		assertThat(libre.path("cantidad").asDouble()).isEqualTo(2.5);
+		String conOrden = agregarCampo(base, "ordenId", caso.orden().toString());
+		var vinculada = altaComo("solicitudes-reposicion", conOrden, caso.inventario());
+		assertThat(vinculada.path("ordenId").asText()).isEqualTo(caso.orden().toString());
+		assertThat(vinculada.path("areaId").asText()).isEqualTo(libre.path("areaId").asText()).isNotBlank();
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk()));
+		assertThat(lista.path("content").size()).isEqualTo(2);
+		for (String invalida : new String[]{base.replace("2.5", "0"), base.replace("2.5", "-1"),
+				base.replace("Bajo mínimo", "\u200B"), base.replace("\"" + caso.articulo() + "\"", "null")}) {
+			enviarAlta("solicitudes-reposicion", invalida, caso.inventario()).andExpect(status().isBadRequest());
+		}
+		var otro = prepararCalidadLote("reposicion-otra", false, 0);
+		enviarAlta("solicitudes-reposicion", conOrden.replace(caso.articulo().toString(), otro.articulo().toString()),
+				caso.inventario()).andExpect(status().isBadRequest());
+		enviarAlta("solicitudes-reposicion", conOrden, otro.inventario()).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-reposicion", agregarCampo(base, "areaId", libre.path("areaId").asText()),
+				otro.inventario()).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-reposicion", base, caso.calidad()).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void reposicionExigeJustificacionYProtegeLaDecision() throws Exception {
+		var caso = prepararCalidadLote("reposicion-rechazo", false, 0);
+		var solicitud = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":6,"motivo":"Faltante","ordenId":"%s"}
+				""".formatted(caso.articulo(), caso.orden()), caso.inventario());
+		String ruta = "solicitudes-reposicion/" + solicitud.path("id").asText();
+		String destino = ruta + "/decision";
+		String aprobar = "{\"decision\":\"APROBAR\"}";
+		var ajeno = usuarioDeArea("inventario-ajeno-reposicion", altaArea("Externa reposición"), "INVENTARIO");
+		mvc.perform(get("/api/v1/" + ruta).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/" + ruta).with(caso.calidad())).andExpect(status().isForbidden());
+		enviarAlta(destino, aprobar, ajeno).andExpect(status().isForbidden());
+		enviarAlta(destino, aprobar, caso.calidad()).andExpect(status().isForbidden());
+		for (String invalida : new String[]{"{}", "{\"decision\":\"RECHAZAR\"}",
+				"{\"decision\":\"RECHAZAR\",\"justificacion\":\"\u200B\"}"}) {
+			enviarAlta(destino, invalida, caso.inventario()).andExpect(status().isBadRequest());
+		}
+		var responsable = usuarioDeArea("responsable-reposicion", solicitud.path("areaId").asText(), "INVENTARIO");
+		var sesion = deserializar(mvc.perform(get("/api/v1/sesion").with(responsable)).andExpect(status().isOk()));
+		enviarAlta(destino, """
+				{"decision":"RECHAZAR","justificacion":"  Pedido en tránsito  "}
+				""", responsable).andExpect(status().isOk());
+		enviarAlta(destino, aprobar, caso.inventario()).andExpect(status().isConflict());
+		var finalizada = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(finalizada.path("estado").asText()).isEqualTo("RECHAZADA");
+		assertThat(finalizada.path("decision").asText()).isEqualTo("RECHAZAR");
+		assertThat(finalizada.path("justificacion").asText()).isEqualTo("Pedido en tránsito");
+		assertThat(finalizada.path("decididoPor").asText()).isEqualTo(sesion.path("usuarioId").asText());
+		assertThat(finalizada.path("decididoEn").asText()).isNotBlank();
+	}
+
+	@Test
+	void reposicionAdmiteUnaSolaAprobacionConcurrente() throws Exception {
+		var caso = prepararCalidadLote("reposicion-concurrente", false, 0);
+		var solicitud = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":1,"motivo":"Faltante"}
+				""".formatted(caso.articulo()), caso.inventario());
+		String ruta = "solicitudes-reposicion/" + solicitud.path("id").asText();
+		var inicio = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			Callable<Integer> aprobar = () -> {
+				inicio.await(10, TimeUnit.SECONDS);
+				return enviarAlta(ruta + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+						.andReturn().getResponse().getStatus();
+			};
+			var a = ejecutor.submit(aprobar);
+			var b = ejecutor.submit(aprobar);
+			assertThat(java.util.List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(200, 409);
+		}
+		var resultado = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(resultado.path("estado").asText()).isEqualTo("APROBADA");
+		assertThat(resultado.path("decision").asText()).isEqualTo("APROBAR");
+	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void reposicionHistoricaSinSolicitanteNiFechaRequiereConciliacion() throws Exception {
+		var caso = prepararCalidadLote("reposicion-historica", false, 0);
+		UUID id = UUID.randomUUID();
+		insertarReposicionesHistoricas(() -> jdbc.update("""
+				INSERT INTO solicitudes_reposicion (id, articulo_id, cantidad, motivo, orden_id, estado)
+				VALUES (?, ?, 3, 'Nivel bajo', ?, 'PENDIENTE')
+				""", id, caso.articulo(), caso.orden()));
+
+		String ruta = "solicitudes-reposicion/" + id;
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk()));
+		var detalle = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(lista.path("content").get(0)).isEqualTo(detalle);
+		assertThat(detalle.path("estado").asText()).isEqualTo("PENDIENTE_CONCILIACION");
+		String mensaje = detalle.path("mensajeConciliacion").asText();
+		assertThat(mensaje).contains("solicitante", "fecha de creación");
+		for (String datos : new String[]{"{\"decision\":\"APROBAR\"}",
+				"{\"decision\":\"RECHAZAR\",\"justificacion\":\"Pedido duplicado\"}"}) {
+			var problema = deserializar(enviarAlta(ruta + "/decision", datos, caso.inventario())
+					.andExpect(status().isConflict()));
+			assertThat(problema.path("detail").asText()).isEqualTo(mensaje);
+		}
+		assertThat(jdbc.queryForObject("""
+				SELECT estado = 'PENDIENTE' AND decision IS NULL AND decidido_en IS NULL AND decidido_por IS NULL
+				    AND solicitante_id IS NULL AND creada_en IS NULL FROM solicitudes_reposicion WHERE id = ?
+				""", Boolean.class, id)).isTrue();
+	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void reposicionHistoricaNoFinitaNoImpideConsultarNiResolverLaValida() throws Exception {
+		var caso = prepararCalidadLote("reposicion-no-finita", false, 0);
+		var valida = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":2.75,"motivo":"Nivel bajo","ordenId":"%s"}
+				""".formatted(caso.articulo(), caso.orden()), caso.inventario());
+		UUID idValida = UUID.fromString(valida.path("id").asText());
+		insertarReposicionesHistoricas(() -> jdbc.update("""
+				INSERT INTO solicitudes_reposicion
+				    (id, articulo_id, cantidad, motivo, orden_id, solicitante_id, creada_en, estado)
+				SELECT gen_random_uuid(), articulo_id, especial::numeric, motivo, orden_id, solicitante_id, creada_en, estado
+				FROM solicitudes_reposicion CROSS JOIN unnest(ARRAY['NaN','Infinity','-Infinity']) AS valores(especial)
+				WHERE id = ?
+				""", idValida));
+
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk())).path("content");
+		assertThat(lista.size()).isEqualTo(4);
+		var especiales = new java.util.ArrayList<String>();
+		for (var fila : lista) {
+			String ruta = "solicitudes-reposicion/" + fila.path("id").asText();
+			if (idValida.toString().equals(fila.path("id").asText())) {
+				assertThat(fila.path("cantidad").asDouble()).isEqualTo(2.75);
+				assertThat(fila.path("cantidadNoFinita").isNull()).isTrue();
+				assertThat(fila.path("estado").asText()).isEqualTo("PENDIENTE");
+				continue;
+			}
+			var detalle = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario()))
+					.andExpect(status().isOk()));
+			assertThat(detalle).isEqualTo(fila);
+			assertThat(fila.path("cantidad").isNull()).isTrue();
+			String original = fila.path("cantidadNoFinita").asText();
+			especiales.add(original);
+			assertThat(fila.path("estado").asText()).isEqualTo("PENDIENTE_CONCILIACION");
+			assertThat(fila.path("mensajeConciliacion").asText()).contains("cantidad", original);
+			enviarAlta(ruta + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+					.andExpect(status().isConflict());
+			assertThat(jdbc.queryForObject("SELECT cantidad::text FROM solicitudes_reposicion WHERE id = ?",
+					String.class, UUID.fromString(fila.path("id").asText()))).isEqualTo(original);
+		}
+		assertThat(especiales).containsExactlyInAnyOrder("NaN", "Infinity", "-Infinity");
+		enviarAlta("solicitudes-reposicion/" + idValida + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("APROBADA"));
+	}
+
+	private void insertarReposicionesHistoricas(Runnable insertar) {
+		// Reproducir el registro previo a V46 y restaurar su CHECK NOT VALID antes de consultar la API.
+		String control = jdbc.queryForObject("""
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'solicitudes_reposicion'::regclass AND conname = 'ck_reposicion_datos'
+				""", String.class);
+		jdbc.execute("ALTER TABLE solicitudes_reposicion DROP CONSTRAINT ck_reposicion_datos");
+		insertar.run();
+		jdbc.execute("ALTER TABLE solicitudes_reposicion ADD CONSTRAINT ck_reposicion_datos " + control);
+	}
 }

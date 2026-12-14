@@ -8,14 +8,17 @@ public record SolicitudReposicionResponseDto(
     UUID id,
     UUID articuloId,
     BigDecimal cantidad,
+    String cantidadNoFinita,
     String motivo,
     UUID ordenId,
+    UUID areaId,
     UUID solicitanteId,
     Instant creadaEn,
     String estado,
     String decision,
     String justificacion,
     UUID decididoPor,
-    Instant decididoEn
+    Instant decididoEn,
+    String mensajeConciliacion
 ) {
 }
