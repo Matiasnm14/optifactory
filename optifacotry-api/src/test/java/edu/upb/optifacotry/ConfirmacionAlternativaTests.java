@@ -33,6 +33,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,7 +63,11 @@ class ConfirmacionAlternativaTests {
     private final UUID parada = UUID.randomUUID();
     private final UUID supervisor = UUID.randomUUID();
     private final UUID reserva = UUID.randomUUID();
+    private final UUID receta = UUID.randomUUID();
+    private final UUID articulo = UUID.randomUUID();
+    private final UUID operacion = UUID.randomUUID();
     private final String loginSupervisor = "hu39-supervisor-" + supervisor;
+    private final String loginEditor = "hu39-editor-receta-" + supervisor;
     private final String loginOperador = "hu39-operador-" + supervisor;
     private final String loginAjeno = "hu39-ajeno-" + supervisor;
     private final Instant inicio = Instant.now().truncatedTo(ChronoUnit.DAYS).plus(2, ChronoUnit.DAYS).plusSeconds(54000);
@@ -85,7 +90,6 @@ class ConfirmacionAlternativaTests {
                 maquina, linea, maquinaDestino, destino);
         UUID producto = UUID.randomUUID();
         UUID version = UUID.randomUUID();
-        UUID operacion = UUID.randomUUID();
         UUID operacionOrden = UUID.randomUUID();
         UUID turno = UUID.randomUUID();
         jdbc.update("insert into productos (id,nombre,unidad,activo) values (?,'Producto HU39','unidades',true)", producto);
@@ -111,12 +115,11 @@ class ConfirmacionAlternativaTests {
         jdbc.update("insert into paradas (id,maquina_id,linea_id,orden_id,inicio,descripcion) values (?,?,?,?,now(),'Parada de prueba')",
                 parada, maquina, linea, orden);
 
-        UUID articulo = UUID.randomUUID();
         UUID almacen = UUID.randomUUID();
         jdbc.update("insert into articulos (id,nombre,unidad,activo,requiere_lote) values (?,'Material HU39','kg',true,false)", articulo);
         jdbc.update("insert into almacenes (id,nombre,activo) values (?,'Almacén HU39',true)", almacen);
         jdbc.update("insert into materiales_requeridos (id,operacion_id,articulo_id,cantidad_por_unidad) values (?,?,?,2)",
-                UUID.randomUUID(), operacion, articulo);
+                receta, operacion, articulo);
         jdbc.update("""
                 insert into movimientos_inventario (id,tipo,articulo_id,almacen_id,cantidad,registrado_en)
                 values (?,'ENTRADA',?,?,200,now())
@@ -242,6 +245,65 @@ class ConfirmacionAlternativaTests {
         comprobarOrdenSinTraslado();
     }
 
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void dejaPendienteElTrasladoSiLaRecetaCambiaYLaReservaYaNoAlcanza() throws Exception {
+        cuenta(UUID.randomUUID(), area, loginEditor, "SUPERVISION_PRODUCCION");
+        verificarCambioConcurrente("restricciones.MATERIAL_" + articulo, conexion ->
+                cambiarReceta().andExpect(status().isOk()).andExpect(jsonPath("$.cantidadPorUnidad").value(3)));
+
+        assertThat(jdbc.queryForObject("""
+                select (a.nueva_verificacion #>> '{materiales,0,requerida}')::numeric = 180
+                   and (a.nueva_verificacion #>> '{materiales,0,cubierta}')::numeric = 120
+                from aplicaciones_alternativa a
+                join evaluaciones_interrupcion e on e.id=a.evaluacion_id
+                where e.orden_id=? and a.estado='PENDIENTE'
+                """, Boolean.class, orden)).isTrue();
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void laEdicionDeRecetaEsperaHastaQueTerminaUnaConfirmacionYaVerificada() throws Exception {
+        cuenta(UUID.randomUUID(), area, loginEditor, "SUPERVISION_PRODUCCION");
+        String id = comparar(true);
+        String firma = leer(vista(id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.materiales[0].requerida").value(120))).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+
+        try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
+            conexion.setAutoCommit(false);
+            try (var barrera = conexion.createStatement()) {
+                barrera.execute("lock table eventos_orden in share mode");
+                int bloqueador;
+                try (var filas = barrera.executeQuery("select pg_backend_pid()")) {
+                    assertThat(filas.next()).isTrue();
+                    bloqueador = filas.getInt(1);
+                }
+                var aplicacion = ejecutor.submit(() -> aplicar(id, firma));
+                int confirmacion = esperarBloqueoPostgresql(bloqueador, "insert into eventos_orden");
+                var edicion = ejecutor.submit(this::cambiarReceta);
+                esperarBloqueoPostgresql(confirmacion, "update materiales_requeridos");
+                conexion.commit();
+
+                aplicacion.get(20, TimeUnit.SECONDS).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.estado").value("APLICADA"));
+                edicion.get(20, TimeUnit.SECONDS).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.cantidadPorUnidad").value(3));
+            } finally {
+                conexion.rollback();
+            }
+        }
+        assertThat(jdbc.queryForObject("select linea_id from ordenes_produccion where id=?", UUID.class, orden))
+                .isEqualTo(destino);
+    }
+
+    private ResultActions cambiarReceta() throws Exception {
+        var datos = json.createObjectNode().put("operacionId", operacion.toString())
+                .put("articuloId", articulo.toString()).put("cantidadPorUnidad", 3);
+        return mvc.perform(put("/api/v1/materiales-requeridos/{id}", receta).with(user(loginEditor)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.toString()));
+    }
+
     private void insertarParada(Connection conexion) throws Exception {
         try (var alta = conexion.prepareStatement("""
                 insert into paradas (id,maquina_id,inicio,descripcion)
@@ -269,7 +331,7 @@ class ConfirmacionAlternativaTests {
                     }
                 }
                 var respuesta = ejecutor.submit(() -> aplicar(id, firma));
-                esperarConfirmacionEnAutorizacion(bloqueador);
+                esperarBloqueoPostgresql(bloqueador, "usuarios");
                 cambio.ejecutar(conexion);
                 conexion.commit();
                 respuesta.get(20, TimeUnit.SECONDS).andExpect(status().isConflict())
@@ -286,19 +348,23 @@ class ConfirmacionAlternativaTests {
 
     private void comprobarOrdenSinTraslado() {
         assertThat(jdbc.queryForObject("select linea_id from ordenes_produccion where id=?", UUID.class, orden)).isEqualTo(linea);
+        assertThat(jdbc.queryForObject("select inicio_programado from ordenes_produccion where id=?", Timestamp.class, orden))
+                .isEqualTo(Timestamp.from(inicio.minusSeconds(7200)));
+        assertThat(jdbc.queryForObject("select fin_programado from ordenes_produccion where id=?", Timestamp.class, orden))
+                .isEqualTo(Timestamp.from(inicio.plusSeconds(1800)));
         assertThat(jdbc.queryForObject("select count(*) from eventos_orden where orden_id=?", Long.class, orden)).isZero();
     }
 
-    private void esperarConfirmacionEnAutorizacion(int bloqueador) throws InterruptedException {
+    private int esperarBloqueoPostgresql(int bloqueador, String consulta) throws InterruptedException {
         long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         do {
-            if (Boolean.TRUE.equals(jdbc.queryForObject("""
-                    select exists (select 1 from pg_stat_activity
-                    where ? = any(pg_blocking_pids(pid)) and query ilike '%usuarios%')
-                    """, Boolean.class, bloqueador))) return;
+            var procesos = jdbc.queryForList("""
+                    select pid from pg_stat_activity where ? = any(pg_blocking_pids(pid)) and query ilike ?
+                    """, Integer.class, bloqueador, "%" + consulta + "%");
+            if (!procesos.isEmpty()) return procesos.getFirst();
             Thread.sleep(30);
         } while (System.nanoTime() < limite);
-        throw new AssertionError("La confirmación no alcanzó el bloqueo de autorización");
+        throw new AssertionError("No se detectó el bloqueo esperado: " + consulta);
     }
 
     @FunctionalInterface
