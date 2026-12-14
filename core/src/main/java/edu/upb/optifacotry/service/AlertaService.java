@@ -118,7 +118,7 @@ public class AlertaService {
         throw new ForbiddenOperationException("El historial de alertas se conserva.");
     }
 
-    private Specification<Alerta> visibles(PermisosService.Actor actor) {
+    static Specification<Alerta> visibles(PermisosService.Actor actor) {
         var origenes = Arrays.stream(TipoAlerta.values())
                 .filter(tipo -> tipo.destinatarios.stream().anyMatch(actor.roles()::contains))
                 .map(TipoAlerta::name).toList();
