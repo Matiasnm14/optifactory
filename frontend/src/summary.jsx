@@ -3,8 +3,7 @@ import { api, post, resources, useRequest, withOrderProgress } from './api.js';
 import { activeOrder, byId, formatNumber, formatPercent, fullDate, orderMetrics, showDate, totalsByUnit } from './metrics.js';
 import { Badge, Dialog, Empty, Heading, Icon, Notice, Panel, Progress, Query, Select, Stats } from './ui.jsx';
 
-export const productionResources = ['ordenes-produccion', 'versiones-producto', 'productos',
-  'operaciones-orden', 'registros-produccion', 'correcciones-produccion'];
+export const productionResources = ['ordenes-produccion', 'versiones-producto', 'productos'];
 const states = [['OPERANDO', 'Operando'], ['DISPONIBLE', 'Disponible'], ['DETENIDA', 'Detenida']];
 const loadSummary = async signal => ({
   ...await withOrderProgress(await resources(['lineas/estados'],

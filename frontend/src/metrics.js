@@ -1,10 +1,12 @@
 export const labels = {
   OPERANDO: 'Operando', DISPONIBLE: 'Disponible', DETENIDA: 'Detenida', SIN_DATOS: 'Sin datos',
   EN_PRODUCCION: 'En producción', PAUSADA: 'En pausa', COMPLETADA: 'Completada',
+  FINALIZADA: 'Finalizada', CERRADA: 'Cerrada', CANCELADA: 'Cancelada',
   PLANIFICADA: 'Planificada', NO_DISPONIBLE: 'No disponible', MANTENIMIENTO: 'Mantenimiento',
 };
 
 export const activeOrder = new Set(['EN_PRODUCCION', 'PAUSADA']);
+export const completedOrder = new Set(['FINALIZADA', 'CERRADA', 'COMPLETADA']);
 export const formatNumber = value => value == null ? '—' : new Intl.NumberFormat('es-BO', {
   maximumFractionDigits: 3,
 }).format(value);
@@ -36,23 +38,10 @@ export function groupBy(rows, field) {
 export function orderMetrics(data) {
   const versions = byId(data['versiones-producto']);
   const products = byId(data.productos);
-  const operations = groupBy(data['operaciones-orden'], 'ordenId');
-  const records = groupBy(data['registros-produccion'], 'operacionOrdenId');
-  const corrections = groupBy(data['correcciones-produccion'], 'registroId');
   return (data['ordenes-produccion'] ?? []).map(order => {
-    // Only output from the final operation counts towards the order total.
-    const last = (operations.get(order.id) || []).filter(item => item.secuencia != null)
-      .sort((a, b) => b.secuencia - a.secuencia)[0];
-    const observations = records.get(last?.id) || [];
-    const measured = observations.map(record => {
-      const changes = (corrections.get(record.id) || []).filter(item => item.valoresNuevos?.aceptadas != null);
-      const latest = [...changes].sort((a, b) => Date.parse(b.corregidoEn) - Date.parse(a.corregidoEn))[0];
-      return amount(latest?.valoresNuevos?.aceptadas ?? record.aceptadas);
-    }).filter(value => value != null);
     const accumulated = data.orderProgress?.get(order.id);
-    const legacy = measured.length ? measured.reduce((total, value) => total + value, 0) : null;
-    const accepted = !accumulated || accumulated.estado === 'SIN_OPERACION' ? legacy
-      : accumulated.estado === 'SIN_REPORTES' ? null : amount(accumulated.aceptadas);
+    const accepted = accumulated?.estado === 'PARCIAL' || accumulated?.estado === 'CONFIRMADO'
+      ? amount(accumulated.aceptadas) : null;
     const product = products.get(versions.get(order.versionId)?.productoId);
     return { ...order, product, accepted, progress: ratio(accepted, amount(order.cantidadObjetivo)) };
   });

@@ -2,6 +2,8 @@ package edu.upb.optifacotry;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -9,11 +11,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -30,9 +34,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 
 @SpringBootTest(properties = {
-        "optifactory.monitoreo.vigencia-segundos=300"
+        "optifactory.monitoreo.vigencia-segundos=300",
+        "spring.security.user.name=supervisor-hu01",
+        "spring.security.user.password=login-test-local"
 })
 @AutoConfigureMockMvc
 @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -46,6 +53,7 @@ class MonitoreoLineaTests {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired JsonMapper json;
 
     private UUID area;
     private UUID supervisor;
@@ -64,6 +72,56 @@ class MonitoreoLineaTests {
                 insert into usuario_roles (id, usuario_id, rol_id, asignado_en)
                 select ?, ?, id, current_timestamp - interval '1 day' from roles where codigo = 'SUPERVISION_PRODUCCION'
                 """, UUID.randomUUID(), supervisor);
+    }
+
+    @Test
+    void ingresoPersonalizadoConservaCsrfYLaSesionRealDeSpring() throws Exception {
+        mvc.perform(get("/login")).andExpect(status().isOk()).andExpect(forwardedUrl("/acceso/index.html"));
+        mvc.perform(get("/acceso/index.html")).andExpect(status().isOk());
+        mvc.perform(get("/acceso/app.css")).andExpect(status().isOk());
+        mvc.perform(get("/acceso/app.js")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/sesion")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/login").param("username", "supervisor-hu01")
+                        .param("password", "login-test-local"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/login").with(csrf()).param("username", "supervisor-hu01").param("password", "incorrecta"))
+                .andExpect(redirectedUrl("/login?error"));
+
+        var csrfResult = mvc.perform(get("/login/csrf")).andExpect(status().isOk()).andReturn();
+        var token = json.readTree(csrfResult.getResponse().getContentAsByteArray());
+        var anonymous = (MockHttpSession) csrfResult.getRequest().getSession(false);
+        var success = mvc.perform(post("/login").session(anonymous)
+                        .param(token.path("parameterName").asText(), token.path("token").asText())
+                        .param("username", "supervisor-hu01").param("password", "login-test-local"))
+                .andExpect(redirectedUrl("/monitoreo/")).andReturn();
+        var authenticated = (MockHttpSession) success.getRequest().getSession(false);
+        mvc.perform(get("/api/v1/sesion").session(authenticated)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.usuarioId").value(supervisor.toString()));
+        mvc.perform(post("/logout").session(authenticated)).andExpect(status().isForbidden());
+        mvc.perform(post("/logout").session(authenticated).with(csrf())).andExpect(status().isNoContent());
+        assertThat(authenticated.isInvalid()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"logout", "expired"})
+    void avisoDeSesionPermiteReingresarAlPanel(String aviso) throws Exception {
+        var navegador = new MockHttpSession();
+        mvc.perform(get("/login?" + aviso).session(navegador))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("/acceso/index.html"));
+
+        var csrfResult = mvc.perform(get("/login/csrf").session(navegador))
+                .andExpect(status().isOk()).andReturn();
+        var token = json.readTree(csrfResult.getResponse().getContentAsByteArray());
+        var ingreso = mvc.perform(post("/login").session(navegador)
+                        .param(token.path("parameterName").asText(), token.path("token").asText())
+                        .param("username", "supervisor-hu01").param("password", "login-test-local"))
+                .andExpect(redirectedUrl("/monitoreo/")).andReturn();
+
+        var sesion = (MockHttpSession) ingreso.getRequest().getSession(false);
+        mvc.perform(get("/monitoreo/").session(sesion))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("/monitoreo/index.html"));
     }
 
     @Test

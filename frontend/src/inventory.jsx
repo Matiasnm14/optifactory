@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
-import { byId, formatNumber, groupBy, sum } from './metrics.js';
+import { byId, completedOrder, formatNumber, groupBy, sum } from './metrics.js';
 import { Badge, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
 
 const loadInventory = signal => resources(['articulos', 'reservas-materiales', 'almacenes'],
@@ -19,7 +19,8 @@ function NewReservation({ data, close, saved }) {
       loteId: form.get('lot') || null, cantidad: Number(form.get('quantity')), estado: 'ACTIVA',
     })}>
     {data['ordenes-produccion'] ? <Select name="order" label="Orden de producción" required
-      options={data['ordenes-produccion'].filter(item => item.estado !== 'COMPLETADA').map(item => [item.id, item.codigo || item.id])} />
+      options={data['ordenes-produccion'].filter(item => !completedOrder.has(item.estado) && item.estado !== 'CANCELADA')
+        .map(item => [item.id, item.codigo || item.id])} />
       : <label>ID de la orden<input name="order" required pattern={uuid} /></label>}
     <Select label="Material" value={articleId} onChange={event => setArticleId(event.target.value)} required
       options={articles.map(item => [item.id, item.nombre || item.codigo])} />

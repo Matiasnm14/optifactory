@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalize, orderMetrics, totalsByUnit } from './metrics.js';
+import { completedOrder, normalize, orderMetrics, totalsByUnit } from './metrics.js';
 
-test('counts accepted output from the final operation and its latest correction only', () => {
-  const [order] = orderMetrics({
+test('does not substitute operation records for an unavailable consolidated report', () => {
+  const data = {
     'ordenes-produccion': [{ id: 'order', versionId: 'v', cantidadObjetivo: 40 }],
     'versiones-producto': [{ id: 'v', productoId: 'p' }],
     productos: [{ id: 'p', unidad: 'unidades' }],
@@ -19,9 +19,14 @@ test('counts accepted output from the final operation and its latest correction 
       { registroId: 'b', corregidoEn: '2026-01-01', valoresNuevos: { aceptadas: 22 } },
       { registroId: 'b', corregidoEn: '2026-01-02', valoresNuevos: { aceptadas: 24 } },
     ],
-  });
-  assert.equal(order.accepted, 24);
-  assert.equal(order.progress, 60);
+  };
+  const [order] = orderMetrics(data);
+  assert.equal(order.accepted, null);
+  assert.equal(order.progress, null);
+  for (const estado of ['SIN_OPERACION', 'SIN_REPORTES']) {
+    const [unreported] = orderMetrics({ ...data, orderProgress: new Map([['order', { estado, aceptadas: 0 }]]) });
+    assert.equal(unreported.accepted, null);
+  }
 });
 
 test('keeps missing readings distinct from zero and aggregates compatible units only', () => {
@@ -46,4 +51,9 @@ test('prefers consolidated production totals over legacy records', () => {
     orderProgress: new Map([[order.id, { estado: 'PARCIAL', aceptadas: 30 }]]),
   });
   assert.equal(summary.progress, 30);
+});
+
+test('counts finalized and closed orders as completed and keeps cancelled orders distinct', () => {
+  assert.deepEqual(['PROGRAMADA', 'FINALIZADA', 'CANCELADA', 'CERRADA'].filter(state => completedOrder.has(state)),
+    ['FINALIZADA', 'CERRADA']);
 });
