@@ -6,7 +6,6 @@ import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.ReservaMaterial;
 import edu.upb.optifacotry.repository.entity.UsoInventario;
-import edu.upb.optifacotry.repository.repos.HistorialDisponibilidadRetornoRepository;
 import edu.upb.optifacotry.repository.repos.MaterialRequeridoRepository;
 import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
@@ -21,7 +20,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -30,7 +28,7 @@ import java.util.stream.Collectors;
 class RecursosAplicacionAlternativa {
     private final DatosAlternativasOperativas datos;
     private final RevisionPreventivaService mantenimiento;
-    private final HistorialDisponibilidadRetornoRepository retornos;
+    private final DisponibilidadRetornoService retornos;
     private final MaterialRequeridoRepository recetas;
     private final ReservaMaterialRepository reservas;
     private final SaldoInventarioCalidad saldo;
@@ -38,7 +36,7 @@ class RecursosAplicacionAlternativa {
     private final HorarioPlanta horario;
 
     RecursosAplicacionAlternativa(DatosAlternativasOperativas datos, RevisionPreventivaService mantenimiento,
-            HistorialDisponibilidadRetornoRepository retornos, MaterialRequeridoRepository recetas,
+            DisponibilidadRetornoService retornos, MaterialRequeridoRepository recetas,
             ReservaMaterialRepository reservas, SaldoInventarioCalidad saldo, EntidadesJpa entidades,
             HorarioPlanta horario) {
         this.datos = datos;
@@ -59,23 +57,13 @@ class RecursosAplicacionAlternativa {
 
         var bloqueadas = new HashSet<>(datos.maquinasConParada(linea, null, inicio, fin));
         mantenimiento.ventanas(inicio, fin).forEach(v -> bloqueadas.add(v.maquinaId()));
-        // Las paradas se comprueban en el intervalo. Las evaluaciones de retorno son restricciones vigentes.
-        var comprobadas = new HashSet<UUID>();
-        retornos.restricciones(ids, Set.of(area), null).forEach(r -> {
-            comprobadas.add(r.getMaquinaId());
-            if (Boolean.TRUE.equals(r.getEvaluacionPendiente()) || Boolean.TRUE.equals(r.getIntervencion())) {
-                bloqueadas.add(r.getMaquinaId());
-            }
-        });
-        retornos.ultimos(ids).stream()
-                .filter(r -> !"DISPONIBLE".equals(r.getEstado()))
-                .forEach(r -> bloqueadas.add(entidades.id(r.getMaquina())));
+        var habilitadas = retornos.habilitadasParaProgramar(ids, area);
 
         var porOperacion = candidatos.stream().collect(Collectors.groupingBy(DatosAlternativasOperativas.Recurso::operacion,
                 TreeMap::new, Collectors.toList()));
         return porOperacion.entrySet().stream().map(e -> new Maquinas(e.getKey(), e.getValue().stream()
                 .map(DatosAlternativasOperativas.Recurso::maquina).filter(Objects::nonNull)
-                .filter(id -> comprobadas.contains(id) && !bloqueadas.contains(id)).distinct().sorted().toList())).toList();
+                .filter(id -> habilitadas.contains(id) && !bloqueadas.contains(id)).distinct().sorted().toList())).toList();
     }
 
     List<Material> materiales(OrdenProduccion orden, UUID version, BigDecimal pendiente, Instant fin, boolean bloquear,

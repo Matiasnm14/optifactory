@@ -19,8 +19,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -67,22 +69,44 @@ public class DisponibilidadRetornoService {
         Pageable ordenado = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by("id"));
         var areas = permisos.actorActual().areas();
         var pagina = maquinas.findAll(MaquinaRepository.visibles(areas), ordenado);
-        List<UUID> ids = pagina.getContent().stream().map(m -> m.getId()).toList();
-        if (ids.isEmpty()) return pagina.map(m -> new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), "SIN_REGISTRO", "SIN_REGISTRO", null));
-        Map<UUID, HistorialDisponibilidadRetorno> ultimos = historial.ultimos(ids).stream()
+        var estados = calcularDisponibilidad(pagina.getContent(), areas);
+        return pagina.map(m -> estados.getOrDefault(m.getId(), sinRegistro(m)));
+    }
+
+    Set<UUID> habilitadasParaProgramar(List<UUID> ids, UUID areaId) {
+        var areas = Set.of(areaId);
+        var visibles = maquinas.findAll(MaquinaRepository.visibles(areas)
+                .and((raiz, consulta, criterios) -> raiz.get("id").in(ids)));
+        // Una máquina activa sin historial puede programarse si la consulta confirma que no tiene restricciones.
+        return calcularDisponibilidad(visibles, areas).values().stream()
+                .filter(d -> "DISPONIBLE".equals(d.estado()) || "SIN_REGISTRO".equals(d.estado()))
+                .map(DisponibilidadRetornoResponseDto::maquinaId).collect(Collectors.toSet());
+    }
+
+    private Map<UUID, DisponibilidadRetornoResponseDto> calcularDisponibilidad(List<Maquina> equipos, Set<UUID> areas) {
+        if (equipos.isEmpty()) return Map.of();
+        var ids = equipos.stream().map(Maquina::getId).toList();
+        var ultimos = historial.ultimos(ids).stream()
                 .collect(Collectors.toMap(h -> entidades.id(h.getMaquina()), h -> h));
-        Map<UUID, HistorialDisponibilidadRetornoRepository.Restricciones> restricciones = historial.restricciones(ids, areas, null).stream()
+        var restricciones = historial.restricciones(ids, areas, null).stream()
                 .collect(Collectors.toMap(HistorialDisponibilidadRetornoRepository.Restricciones::getMaquinaId, r -> r));
-        return pagina.map(m -> {
-            var h = ultimos.get(m.getId());
-            var r = restricciones.get(m.getId());
-            if (r == null) return new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), "SIN_REGISTRO", "SIN_REGISTRO", null);
-            String bloqueo = motivoRestriccion(m, r);
-            String estado = bloqueo != null ? "NO_DISPONIBLE" : h == null ? "SIN_REGISTRO" : h.getEstado();
-            String motivo = bloqueo != null ? bloqueo : h == null ? "SIN_REGISTRO" : h.getMotivo();
-            return new DisponibilidadRetornoResponseDto(m.getId(), m.getCodigo(), m.getNombre(), estado, motivo,
-                    h == null ? null : h.getOcurridoEn());
-        });
+        var estados = new HashMap<UUID, DisponibilidadRetornoResponseDto>();
+        for (var maquina : equipos) {
+            var restriccion = restricciones.get(maquina.getId());
+            if (restriccion == null) continue;
+            String bloqueo = motivoRestriccion(maquina, restriccion);
+            var ultimo = ultimos.get(maquina.getId());
+            String estado = bloqueo != null ? "NO_DISPONIBLE" : ultimo == null ? "SIN_REGISTRO" : ultimo.getEstado();
+            String motivo = bloqueo != null ? bloqueo : ultimo == null ? "SIN_REGISTRO" : ultimo.getMotivo();
+            estados.put(maquina.getId(), new DisponibilidadRetornoResponseDto(maquina.getId(), maquina.getCodigo(),
+                    maquina.getNombre(), estado, motivo, ultimo == null ? null : ultimo.getOcurridoEn()));
+        }
+        return estados;
+    }
+
+    private DisponibilidadRetornoResponseDto sinRegistro(Maquina maquina) {
+        return new DisponibilidadRetornoResponseDto(maquina.getId(), maquina.getCodigo(), maquina.getNombre(),
+                "SIN_REGISTRO", "SIN_REGISTRO", null);
     }
 
     private String motivoRestriccion(Maquina maquina, HistorialDisponibilidadRetornoRepository.Restricciones restricciones) {

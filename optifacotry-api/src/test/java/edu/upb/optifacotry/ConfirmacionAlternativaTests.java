@@ -334,6 +334,84 @@ class ConfirmacionAlternativaTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("APLICADA"));
     }
 
+    @Test
+    void impideTrasladarMientrasElRetornoSigaVencidoDespuesDeCerrarLaParada() throws Exception {
+        var tecnico = "hu39-tecnico-" + supervisor;
+        var responsable = "hu39-responsable-" + supervisor;
+        UUID responsableId = UUID.randomUUID();
+        cuenta(UUID.randomUUID(), area, tecnico, "MANTENIMIENTO");
+        cuenta(responsableId, area, responsable, "RESPONSABLE_MANTENIMIENTO");
+        UUID intervencion = UUID.randomUUID();
+        jdbc.update("""
+                insert into intervenciones (id,maquina_id,estado,verificacion,resultado)
+                values (?,?,'COMPLETADA','Revisada','Reparada')
+                """, intervencion, maquinaDestino);
+        jdbc.update("""
+                insert into trabajos_intervencion
+                    (id,intervencion_id,clave_operacion,diagnostico,actividades,responsable_id,registrado_en)
+                values (?,?,?,'Falla','Reparación',?,now())
+                """, UUID.randomUUID(), intervencion, UUID.randomUUID(), responsableId);
+
+        aprobarRetorno(intervencion, tecnico, responsable);
+        comprobarDisponibilidadRetorno("DISPONIBLE", "RETORNO_APROBADO");
+        String id = comparar(true);
+        String firma = leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+
+        var datos = json.createObjectNode().put("maquinaId", maquinaDestino.toString())
+                .put("lineaId", destino.toString()).put("inicio", Instant.now().toString())
+                .put("descripcion", "Parada posterior a la autorización de retorno");
+        String paradaPosterior = leer(mvc.perform(post("/api/v1/paradas").with(user(loginSupervisor)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isCreated())).path("id").asText();
+        var cierre = json.createObjectNode().put("fin", Instant.now().toString());
+        mvc.perform(post("/api/v1/paradas/{id}/reanudacion", paradaPosterior).with(user(loginSupervisor)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(cierre.toString()))
+                .andExpect(status().isOk());
+
+        comprobarDisponibilidadRetorno("NO_DISPONIBLE", "PARADA");
+        aplicar(id, firma).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.estado").value("PENDIENTE"))
+                .andExpect(jsonPath("$.restricciones.RETORNO_MAQUINAS").isNotEmpty());
+        comprobarOrdenSinTraslado();
+        vista(id).andExpect(status().isOk()).andExpect(jsonPath("$.confirmacion").isEmpty())
+                .andExpect(jsonPath("$.restricciones.RETORNO_MAQUINAS").isNotEmpty());
+
+        aprobarRetorno(intervencion, tecnico, responsable);
+        comprobarDisponibilidadRetorno("DISPONIBLE", "RETORNO_APROBADO");
+        String nuevaFirma = leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText();
+        assertThat(nuevaFirma).hasSize(64);
+        aplicar(id, nuevaFirma).andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("APLICADA"));
+    }
+
+    private void aprobarRetorno(UUID intervencion, String tecnico, String responsable) throws Exception {
+        String ruta = "/api/v1/retornos-servicio/evaluaciones";
+        String datos = """
+                {"maquinaId":"%s","intervencionId":"%s","sinCondicionesPendientes":true,
+                 "verificaciones":[{"descripcion":"Prueba funcional","resultado":"CONFORME"}]}
+                """.formatted(maquinaDestino, intervencion);
+        String evaluacion = leer(mvc.perform(post(ruta).with(user(tecnico)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos)).andExpect(status().isCreated()))
+                .path("id").asText();
+        mvc.perform(post(ruta + "/{id}/decision", evaluacion).with(user(responsable)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APROBADA\",\"restriccionesRevisadas\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("APROBADA"));
+    }
+
+    private void comprobarDisponibilidadRetorno(String estado, String motivo) throws Exception {
+        var resultado = leer(mvc.perform(get("/api/v1/maquinas/disponibilidad-retorno").with(user(loginSupervisor)))
+                .andExpect(status().isOk()));
+        for (var equipo : resultado.path("content")) {
+            if (maquinaDestino.toString().equals(equipo.path("maquinaId").asText())) {
+                assertThat(equipo.path("estado").asText()).isEqualTo(estado);
+                assertThat(equipo.path("motivo").asText()).isEqualTo(motivo);
+                return;
+            }
+        }
+        throw new AssertionError("La máquina de destino no aparece en la disponibilidad de retorno");
+    }
+
     private void prepararLoteDeReserva() {
         cuenta(UUID.randomUUID(), area, loginInventario, "INVENTARIO");
         jdbc.update("update articulos set requiere_lote=true where id=?", articulo);
