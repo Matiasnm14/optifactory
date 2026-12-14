@@ -133,11 +133,16 @@ public class DisposicionLoteService {
             }
             return toResponse(disposicion);
         }
-        ContextoCalidadLote.exigirSinReservaVigente(disposicion.getBloqueo());
+        var bloqueo = disposicion.getBloqueo();
+        UUID almacenId = entidades.id(bloqueo.getAlmacen());
+        if (almacenId == null) {
+            throw new InvalidRequestException("La salida de Calidad requiere un almacén identificado en el bloqueo.");
+        }
+        ContextoCalidadLote.exigirSinReservaVigente(bloqueo);
         var retirada = jdbc.query("""
-                SELECT cantidad FROM cruces_recepcion_calidad WHERE id = ?
+                SELECT cantidad FROM cruces_recepcion_calidad WHERE id = ? AND almacen_id = ?
                 """, rs -> rs.next() ? rs.getBigDecimal(1).min(disposicion.getCantidad()) : BigDecimal.ZERO,
-                disposicion.getBloqueo().getId());
+                bloqueo.getId(), almacenId);
         var salida = movimientos.registrarSalidaCalidad(disposicion, request.claveOperacion());
         disposicion.setMovimiento(salida);
         if (retirada.signum() > 0 && disposicion.getReprocesoOrigen() == null) {
@@ -312,7 +317,8 @@ public class DisposicionLoteService {
                 WITH compromisos AS (
                     SELECT b.id, least(b.vigente, b.cantidad_asignada) AS asignada,
                            b.pendiente_ejecucion, coalesce(c.cantidad, 0) AS retenida
-                    FROM saldos_bloqueo_lote b LEFT JOIN cruces_recepcion_calidad c ON c.id = b.id
+                    FROM saldos_bloqueo_lote b
+                    LEFT JOIN cruces_recepcion_calidad c ON c.id = b.id AND c.almacen_id = ?
                     WHERE b.lote_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
                 )
                 SELECT s.existentes - coalesce(q.cantidad, 0)
@@ -324,7 +330,7 @@ public class DisposicionLoteService {
                     AND q.almacen_id = s.almacen_id AND q.lote_id = s.lote_id
                 WHERE s.lote_id = ?
                 """, rs -> rs.next() ? rs.getBigDecimal("pendientes_cubiertas") : null,
-                loteId, almacenId, salida, bloqueo.getId(), articuloId, almacenId, loteId, loteId);
+                almacenId, loteId, almacenId, salida, bloqueo.getId(), articuloId, almacenId, loteId, loteId);
         if (saldo == null || cantidad.compareTo(saldo) > 0) {
             throw new ConflictException("El saldo físico del lote no cubre las cantidades pendientes de salida, reproceso y conciliación.");
         }
