@@ -17,6 +17,7 @@ public record SolicitudReposicionResponseDto(
     String decision,
     String justificacion,
     UUID decididoPor,
-    Instant decididoEn
+    Instant decididoEn,
+    String mensajeConciliacion
 ) {
 }

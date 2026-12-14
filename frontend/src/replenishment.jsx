@@ -66,14 +66,18 @@ export function Replenishment({ articles, orders, canListOrders }) {
         <Table caption="Seguimiento de reposiciones" headers={['Solicitud', 'Artículo', 'Área y orden', 'Motivo', 'Estado', 'Decisión']}
           rows={[...data[resource]].sort((a, b) => (b.creadaEn || '').localeCompare(a.creadaEn || ''))} empty="No hay solicitudes de reposición." row={item => <tr key={item.id}>
             <td>{date(item.creadaEn)}<small className="code block">{item.id}</small>
-              <small className="block">Solicitante {item.solicitanteId}</small></td>
+              <small className="block">Solicitante {item.solicitanteId || 'sin registrar'}</small></td>
             <td>{articles.get(item.articuloId)?.nombre || item.articuloId}
               <small className="block">{item.cantidad} {articles.get(item.articuloId)?.unidad}</small></td>
             <td>{areas.get(item.areaId)?.nombre || item.areaId}
               <small className="block">{orders.get(item.ordenId)?.codigo || item.ordenId || 'Sin orden'}</small></td>
             <td>{item.motivo}</td>
-            <td><Badge state={item.estado} /></td>
-            <td>{item.estado === 'PENDIENTE' && !item.decision
+            <td>{item.estado === 'PENDIENTE_CONCILIACION'
+              ? <Badge tone="amber">Pendiente de conciliación</Badge>
+              : <Badge state={item.estado} />}</td>
+            <td>{item.estado === 'PENDIENTE_CONCILIACION'
+              ? item.mensajeConciliacion
+              : item.estado === 'PENDIENTE' && !item.decision
               ? <button className="secondary" disabled={request.pending}
                 onClick={() => { setMessage(''); setSelected(item); }}>Resolver</button>
               : <>{item.decision || '—'}<small className="block">{item.justificacion}</small>

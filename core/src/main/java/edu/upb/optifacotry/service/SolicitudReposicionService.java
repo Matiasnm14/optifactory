@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Set;
 import java.util.UUID;
 
@@ -98,8 +99,11 @@ public class SolicitudReposicionService {
         }
         var area = orden == null ? solicitud.getArea() : orden.getArea();
         AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(entidades.id(area)));
-        if (!"PENDIENTE".equals(solicitud.getEstado()) || solicitud.getDecision() != null
-                || solicitud.getDecididoPor() != null || solicitud.getDecididoEn() != null) {
+        String mensaje = mensajeConciliacion(solicitud);
+        if (mensaje != null) {
+            throw new ConflictException(mensaje);
+        }
+        if (!"PENDIENTE".equals(solicitud.getEstado())) {
             throw new ConflictException("Solo se puede decidir una solicitud pendiente.");
         }
         boolean rechazo = request.decision() == DecisionReposicionRequestDto.Decision.RECHAZAR;
@@ -128,7 +132,27 @@ public class SolicitudReposicionService {
         return area;
     }
 
+    // V46 conserva las filas anteriores, pero exige datos completos en cualquier actualización.
+    private String mensajeConciliacion(SolicitudReposicion solicitud) {
+        if (!"PENDIENTE".equals(solicitud.getEstado())) {
+            return null;
+        }
+        var campos = new ArrayList<String>();
+        if (solicitud.getArticulo() == null) campos.add("artículo");
+        if (solicitud.getCantidad() == null || solicitud.getCantidad().signum() <= 0) campos.add("cantidad positiva");
+        if (!TextoVisible.tieneContenido(solicitud.getMotivo())) campos.add("motivo");
+        if (solicitud.getSolicitante() == null) campos.add("solicitante");
+        if (solicitud.getCreadaEn() == null) campos.add("fecha de creación");
+        if (solicitud.getDecision() != null || solicitud.getJustificacion() != null
+                || solicitud.getDecididoPor() != null || solicitud.getDecididoEn() != null) {
+            campos.add("datos de decisión incompatibles con el estado pendiente");
+        }
+        return campos.isEmpty() ? null : "Pendiente de conciliación. Faltan datos o hay valores inválidos en "
+                + String.join(", ", campos) + ".";
+    }
+
     private SolicitudReposicionResponseDto toResponse(SolicitudReposicion entity) {
+        String mensaje = mensajeConciliacion(entity);
         return new SolicitudReposicionResponseDto(
             entity.getId(),
             entidades.id(entity.getArticulo()),
@@ -138,11 +162,12 @@ public class SolicitudReposicionService {
             entidades.id(entity.getOrden() == null ? entity.getArea() : entity.getOrden().getArea()),
             entidades.id(entity.getSolicitante()),
             entity.getCreadaEn(),
-            entity.getEstado(),
+            mensaje == null ? entity.getEstado() : "PENDIENTE_CONCILIACION",
             entity.getDecision(),
             entity.getJustificacion(),
             entidades.id(entity.getDecididoPor()),
-            entity.getDecididoEn()
+            entity.getDecididoEn(),
+            mensaje
         );
     }
 }

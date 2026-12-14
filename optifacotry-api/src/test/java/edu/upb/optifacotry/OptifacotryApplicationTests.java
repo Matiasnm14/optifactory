@@ -10069,4 +10069,41 @@ class OptifacotryApplicationTests {
 		assertThat(resultado.path("estado").asText()).isEqualTo("APROBADA");
 		assertThat(resultado.path("decision").asText()).isEqualTo("APROBAR");
 	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void reposicionHistoricaSinSolicitanteNiFechaRequiereConciliacion() throws Exception {
+		var caso = prepararCalidadLote("reposicion-historica", false, 0);
+		UUID id = UUID.randomUUID();
+		// Reproducir el registro previo a V46 y restaurar su CHECK NOT VALID antes de consultar la API.
+		String control = jdbc.queryForObject("""
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'solicitudes_reposicion'::regclass AND conname = 'ck_reposicion_datos'
+				""", String.class);
+		jdbc.execute("ALTER TABLE solicitudes_reposicion DROP CONSTRAINT ck_reposicion_datos");
+		jdbc.update("""
+				INSERT INTO solicitudes_reposicion (id, articulo_id, cantidad, motivo, orden_id, estado)
+				VALUES (?, ?, 3, 'Nivel bajo', ?, 'PENDIENTE')
+				""", id, caso.articulo(), caso.orden());
+		jdbc.execute("ALTER TABLE solicitudes_reposicion ADD CONSTRAINT ck_reposicion_datos " + control);
+
+		String ruta = "solicitudes-reposicion/" + id;
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk()));
+		var detalle = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(lista.path("content").get(0)).isEqualTo(detalle);
+		assertThat(detalle.path("estado").asText()).isEqualTo("PENDIENTE_CONCILIACION");
+		String mensaje = detalle.path("mensajeConciliacion").asText();
+		assertThat(mensaje).contains("solicitante", "fecha de creación");
+		for (String datos : new String[]{"{\"decision\":\"APROBAR\"}",
+				"{\"decision\":\"RECHAZAR\",\"justificacion\":\"Pedido duplicado\"}"}) {
+			var problema = deserializar(enviarAlta(ruta + "/decision", datos, caso.inventario())
+					.andExpect(status().isConflict()));
+			assertThat(problema.path("detail").asText()).isEqualTo(mensaje);
+		}
+		assertThat(jdbc.queryForObject("""
+				SELECT estado = 'PENDIENTE' AND decision IS NULL AND decidido_en IS NULL AND decidido_por IS NULL
+				    AND solicitante_id IS NULL AND creada_en IS NULL FROM solicitudes_reposicion WHERE id = ?
+				""", Boolean.class, id)).isTrue();
+	}
 }
