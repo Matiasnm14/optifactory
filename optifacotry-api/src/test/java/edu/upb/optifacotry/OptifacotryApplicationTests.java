@@ -10321,8 +10321,14 @@ class OptifacotryApplicationTests {
 		var material = trazaLote(caso.lote(), caso.calidad());
 		assertThat(material.path("usos").size()).isZero();
 		assertThat(material.path("productosAfectados").size()).isZero();
-		assertThat(material.path("faltantes").size()).isPositive();
-		assertThat(trazaLote(otro.lote(), otro.calidad()).path("materiales").size()).isZero();
+		assertThat(material.path("faltantes").toString()).contains("Usos fuera de tu ámbito (1).",
+				"Lotes producidos fuera de tu ámbito (1).").doesNotContain("Sin operación de origen", "sin lote producido vinculado");
+		assertThat(material.toString()).doesNotContain(otro.lote().toString(), otro.operacion().toString());
+		var producto = trazaLote(otro.lote(), otro.calidad());
+		assertThat(producto.path("materiales").size()).isZero();
+		assertThat(producto.path("faltantes").toString()).contains("Consumos de materiales fuera de tu ámbito (1).")
+				.doesNotContain("Sin consumos netos");
+		assertThat(producto.toString()).doesNotContain(caso.lote().toString(), caso.articulo().toString());
 	}
 
 	private UUID productoTrazado(UUID operacion) {
@@ -10391,5 +10397,85 @@ class OptifacotryApplicationTests {
 		var conPermiso = trazaLote(caso.lote(), caso.calidad()).path("calidad").path("incidencias");
 		assertThat(conPermiso.size()).isEqualTo(2);
 		assertThat(conPermiso.toString()).contains("ALERTA", "Atasco");
+	}
+
+	@Test
+	void trazabilidadLoteCuentaSinAreaSinExponerDatosNiContarDevolucionesTotales() throws Exception {
+		var caso = prepararCalidadLote("traza-sin-area", false, 10);
+		var producto = productoTrazado(caso.operacion());
+		String primero = altaComo("movimientos-inventario", salidaCalidad(caso, 2), caso.inventario()).path("id").asText();
+		devolverTrazado(caso, primero, 2);
+		altaComo("movimientos-inventario", salidaCalidad(caso, 3), caso.inventario());
+		jdbc.update("UPDATE lotes SET area_id = NULL WHERE id = ?", caso.lote());
+		var traza = trazaLote(producto, caso.calidad());
+		assertThat(traza.path("materiales").size()).isZero();
+		assertThat(traza.path("faltantes").toString()).contains("Consumos de materiales sin área identificada (1).")
+				.doesNotContain("Sin consumos netos");
+		assertThat(traza.toString()).doesNotContain(caso.lote().toString(), "traza-sin-area");
+	}
+
+	@Test
+	void trazabilidadLoteConservaInspeccionYAlertaDeLaOrdenConsumidora() throws Exception {
+		var caso = prepararCalidadLote("traza-consumidora", false, 10);
+		asignarRol(caso.calidadId(), "SUPERVISION_PRODUCCION");
+		jdbc.update("INSERT INTO inspecciones (id, lote_id, orden_id) VALUES (?, ?, ?)",
+				UUID.randomUUID(), caso.lote(), caso.orden());
+		jdbc.update("""
+				INSERT INTO alertas (id, area_id, origen, lote_id, orden_id, estado)
+				SELECT ?, area_id, 'PARADA_MAQUINA', ?, id, 'ABIERTA' FROM ordenes_produccion WHERE id = ?
+				""", UUID.randomUUID(), caso.lote(), caso.orden());
+		var calidad = trazaLote(caso.lote(), caso.calidad()).path("calidad");
+		assertThat(calidad.path("inspecciones").get(0).path("alcance").asText()).isEqualTo("LOTE");
+		assertThat(calidad.path("incidencias").get(0).path("tipo").asText()).isEqualTo("ALERTA");
+	}
+
+	@Test
+	void trazabilidadLoteDiferenciaBloqueosParcialesYLevantados() throws Exception {
+		var caso = prepararCalidadLote("traza-vigencia", false, 0);
+		var bloqueo = UUID.randomUUID();
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad) VALUES (?, ?, 5)", bloqueo, caso.lote());
+		for (int cantidad : List.of(2, 3)) {
+			jdbc.update("INSERT INTO disposiciones_lote (id, bloqueo_id, cantidad, decision) VALUES (?, ?, ?, 'LIBERACION')",
+					UUID.randomUUID(), bloqueo, cantidad);
+			var incidencia = trazaLote(caso.lote(), caso.calidad()).path("calidad").path("incidencias").get(0);
+			assertThat(incidencia.path("cantidadVigente").asInt()).isEqualTo(cantidad == 2 ? 3 : 0);
+			assertThat(incidencia.path("estadoBloqueo").asText()).isEqualTo(cantidad == 2 ? "VIGENTE" : "LEVANTADO");
+		}
+	}
+
+	@Test
+	void trazabilidadLoteConservaEnvioSinLineaActualYFueraDelArea() throws Exception {
+		var caso = prepararCalidadLote("traza-traslado", true, 0);
+		UUID maquina = UUID.randomUUID(), linea = UUID.randomUUID();
+		jdbc.update("INSERT INTO maquinas (id, nombre) VALUES (?, 'Nombre privado')", maquina);
+		jdbc.update("INSERT INTO envios_ordenes (id, orden_id, maquina_id) VALUES (?, ?, ?)", UUID.randomUUID(), caso.orden(), maquina);
+		assertThat(trazaLote(caso.lote(), caso.calidad()).path("maquinas").get(0).path("id").asText()).isEqualTo(maquina.toString());
+		jdbc.update("INSERT INTO lineas (id, area_id) VALUES (?, ?)", linea, UUID.fromString(altaArea("Traslado de máquina")));
+		jdbc.update("UPDATE maquinas SET linea_id = ? WHERE id = ?", linea, maquina);
+		var traza = trazaLote(caso.lote(), caso.calidad());
+		assertThat(traza.path("maquinas").get(0).path("vinculo").asText()).isEqualTo("ENVIO_ORDEN");
+		assertThat(traza.toString()).doesNotContain("Nombre privado", "Sin máquina identificada");
+	}
+
+	@Test
+	void trazabilidadLotePaginaCodigosRepetidosSoloEnAreasVisibles() throws Exception {
+		var caso = prepararCalidadLote("traza-selector", false, 0);
+		jdbc.update("INSERT INTO lotes (id, codigo, area_id) SELECT ?, codigo, area_id FROM lotes WHERE id = ?",
+				UUID.randomUUID(), caso.lote());
+		String ruta = "/api/v1/lotes/selector?size=1&texto=TRAZA-selector";
+		mvc.perform(get(ruta).with(caso.calidad())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(2))
+				.andExpect(jsonPath("$.content[0].duplicado").value(true));
+		mvc.perform(get(ruta).with(caso.externo())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0));
+	}
+
+	@Test
+	void trazabilidadLoteSinOrdenDeOrigenNoRevelaUnLoteSinAmbito() throws Exception {
+		var caso = prepararCalidadLote("traza-huerfana", false, 0);
+		UUID operacion = UUID.randomUUID();
+		jdbc.update("INSERT INTO operaciones_orden (id) VALUES (?)", operacion);
+		mvc.perform(get("/api/v1/lotes/{id}/trazabilidad", productoTrazado(operacion)).with(caso.calidad()))
+				.andExpect(status().isNotFound());
 	}
 }

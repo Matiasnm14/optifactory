@@ -3,10 +3,13 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.LoteRequestDto;
 import edu.upb.optifacotry.repository.dto.response.LoteResponseDto;
 import edu.upb.optifacotry.repository.dto.response.TrazabilidadLoteResponseDto;
+import edu.upb.optifacotry.repository.repos.LoteRepository;
 import edu.upb.optifacotry.service.LoteService;
 import edu.upb.optifacotry.service.TrazabilidadLoteService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
@@ -41,6 +44,13 @@ public class LoteController {
     @GetMapping
     public PagedModel<LoteResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
         return new PagedModel<>(service.findAll(pageable));
+    }
+
+    @GetMapping("/selector")
+    public PagedModel<LoteRepository.Opcion> opciones(@RequestParam(defaultValue = "") String texto,
+                                                      @PageableDefault(size = 25) Pageable pageable) {
+        var pagina = PageRequest.of(pageable.getPageNumber(), Math.min(100, pageable.getPageSize()));
+        return new PagedModel<>(service.opciones(texto, pagina));
     }
 
     @GetMapping("/{id}")

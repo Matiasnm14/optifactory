@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import { LotPage, TraceDetail } from './traceability.jsx';
+
+test('pagina los lotes y distingue códigos repetidos o ausentes', () => {
+  const result = {
+    content: [{ id: '1', codigo: 'Único' }, { id: '2', codigo: 'Repetido', duplicado: true }, { id: '3' }],
+    page: { number: 0, totalPages: 3 },
+  };
+  const html = render(<LotPage result={result} id="2" />);
+  assert.match(html, />Único</);
+  assert.match(html, /Repetido · 2/);
+  assert.match(html, />3</);
+  assert.match(html, /Página 1 de 3/);
+  assert.match(html, /disabled="">Anterior/);
+  assert.match(html, /<button>Siguiente/);
+});
+
+const trace = {
+  lote: { codigo: 'PT-7' }, origen: null, maquinas: [], materiales: [], usos: [], productosAfectados: [],
+  calidad: { inspecciones: [], incidencias: [] }, faltantes: ['Consumos de materiales fuera de tu ámbito (1).'],
+};
+
+test('muestra faltantes y distingue bloqueos vigentes, levantados y sin verificar', () => {
+  const incidencias = ['VIGENTE', 'LEVANTADO', 'NO_VERIFICADO'].map((estadoBloqueo, id) =>
+    ({ id, tipo: 'BLOQUEO', alcance: 'LOTE', estadoBloqueo, cantidadVigente: [3, 0, null][id], unidad: 'kg' }));
+  const html = render(<TraceDetail data={{ ...trace, calidad: { inspecciones: [], incidencias } }} />);
+  assert.ok(html.includes(trace.faltantes[0]));
+  assert.match(html, /Vigente.*Cantidad vigente 3 kg/);
+  assert.match(html, /Levantado.*Cantidad vigente 0 kg/);
+  assert.match(html, /No verificado/);
+  assert.equal(html.match(/Cantidad vigente/g).length, 2);
+});
+
+test('permite seguir el material y el producto y muestra el alcance de la inspección', () => {
+  const html = render(<TraceDetail data={{ ...trace,
+    materiales: [{ loteId: 'insumo', movimientoId: 'salida', cantidadNeta: 5, unidad: 'kg' }],
+    productosAfectados: [{ loteId: 'producto' }],
+    calidad: { incidencias: [], inspecciones: [{ id: 'control', alcance: 'ORDEN' }] },
+  }} />);
+  assert.ok(html.includes('href="#personal/insumo"'));
+  assert.ok(html.includes('href="#personal/producto"'));
+  assert.match(html, /Inspección de orden/);
+});

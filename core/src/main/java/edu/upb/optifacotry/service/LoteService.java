@@ -58,6 +58,13 @@ public class LoteService {
 
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD')")
     @Transactional(readOnly = true)
+    public Page<LoteRepository.Opcion> opciones(String texto, Pageable pagina) {
+        var areas = permisos.actorActual().areas();
+        return areas.isEmpty() ? Page.empty(pagina) : repository.opciones(areas, texto.strip(), pagina);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'CALIDAD')")
+    @Transactional(readOnly = true)
     public LoteResponseDto findById(UUID id) {
         var filtro = LoteRepository.visibles(permisos.actorActual().areas());
         return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))

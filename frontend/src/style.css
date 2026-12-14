@@ -273,5 +273,6 @@ dialog::backdrop { background: #15181b87; }
 }
 
 .lot-trace { margin-bottom: 16px; }
-.lot-trace select { width: 100%; min-width: 0; }
+.lot-trace form { margin-bottom: 10px; }
+.lot-trace input, .lot-trace select { width: 100%; min-width: 0; }
 .lot-trace li { margin: 4px 0; }

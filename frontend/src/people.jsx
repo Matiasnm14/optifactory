@@ -4,22 +4,21 @@ import { amount, byId, formatNumber, formatPercent, groupBy, ratio, showDate } f
 import { Badge, Empty, Heading, Panel, Progress, Query, Table } from './ui.jsx';
 
 const loadPeople = signal => resources([], ['personas', 'asignaciones-personal', 'periodos-personal', 'turnos',
-  'persona-capacitaciones', 'capacitaciones', 'lineas', 'inspecciones', 'lotes', 'resultados-inspeccion',
+  'persona-capacitaciones', 'capacitaciones', 'lineas', 'inspecciones', 'resultados-inspeccion',
   'controles-calidad'], signal);
 const current = (item, now) => item.inicio && Date.parse(item.inicio) <= now &&
   (!item.fin || Date.parse(item.fin) > now);
 
 function Quality({ data, id, navigate }) {
-  const lots = byId(data.lotes);
   const controls = byId(data['controles-calidad']);
   const results = groupBy(data['resultados-inspeccion'], 'inspeccionId');
   const inspections = [...(data.inspecciones ?? [])].sort((a, b) => Date.parse(b.realizadaEn) - Date.parse(a.realizadaEn));
-  return <Panel title="Inspecciones de calidad" meta={data.inspecciones && formatNumber(inspections.length)}>
-    {!inspections.length && <Empty>{data.inspecciones ? 'No hay inspecciones registradas.' : 'Tu cuenta no tiene acceso a las inspecciones.'}</Empty>}
+  return <Panel title={id ? "Controles directos del lote" : "Inspecciones de calidad"} meta={!id && data.inspecciones && formatNumber(inspections.length)}>
+    {!id && !inspections.length && <Empty>{data.inspecciones ? 'No hay inspecciones registradas.' : 'Tu cuenta no tiene acceso a las inspecciones.'}</Empty>}
     {id && <div className="alert-item"><button onClick={() => navigate('personal')}>Ver todos los lotes</button></div>}
-    {id && !inspections.some(item => item.loteId === id) && <Empty>Este lote no tiene inspecciones directas visibles.</Empty>}
+    {id && !inspections.some(item => item.loteId === id) && <Empty>Aquí solo se detallan controles registrados directamente en el lote. Las inspecciones de su orden se muestran en Trazabilidad.</Empty>}
     {inspections.filter(item => !id || item.loteId === id).map(inspection => <article className="quality-record" key={inspection.id}>
-      <div className="split"><h3>{lots.get(inspection.loteId)?.codigo || 'Inspección sin lote visible'}</h3>
+      <div className="split"><h3>{inspection.codigoLote || (inspection.ordenId ? 'Inspección de orden' : 'Inspección de lote')}</h3>
         <Badge state={inspection.estado} tone={['ACEPTADA', 'CONFORME', 'APROBADA'].includes(inspection.estado)
           ? 'green' : ['RECHAZADA', 'RETENIDA', 'NO_CONFORME'].includes(inspection.estado) ? 'red' : 'neutral'} /></div>
       <p className="muted">{showDate(inspection.realizadaEn)}</p>
@@ -58,8 +57,8 @@ export function People({ id, navigate, session }) {
       const periods = groupBy(data['periodos-personal']?.filter(item => current(item, now)), 'personaId');
       const assignments = groupBy(data['asignaciones-personal']?.filter(item => current(item, now)), 'lineaId');
       return <>
-        {session?.roles.includes('CALIDAD') && data.lotes &&
-          <Traceability lots={data.lotes} id={id} navigate={navigate} />}
+        {session?.roles.includes('CALIDAD') &&
+          <Traceability id={id} navigate={navigate} />}
         <div className="dashboard-grid people-grid">
         <div className="stack">
           {!assignments.size && <Panel title="Asignaciones vigentes"><Empty>{data['asignaciones-personal']

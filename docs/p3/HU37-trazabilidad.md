@@ -8,7 +8,7 @@ El vínculo con los productos reutiliza la operación de origen y los pasos de l
 
 ## Inspecciones e incidencias (#109)
 
-Las inspecciones indican si se registraron para el lote o para su orden de origen. No se heredan las de otro lote producidas en la misma orden. Se muestran los bloqueos como antecedentes, incluso si ya se levantaron. Las alertas conservan los filtros de destinatario y área. Las paradas de la orden solo aparecen con permiso de consulta de paradas. No se expone el contenido interno de las alertas.
+Las inspecciones indican si se registraron para el lote o para su orden de origen. Las referencias directas al lote se conservan aunque la inspección o la alerta corresponda a una orden consumidora visible. Una referencia explícita a otro lote se excluye aunque coincida la orden. Se muestran los bloqueos como antecedentes, incluso si ya se levantaron. Las alertas conservan los filtros de destinatario y área. Se incluyen solo paradas con orden_id igual a la orden de origen y permiso de lectura de paradas. Una parada de la línea sin orden explícita queda fuera aunque coincida en el tiempo. No se expone el contenido interno de las alertas.
 
 ## Consulta en ambos sentidos (#110)
 
@@ -27,3 +27,16 @@ En **Personal y calidad**, elige un lote en **Trazabilidad de lotes** o ábrelo 
 | faltantes | Advertencias sobre vínculos ausentes o cantidades que no se pudieron verificar. |
 
 Para verificar el recorrido, registrar una salida de 8 unidades hacia una operación y devolver 3. El producto asociado debe mostrar 5 unidades en materiales. El lote de material debe mostrar esa misma salida y el producto relacionado. Al devolver las 5 restantes desaparece el vínculo de consumo neto. El historial de movimientos se conserva.
+
+## Visibilidad y registros incompletos
+
+- Cuando hay consumos netos o sin verificar que el usuario no puede consultar, faltantes informa cuántos se omitieron. Distingue los materiales sin área de los ajenos al ámbito del usuario. Las devoluciones totales se descuentan antes de contar. Los productos ocultos se cuentan una vez por lote y no se exponen sus identificadores.
+- Si el lote solicitado carece de un área autorizada, se mantiene el 404. Si la operación de un lote ya autorizado no permite recuperar una orden visible, origen queda en null y se informa el motivo.
+- El envío vincula a la máquina aunque haya cambiado de línea. Si actualmente no tiene línea o pertenece a otra área, solo se conserva el identificador histórico de la máquina. El nombre y el código actuales quedan ocultos.
+- Para cada bloqueo, cantidadVigente procede de saldos_bloqueo_lote. El estado es VIGENTE si queda material restringido, LEVANTADO si el saldo es cero o NO_VERIFICADO si el saldo es desconocido. Una autorización de descarte pendiente de ejecución no equivale a una salida física.
+
+## Selector y consultas
+
+El selector usa GET /api/v1/lotes/selector?texto=ABC&page=0&size=25. Busca fragmentos de código sin distinguir mayúsculas, limita la página a 100 opciones y ordena por código e identificador. El indicador duplicado considera todas las coincidencias visibles antes de paginar. Se muestra el identificador cuando falta el código o hay duplicados. El panel de controles directos se limita a resultados registrados para el lote. La trazabilidad incluye además las inspecciones de la orden.
+
+La consulta por lote filtra los enlaces antes de unir el origen y los pasos de las porciones. La consulta inversa filtra por las operaciones de consumo. V37 ya indexa lotes.operacion_origen_id. V48 indexa todas las porciones por lote, incluidas las hijas que quedan fuera del índice parcial de V17.

@@ -1,6 +1,5 @@
 package edu.upb.optifacotry.service;
 
-import edu.upb.optifacotry.repository.dto.response.ConsumoLoteResponseDto;
 import edu.upb.optifacotry.repository.dto.response.TrazabilidadLoteResponseDto;
 import edu.upb.optifacotry.repository.dto.response.TrazabilidadLoteResponseDto.Maquina;
 import edu.upb.optifacotry.repository.dto.response.TrazabilidadLoteResponseDto.Origen;
@@ -43,63 +42,80 @@ public class TrazabilidadLoteService {
         var lote = lotes.findById(id);
         var origen = origen(lote.operacionOrigenId(), lote.areaId());
         List<Maquina> maquinas = origen == null ? List.of() : maquinas(origen.ordenId(), lote.areaId());
-        List<ConsumoLoteResponseDto> materiales = origen == null ? List.of() : consumos.materiales(id, actor.areas());
-        var usos = consumos.usos(id, actor.areas());
-        var operaciones = usos.stream().filter(c -> c.cantidadNeta() != null)
-                .map(ConsumoLoteResponseDto::operacionOrdenId).collect(Collectors.toSet());
-        var productos = productos(operaciones, actor.areas());
+        var entradas = origen == null ? new ConsumosLote.Resultado(List.of(), 0, 0, Set.of())
+                : consumos.materiales(id, actor.areas());
+        var salidas = consumos.usos(id, actor.areas());
+        var materiales = entradas.visibles();
+        var usos = salidas.visibles();
+        var enlaces = consumos.productos(salidas.operaciones(), actor.areas());
+        var productos = productos(enlaces);
         var controles = calidad.consultar(id, origen == null ? null : origen.ordenId(), actor);
         var faltantes = new ArrayList<String>();
+        if (entradas.sinArea() > 0) faltantes.add("Consumos de materiales sin área identificada (" + entradas.sinArea() + ").");
+        if (entradas.ocultos() > 0) faltantes.add("Consumos de materiales fuera de tu ámbito (" + entradas.ocultos() + ").");
+        if (salidas.sinArea() > 0) faltantes.add("Usos sin área identificada (" + salidas.sinArea() + ").");
+        if (salidas.ocultos() > 0) faltantes.add("Usos fuera de tu ámbito (" + salidas.ocultos() + ").");
+        long ocultos = enlaces.stream().filter(p -> !p.visible()).map(ConsumosLote.Producto::loteId).distinct().count();
+        if (ocultos > 0) faltantes.add("Lotes producidos fuera de tu ámbito (" + ocultos + ").");
         if (lote.articuloId() == null) faltantes.add("El lote no tiene artículo identificado.");
         if (origen != null) {
             if (origen.lineaId() == null) faltantes.add("Sin línea de producción registrada.");
             if (maquinas.stream().noneMatch(m -> "ENVIO_ORDEN".equals(m.vinculo()))) {
                 faltantes.add("Sin máquina identificada por envío de la orden.");
             }
-            if (materiales.isEmpty()) faltantes.add("Sin consumos netos registrados para las operaciones del lote.");
+            if (entradas.vacio()) faltantes.add("Sin consumos netos registrados para las operaciones del lote.");
             if (materiales.stream().anyMatch(c -> c.loteId() == null)) {
                 faltantes.add("Hay consumos sin lote de material identificado.");
             }
-        } else if (usos.isEmpty()) {
+        } else if (lote.operacionOrigenId() != null) {
+            faltantes.add("La operación de origen no tiene una orden visible.");
+        } else if (salidas.vacio()) {
             faltantes.add("Sin operación de origen ni consumos de producción registrados.");
         }
         if (Stream.concat(materiales.stream(), usos.stream()).anyMatch(c -> c.cantidadNeta() == null)) {
             faltantes.add("Hay movimientos cuya cantidad neta no se puede verificar.");
         }
-        var vinculadas = productos.stream().flatMap(p -> p.operacionesOrdenIds().stream()).collect(Collectors.toSet());
-        if (!vinculadas.containsAll(operaciones)) faltantes.add("Hay operaciones de consumo sin lote producido vinculado.");
+        var vinculadas = enlaces.stream().map(ConsumosLote.Producto::operacionId).collect(Collectors.toSet());
+        if (usos.stream().anyMatch(u -> u.cantidadNeta() != null && !vinculadas.contains(u.operacionOrdenId()))) {
+            faltantes.add("Hay operaciones de consumo sin lote producido vinculado.");
+        }
         if (controles.inspecciones().isEmpty()) faltantes.add("Sin inspecciones visibles del lote o de su orden.");
         return new TrazabilidadLoteResponseDto(lote, origen, maquinas, materiales, usos, productos, controles, faltantes);
     }
 
     private Origen origen(UUID operacion, UUID area) {
         if (operacion == null) return null;
-        return jdbc.queryForObject("""
+        return jdbc.query("""
                 SELECT o.id, o.codigo, p.nombre, l.id, l.nombre
                 FROM operaciones_orden op JOIN ordenes_produccion o ON o.id = op.orden_id
                 LEFT JOIN operaciones_producto p ON p.id = op.operacion_producto_id
                 LEFT JOIN lineas l ON l.id = o.linea_id AND l.area_id = o.area_id
                 WHERE op.id = ? AND o.area_id = ?
                 """, (rs, n) -> new Origen(rs.getObject(1, UUID.class), rs.getString(2), operacion,
-                rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5)), operacion, area);
+                rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5)), operacion, area).stream().findFirst().orElse(null);
     }
 
     private List<Maquina> maquinas(UUID orden, UUID area) {
         return jdbc.query("""
-                SELECT m.id, m.codigo, m.nombre,
+                WITH enviadas AS (
+                    SELECT DISTINCT maquina_id FROM envios_ordenes
+                    WHERE orden_id = ? AND maquina_id IS NOT NULL
+                )
+                SELECT m.id, CASE WHEN l.area_id = o.area_id THEN m.codigo END AS codigo,
+                       CASE WHEN l.area_id = o.area_id THEN m.nombre END AS nombre,
                        CASE WHEN e.maquina_id IS NOT NULL THEN 'ENVIO_ORDEN' ELSE 'LINEA_ACTUAL' END
                 FROM ordenes_produccion o
-                JOIN lineas l ON l.area_id = o.area_id
-                JOIN maquinas m ON m.linea_id = l.id
-                LEFT JOIN (SELECT DISTINCT maquina_id FROM envios_ordenes WHERE orden_id = ?) e ON e.maquina_id = m.id
-                WHERE o.id = ? AND o.area_id = ? AND (l.id = o.linea_id OR e.maquina_id IS NOT NULL)
-                ORDER BY m.codigo, m.id
+                JOIN maquinas m ON m.linea_id = o.linea_id OR m.id IN (SELECT maquina_id FROM enviadas)
+                LEFT JOIN lineas l ON l.id = m.linea_id
+                LEFT JOIN enviadas e ON e.maquina_id = m.id
+                WHERE o.id = ? AND o.area_id = ? AND (l.area_id = o.area_id OR e.maquina_id IS NOT NULL)
+                ORDER BY codigo, m.id
                 """, (rs, n) -> new Maquina(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getString(4)), orden, orden, area);
     }
 
-    private List<Producto> productos(Set<UUID> operaciones, Set<UUID> areas) {
-        var porLote = consumos.productos(operaciones, areas).stream()
+    private List<Producto> productos(List<ConsumosLote.Producto> relaciones) {
+        var porLote = relaciones.stream().filter(ConsumosLote.Producto::visible)
                 .collect(Collectors.groupingBy(ConsumosLote.Producto::loteId, LinkedHashMap::new, Collectors.toList()));
         return porLote.values().stream().map(enlaces -> {
             var p = enlaces.getFirst();

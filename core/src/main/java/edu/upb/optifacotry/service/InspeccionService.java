@@ -69,8 +69,13 @@ public class InspeccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('CALIDAD')")
     @Transactional(readOnly = true)
     public Page<InspeccionResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                InspeccionRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+        var areas = permisos.actorActual().areas();
+        var pagina = repository.findAll(InspeccionRepository.visibles(areas), pageable);
+        var ids = pagina.stream().map(i -> entidades.id(i.getLote())).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (ids.isEmpty()) return pagina.map(this::toResponse);
+        var codigos = lotes.findAll(LoteRepository.visibles(areas).and((r, q, cb) -> r.get("id").in(ids)))
+                .stream().filter(l -> l.getCodigo() != null).collect(Collectors.toMap(Lote::getId, Lote::getCodigo));
+        return pagina.map(i -> toResponse(i, codigos.get(entidades.id(i.getLote()))));
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('CALIDAD')")
@@ -192,9 +197,13 @@ public class InspeccionService {
     }
 
     private InspeccionResponseDto toResponse(Inspeccion inspeccion) {
+        return toResponse(inspeccion, null);
+    }
+
+    private InspeccionResponseDto toResponse(Inspeccion inspeccion, String codigoLote) {
         return new InspeccionResponseDto(inspeccion.getId(), entidades.id(inspeccion.getOrden()),
                 entidades.id(inspeccion.getLote()), entidades.id(inspeccion.getInspector()), inspeccion.getRealizadaEn(),
-                inspeccion.getCantidadMuestras(), inspeccion.getEstado());
+                inspeccion.getCantidadMuestras(), inspeccion.getEstado(), codigoLote);
     }
 
     private MuestraInspeccionResponseDto toResponse(MuestraInspeccion muestra, List<ResultadoInspeccionResponseDto> mediciones) {

@@ -6,6 +6,8 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -24,6 +26,26 @@ public interface LoteRepository extends JpaRepository<Lote, UUID>, JpaSpecificat
             )
             """, nativeQuery = true)
     boolean existeHistorialDeOperacionOrigen(UUID operacionId);
+
+    interface Opcion {
+        UUID getId();
+        String getCodigo();
+        boolean getDuplicado();
+    }
+
+    String FILTRO_SELECTOR = """
+            FROM lotes l
+            LEFT JOIN operaciones_orden op ON op.id = l.operacion_origen_id
+            LEFT JOIN ordenes_produccion o ON o.id = op.orden_id
+            WHERE (CASE WHEN l.operacion_origen_id IS NULL THEN l.area_id ELSE o.area_id END) IN (:areas)
+              AND strpos(lower(coalesce(l.codigo, '')), lower(:texto)) > 0
+            """;
+
+    @Query(value = """
+            SELECT l.id AS id, l.codigo AS codigo, count(*) OVER (PARTITION BY l.codigo) > 1 AS duplicado
+            """ + FILTRO_SELECTOR + " ORDER BY l.codigo, l.id",
+            countQuery = "SELECT count(*) " + FILTRO_SELECTOR, nativeQuery = true)
+    Page<Opcion> opciones(Set<UUID> areas, String texto, Pageable pagina);
 
     static Specification<Lote> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> visibleDesde(raiz, areas, criterios);
