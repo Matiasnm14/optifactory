@@ -10,6 +10,7 @@ public record SolicitudReposicionResponseDto(
     BigDecimal cantidad,
     String motivo,
     UUID ordenId,
+    UUID areaId,
     UUID solicitanteId,
     Instant creadaEn,
     String estado,

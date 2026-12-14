@@ -34,6 +34,10 @@ public class SolicitudReposicion extends BaseEntity {
     private OrdenProduccion orden;
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "area_id")
+    private Area area;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "solicitante_id", foreignKey = @ForeignKey(name = "fk_solicitudes_reposicion_solicitante_id"))
     private Usuario solicitante;
 

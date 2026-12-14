@@ -113,6 +113,7 @@ public class SolicitudReposicionService {
             entity.getCantidad(),
             entity.getMotivo(),
             entidades.id(entity.getOrden()),
+            entidades.id(entity.getOrden() == null ? entity.getArea() : entity.getOrden().getArea()),
             entidades.id(entity.getSolicitante()),
             entity.getCreadaEn(),
             entity.getEstado(),
