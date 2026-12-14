@@ -1,4 +1,4 @@
-import { Release } from './orderMaterials.jsx';
+import { ReservationActions } from './orderMaterials.jsx';
 import { Replenishment } from './replenishment.jsx';
 import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
@@ -85,10 +85,12 @@ export function Inventory({ session }) {
         <Panel title="Reservas"><Table caption="Historial de reservas" headers={['Material', 'Orden', 'Almacén', 'Cantidad', 'Estado', 'Acciones']}
           rows={reservations} empty="Aún no hay reservas registradas." row={item => <tr key={item.id}>
             <td>{articles.get(item.articuloId)?.nombre || 'Material sin nombre'}</td>
-            <td>{orders.has(item.ordenId) ? <a href={`#produccion/${item.ordenId}`}>{orders.get(item.ordenId).codigo || 'Ver orden'}</a> : '—'}</td>
-            <td>{stores.get(item.almacenId)?.nombre || '—'}</td><td>{formatNumber(item.cantidad)}</td>
+            <td>{orders.has(item.ordenId) ? <a href={`#produccion/${item.ordenId}`}>{orders.get(item.ordenId).codigo || 'Ver orden'}</a> : item.ordenId || '—'}</td>
+            <td>{item.almacenNombre || stores.get(item.almacenId)?.nombre || item.almacenId || '—'}
+              {item.loteId && <small className="block">{lotLabel({ id: item.loteId, codigo: item.loteCodigo, duplicado: true })}</small>}
+            </td><td>{item.cantidadNoFinita ? 'Sin verificar' : formatNumber(item.cantidad)}</td>
             <td><Badge tone={open.has(item.estado) ? 'green' : 'neutral'} state={item.estado} /></td>
-            <td><Release reservation={item} saved={() => { setMessage('Reserva liberada.'); request.refresh(); }} /></td>
+            <td><ReservationActions reservation={item} saved={() => { setMessage('Reserva liberada.'); request.refresh(); }} /></td>
           </tr>} /></Panel>
       </>;
     }}</Query>

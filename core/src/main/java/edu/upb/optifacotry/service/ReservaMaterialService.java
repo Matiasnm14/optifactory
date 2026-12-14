@@ -20,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
@@ -72,7 +73,7 @@ public class ReservaMaterialService {
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional
     public ReservaMaterialResponseDto create(ReservaMaterialRequestDto request) {
-        var actor = permisos.actorActual();
+        var actor = permisos.actorActualParaEscritura();
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
         if (request.ordenId() == null || request.articuloId() == null || request.almacenId() == null
                 || (request.estado() != null && !"ACTIVA".equalsIgnoreCase(request.estado().strip()))) {
@@ -110,7 +111,7 @@ public class ReservaMaterialService {
         }
         var visible = materiales.calcular(demanda, actor.areas()).opciones().stream()
                 .filter(o -> o.almacenId().equals(request.almacenId()) && (lote == null || o.loteId().equals(request.loteId())))
-                .map(MaterialesOrdenService.Opcion::disponible).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                .map(MaterialesOrdenService.Opcion::disponible).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (request.cantidad().compareTo(visible) > 0) {
             throw new ConflictException("La reserva supera el saldo disponible en las ubicaciones autorizadas.");
         }
@@ -122,7 +123,7 @@ public class ReservaMaterialService {
         entidad.setCantidad(request.cantidad());
         entidad.setEstado("ACTIVA");
         var guardada = repository.saveAndFlush(entidad);
-        entidades.refrescar(guardada);
+        registrarEvento(guardada, "RESERVA", null);
         return toResponse(guardada);
     }
 
@@ -149,8 +150,9 @@ public class ReservaMaterialService {
     }
 
     private ReservaMaterial bloquearVisible(UUID id) {
+        var actor = permisos.actorActualParaEscritura();
         var reserva = entidades.bloquear(ReservaMaterial.class, id);
-        var filtro = ReservaMaterialRepository.visibles(permisos.actorActual().areas());
+        var filtro = ReservaMaterialRepository.visibles(actor.areas());
         if (!repository.exists(filtro.and((r, q, b) -> b.equal(r.get("id"), id)))) {
             throw new ResourceNotFoundException(id);
         }
@@ -190,7 +192,10 @@ public class ReservaMaterialService {
             entidades.id(entity.getAlmacen()),
             entidades.id(entity.getLote()),
             entity.getCantidad(),
-            entity.getEstado()
+            entity.getCantidadNoFinita(),
+            entity.getEstado(),
+            entity.getAlmacen() == null ? null : entity.getAlmacen().getNombre(),
+            entity.getLote() == null ? null : entity.getLote().getCodigo()
         );
     }
 }

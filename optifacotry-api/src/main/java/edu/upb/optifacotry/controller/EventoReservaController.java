@@ -10,6 +10,7 @@ import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -34,8 +35,9 @@ public class EventoReservaController {
     }
 
     @GetMapping
-    public PagedModel<EventoReservaResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
-        return new PagedModel<>(service.findAll(pageable));
+    public PagedModel<EventoReservaResponseDto> findAll(@RequestParam(required = false) UUID reservaId,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.findAll(reservaId, pageable));
     }
 
     @GetMapping("/{id}")

@@ -10,6 +10,9 @@ public record ReservaMaterialResponseDto(
     UUID almacenId,
     UUID loteId,
     BigDecimal cantidad,
-    String estado
+    String cantidadNoFinita,
+    String estado,
+    String almacenNombre,
+    String loteCodigo
 ) {
 }

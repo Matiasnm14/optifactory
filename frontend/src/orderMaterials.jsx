@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { api, collection, post, useRequest } from './api.js';
-import { completedOrder, formatNumber } from './metrics.js';
+import { completedOrder, formatNumber, lotLabel, showDate } from './metrics.js';
 import { Query, Select, Table } from './ui.jsx';
 
 const quantity = value => value == null ? 'Sin verificar' : formatNumber(value);
@@ -15,6 +15,7 @@ function Reserve({ orderId, material, saved }) {
     event.preventDefault();
     if (busy || !option) return;
     const cantidad = new FormData(event.currentTarget).get('quantity');
+    if (!(Number(cantidad) > 0)) return setError('Indica una cantidad positiva.');
     setBusy(true);
     setError('');
     try {
@@ -31,7 +32,7 @@ function Reserve({ orderId, material, saved }) {
     <Select label="Almacén · lote · disponible" required value={index} disabled={busy}
       onChange={event => setIndex(event.target.value)}
       options={material.opciones.map((o, i) => [i, [o.almacen || o.almacenId,
-        o.loteId && ((o.lote?.trim() || 'Lote') + ' (' + o.loteId + ')'),
+        o.loteId && lotLabel({ id: o.loteId, codigo: o.lote, duplicado: true }),
         quantity(o.disponible) + ' ' + material.unidad].filter(Boolean).join(' · ')])} />
     {option && <label>Cantidad ({material.unidad})
       <input key={index} type="number" name="quantity" step="any" min="0" max={maximum}
@@ -42,11 +43,39 @@ function Reserve({ orderId, material, saved }) {
   </form>;
 }
 
-export function Release({ reservation, saved }) {
+function Events({ id }) {
+  const request = useRequest(useCallback(signal =>
+    collection('eventos-reserva', signal, { reservaId: id, sort: 'ocurridoEn,desc' }), [id]));
+  return <Query request={request}>{events => <EventList events={events} />}</Query>;
+}
+
+export function EventList({ events }) {
+  return events.length ? <ol>
+    {events.map(event => <li key={event.id}>
+      <strong>{event.accion === 'LIBERACION' ? 'Liberación' : event.accion === 'RESERVA' ? 'Reserva' : event.accion}
+        {' · '}{quantity(event.cantidad)}</strong>
+      <small className="block">{showDate(event.ocurridoEn)} · {event.responsableNombre || event.responsableId || 'Sin responsable'}</small>
+      {event.motivo && <span>{event.motivo}</span>}
+    </li>)}
+  </ol> : <p>Sin eventos registrados.</p>;
+}
+
+export function ReservationActions({ reservation, saved }) {
+  const [expanded, expand] = useState(false);
+  return <>
+    <Release reservation={reservation} saved={saved} />
+    <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+      {expanded ? 'Ocultar historial' : 'Ver historial'}
+    </button>
+    {expanded && <Events key={reservation.estado} id={reservation.id} />}
+  </>;
+}
+
+function Release({ reservation, saved }) {
   const [editing, edit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (['LIBERADA', 'CANCELADA', 'CONSUMIDA'].includes(reservation.estado?.trim().toUpperCase())) return null;
+  if (!(reservation.cantidad > 0) || ['LIBERADA', 'CANCELADA', 'CONSUMIDA'].includes(reservation.estado?.trim().toUpperCase())) return null;
   if (!editing) return <button onClick={() => edit(true)}>Liberar</button>;
   return <form onSubmit={async event => {
     event.preventDefault();
@@ -71,6 +100,21 @@ export function Release({ reservation, saved }) {
   </form>;
 }
 
+export function NeedsTable({ rows, selected, open, pending, select }) {
+  return <Table caption="Necesidades de materiales" rows={rows}
+      headers={['Material', 'Unidad', 'Requerida', 'Reservada', 'Por reservar', 'Disponible', 'Falta en stock', 'Acción']}
+      empty="La orden no tiene materiales requeridos."
+      row={m => <tr key={m.articuloId}>
+        <td>{m.nombre || m.codigo || m.articuloId}</td><td>{m.unidad}</td>
+        <td>{quantity(m.requerida)}</td><td>{quantity(m.reservada)}</td><td>{quantity(m.pendiente)}</td>
+        <td>{quantity(m.disponible)}</td><td>{quantity(m.faltante)}</td>
+        <td>{open && m.pendiente > 0 && m.disponible > 0 &&
+          <button disabled={pending} onClick={() => select(selected === m ? null : m)}>
+            {selected === m ? 'Cancelar' : 'Reservar'}
+          </button>}</td>
+      </tr>} />;
+}
+
 export function OrderMaterials({ orderId, state }) {
   const [selected, select] = useState(null);
   const [message, setMessage] = useState('');
@@ -86,18 +130,8 @@ export function OrderMaterials({ orderId, state }) {
     <h3>Materiales de la orden</h3>
     {message && <p role="status">{message}</p>}
     <button onClick={() => { select(null); request.refresh(); }} disabled={request.pending}>Actualizar saldos</button>
-    <Query request={request}>{({ rows, reservations }) => <><Table caption="Necesidades de materiales" rows={rows}
-      headers={['Material', 'Unidad', 'Requerida', 'Reservada', 'Por reservar', 'Disponible', 'Falta en stock', 'Acción']}
-      empty="La orden no tiene materiales requeridos."
-      row={m => <tr key={m.articuloId}>
-        <td>{m.nombre || m.codigo || m.articuloId}</td><td>{m.unidad}</td>
-        <td>{quantity(m.requerida)}</td><td>{quantity(m.reservada)}</td><td>{quantity(m.pendiente)}</td>
-        <td>{quantity(m.disponible)}</td><td>{quantity(m.faltante)}</td>
-        <td>{open && m.pendiente > 0 && m.disponible > 0 &&
-          <button disabled={request.pending} onClick={() => { select(selected === m ? null : m); setMessage(''); }}>
-            {selected === m ? 'Cancelar' : 'Reservar'}
-          </button>}</td>
-      </tr>} />
+    <Query request={request}>{({ rows, reservations }) => <><NeedsTable rows={rows} selected={selected} open={open}
+        pending={request.pending} select={item => { select(item); setMessage(''); }} />
       {selected && rows.includes(selected) && <Reserve key={selected.articuloId} orderId={orderId} material={selected}
         saved={() => { select(null); setMessage('Reserva registrada.'); request.refresh(); }} />}
       <h4>Reservas de la orden</h4>
@@ -107,9 +141,10 @@ export function OrderMaterials({ orderId, state }) {
           const material = rows.find(m => m.articuloId === r.articuloId);
           return <tr key={r.id}>
             <td>{material?.nombre || material?.codigo || r.articuloId}</td>
-            <td>{r.almacenId}<small className="block">{r.loteId || 'Sin lote'}</small></td>
+            <td>{r.almacenNombre || r.almacenId}<small className="block">{r.loteId
+              ? lotLabel({ codigo: r.loteCodigo, id: r.loteId, duplicado: true }) : 'Sin lote'}</small></td>
             <td>{quantity(r.cantidad)} {material?.unidad}</td><td>{r.estado}</td>
-            <td><Release reservation={r} saved={() => {
+            <td><ReservationActions reservation={r} saved={() => {
               select(null); setMessage('Reserva liberada.'); request.refresh();
             }} /></td>
           </tr>;

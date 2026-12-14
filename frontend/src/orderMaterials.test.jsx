@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import { EventList, NeedsTable, ReservationActions } from './orderMaterials.jsx';
+
+test('solo ofrece liberar una reserva vigente con cantidad verificable', () => {
+  const actions = (estado, cantidad) => render(<ReservationActions reservation={{ estado, cantidad }} />);
+  assert.match(actions('ACTIVA', 3), /Liberar/);
+  assert.doesNotMatch(actions('ACTIVA', null), /Liberar/);
+  for (const state of ['LIBERADA', 'CANCELADA', 'CONSUMIDA']) {
+    assert.doesNotMatch(actions(state, 3), /Liberar/);
+    assert.match(actions(state, 3), /Ver historial/);
+  }
+});
+
+test('el historial identifica responsables y motivos sin inventar eventos anteriores', () => {
+  assert.match(render(<EventList events={[]} />), /Sin eventos registrados/);
+  const html = render(<EventList events={[
+    { id: '2', accion: 'LIBERACION', responsableNombre: 'Ana', cantidad: 4, motivo: 'Orden pausada' },
+    { id: '1', accion: 'RESERVA', responsableId: 'usr-1', cantidad: 4 },
+  ]} />);
+  assert.match(html, /Liberación · 4.*Ana.*Orden pausada.*Reserva · 4.*usr-1/);
+});
+
+test('separa lo pendiente de la falta de stock y solo permite reservar con saldo y demanda', () => {
+  const material = { articuloId: '1', nombre: 'Resina', unidad: 'kg', requerida: 10, reservada: 4,
+    pendiente: 6, disponible: 2, faltante: 4 };
+  const view = (changes, open = true) => render(<NeedsTable rows={[{ ...material, ...changes }]} open={open} />);
+  assert.match(view({}), /Resina.*kg.*>10<.*>4<.*>6<.*>2<.*>4<.*Reservar/);
+  assert.doesNotMatch(view({}, false), /Reservar/);
+  assert.doesNotMatch(view({ disponible: 0 }), /Reservar/);
+  assert.doesNotMatch(view({ pendiente: 0 }), /Reservar/);
+  assert.match(view({ pendiente: null }), /Sin verificar/);
+});
