@@ -9,6 +9,8 @@ import java.util.UUID;
 
 public interface DetalleRecepcionRepository
         extends JpaRepository<DetalleRecepcion, UUID>, JpaSpecificationExecutor<DetalleRecepcion> {
+    java.util.List<DetalleRecepcion> findByRecepcion_Id(UUID recepcionId);
+
     boolean existsByArticulo_Id(UUID articuloId);
     boolean existsByRecepcion_IdAndClaveOperacionIsNotNull(UUID recepcionId);
     boolean existsByLote_Id(UUID loteId);

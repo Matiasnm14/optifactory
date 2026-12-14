@@ -18,6 +18,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -150,8 +151,12 @@ public class RecepcionService {
         if (areaActual != null && detalles.existsByRecepcion_IdAndClaveOperacionIsNotNull(id)) {
             throw new ConflictException("El área de una recepción con detalles nuevos queda fija.");
         }
+        UUID[] justificadas = detalles.findByRecepcion_Id(id).stream()
+                .filter(detalle -> TextoVisible.tieneContenido(detalle.getObservaciones()))
+                .map(detalle -> detalle.getId()).toArray(UUID[]::new);
         if (!Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT recepcion_historica_compra_coherente(?, ?)", Boolean.class, id, areaId))) {
+                "SELECT recepcion_historica_compra_coherente(?, ?, ?)", Boolean.class, id, areaId,
+                new SqlArrayValue("uuid", (Object[]) justificadas)))) {
             throw new ConflictException("La recepción histórica contradice los artículos, cantidades o referencias de la compra.");
         }
         var anterior = respuesta(recepcion);

@@ -13,9 +13,13 @@ final class TextoVisible {
 
     static String exigir(String texto, String campo) {
         String normalizado = texto == null ? "" : texto.strip();
-        if (!CARACTER_VISIBLE.matcher(normalizado).find()) {
+        if (!tieneContenido(normalizado)) {
             throw new InvalidRequestException("El campo " + campo + " debe contener texto visible.");
         }
         return normalizado;
+    }
+
+    static boolean tieneContenido(String texto) {
+        return texto != null && CARACTER_VISIBLE.matcher(texto).find();
     }
 }

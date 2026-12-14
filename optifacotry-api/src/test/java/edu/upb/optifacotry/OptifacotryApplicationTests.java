@@ -8995,6 +8995,11 @@ class OptifacotryApplicationTests {
 				inventario).andExpect(status().isNotFound());
 		enviarAlta("detalles-recepcion", detalle.formatted(primera, articulo, loteAjeno, 4, "CONFORME", "", UUID.randomUUID()),
 				inventario).andExpect(status().isNotFound());
+		for (String observacion : List.of("123", "true", "{}", "[]", "null")) {
+			String datosDanado = detalle.formatted(primera, articulo, lote, 1, "DANADO", "REEMPLAZAR", UUID.randomUUID())
+					.replace("\"REEMPLAZAR\"", observacion);
+			enviarAlta("detalles-recepcion", datosDanado, inventario).andExpect(status().isBadRequest());
+		}
 		UUID clave = UUID.randomUUID();
 		String datosParcial = detalle.formatted(primera, articulo, lote, 4, "CONFORME", "", clave);
 		var parcial = altaComo("detalles-recepcion", datosParcial, inventario);
@@ -9169,6 +9174,29 @@ class OptifacotryApplicationTests {
 				VALUES (?, ?, ?, ?, 4, 10, ?), (?, ?, ?, ?, 6, 10, ?)
 				""", UUID.randomUUID(), compraPrimera, articulo, lote, referenciaLarga,
 				UUID.randomUUID(), compraIncoherente, articuloDistinto, loteDistinto, referenciaLarga);
+		UUID recepcionOrigenAjeno = UUID.randomUUID(), detalleConOrigen = UUID.randomUUID(), loteConOrigen = UUID.randomUUID();
+		UUID ordenAjena = UUID.randomUUID(), operacionAjena = UUID.randomUUID(), movimientoOrigen = UUID.randomUUID();
+		jdbc.update("INSERT INTO calidad_antes_de_recepciones.ordenes_produccion (id, area_id) VALUES (?, ?)",
+				ordenAjena, areaAjena);
+		jdbc.update("INSERT INTO calidad_antes_de_recepciones.operaciones_orden (id, orden_id) VALUES (?, ?)",
+				operacionAjena, ordenAjena);
+		jdbc.update("INSERT INTO calidad_antes_de_recepciones.lotes (id, articulo_id, area_id) VALUES (?, ?, ?)",
+				loteConOrigen, articulo, area);
+		jdbc.update("INSERT INTO calidad_antes_de_recepciones.recepciones (id) VALUES (?)", recepcionOrigenAjeno);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.detalles_recepcion (id, recepcion_id, articulo_id, lote_id, cantidad)
+				VALUES (?, ?, ?, ?, 1)
+				""", detalleConOrigen, recepcionOrigenAjeno, articulo, loteConOrigen);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.movimientos_inventario
+				(id, tipo, almacen_id, articulo_id, lote_id, operacion_orden_id, cantidad)
+				VALUES (?, 'SALIDA', ?, ?, ?, ?, 1)
+				""", movimientoOrigen, almacen, articulo, loteConOrigen, operacionAjena);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.movimientos_inventario
+				(id, tipo, almacen_id, articulo_id, lote_id, movimiento_origen_id, detalle_recepcion_id, cantidad)
+				VALUES (?, 'DEVOLUCION', ?, ?, ?, ?, ?, 1)
+				""", UUID.randomUUID(), almacen, articulo, loteConOrigen, movimientoOrigen, detalleConOrigen);
 		var recepciones = configuracion.target(MigrationVersion.fromVersion("43")).load();
 		assertThat(recepciones.info().pending()).extracting(m -> m.getVersion().getVersion())
 				.containsExactly("39", "40", "41", "42", "43");
@@ -9187,8 +9215,8 @@ class OptifacotryApplicationTests {
 				UUID.class, recepcion)).isEqualTo(area);
 		assertThat(jdbc.queryForObject("""
 				SELECT count(*) FROM calidad_antes_de_recepciones.recepciones
-				WHERE id IN (?, ?) AND area_id IS NULL
-				""", Integer.class, sinEvidencia, ambigua)).isEqualTo(2);
+				WHERE id IN (?, ?, ?) AND area_id IS NULL
+				""", Integer.class, sinEvidencia, ambigua, recepcionOrigenAjeno)).isEqualTo(3);
 		assertThat(jdbc.queryForObject("""
 				SELECT sum(CASE WHEN tipo = 'SALIDA' THEN -cantidad ELSE cantidad END)
 				FROM calidad_antes_de_recepciones.movimientos_inventario
@@ -9437,6 +9465,9 @@ class OptifacotryApplicationTests {
 		mvc.perform(put(ruta, historica).with(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
 				.content(asignacion)).andExpect(status().isConflict());
 
+		jdbc.update("UPDATE detalles_recepcion SET observaciones = ? WHERE id = ?", "\u0301", detalleHistorico);
+		mvc.perform(put(ruta, historica).with(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(asignacion)).andExpect(status().isConflict());
 		assertThat(jdbc.queryForObject("SELECT area_id FROM recepciones WHERE id = ?", UUID.class, historica)).isNull();
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM auditoria_cambios WHERE registro_id = ?", Integer.class, historica))
 				.isZero();
@@ -9452,6 +9483,18 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/detalles-recepcion/{id}", parcial).with(inventario))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.cantidadRecibidaAcumulada").value(10))
 				.andExpect(jsonPath("$.cantidadPendiente").value(0));
+		UUID sobreentrega = UUID.randomUUID();
+		jdbc.update("INSERT INTO recepciones (id, proveedor_id, referencia_compra) VALUES (?, ?, 'OC-A')",
+				sobreentrega, proveedor);
+		jdbc.update("""
+				INSERT INTO detalles_recepcion
+				(id, recepcion_id, articulo_id, cantidad, cantidad_esperada, referencia_linea_compra, observaciones)
+				VALUES (?, ?, ?, 1, 10, '1', 'Proveedor acreditó una pieza adicional')
+				""", UUID.randomUUID(), sobreentrega, piezas);
+		mvc.perform(put(ruta, sobreentrega).with(admin).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+				.content(asignacion)).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/detalles-recepcion/{id}", parcial).with(inventario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.cantidadRecibidaAcumulada").value(11));
 	}
 
 	@Test

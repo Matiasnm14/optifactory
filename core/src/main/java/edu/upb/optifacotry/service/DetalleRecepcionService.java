@@ -78,7 +78,12 @@ public class DetalleRecepcionService {
         var referenciaLinea = recepciones.referencia(request.referenciaLineaCompra(), "referencia de línea de compra");
         var esperada = request.cantidadEsperada();
         var condicion = RecepcionService.texto(request.condicion());
-        var observaciones = RecepcionService.texto(request.observaciones());
+        var nodoObservaciones = request.observaciones();
+        if (nodoObservaciones != null && !nodoObservaciones.isNull() && !nodoObservaciones.isString()) {
+            throw new InvalidRequestException("Las observaciones deben ser texto.");
+        }
+        var observaciones = RecepcionService.texto(nodoObservaciones == null || nodoObservaciones.isNull()
+                ? null : nodoObservaciones.asString());
         var anterior = repository.findByRecepcion_IdAndClaveOperacion(recepcion.getId(), request.claveOperacion());
         if (anterior.isPresent()) {
             var detalle = anterior.get();

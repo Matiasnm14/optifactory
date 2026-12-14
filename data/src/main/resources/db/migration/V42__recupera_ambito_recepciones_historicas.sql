@@ -11,7 +11,11 @@ $$;
 
 
 -- Comparte el criterio de compra entre la recuperación por migración y la asignación manual.
-CREATE FUNCTION recepcion_historica_compra_coherente(p_recepcion uuid, p_area uuid)
+-- La API aporta los detalles cuya justificación pasó la validación de texto visible.
+-- Durante la migración las sobreentregas se reservan para revisión manual.
+CREATE FUNCTION recepcion_historica_compra_coherente(
+    p_recepcion uuid, p_area uuid, p_justificadas uuid[] DEFAULT ARRAY[]::uuid[]
+)
 RETURNS boolean LANGUAGE sql STABLE AS $$
 WITH cabecera AS (
     SELECT r.proveedor_id, r.referencia_compra, clave_referencia_recepcion(r.referencia_compra) AS compra
@@ -19,7 +23,7 @@ WITH cabecera AS (
 ), entrantes AS (
     SELECT d.articulo_id, d.cantidad_esperada, d.cantidad, d.referencia_linea_compra,
            clave_referencia_recepcion(d.referencia_linea_compra) AS linea,
-           clave_referencia_recepcion(d.observaciones) IS NOT NULL AS justificada
+           d.id = ANY(p_justificadas) AS justificada
     FROM detalles_recepcion d WHERE d.recepcion_id = p_recepcion
 ), lineas_afectadas AS (
     SELECT DISTINCT linea FROM entrantes WHERE linea IS NOT NULL
@@ -63,9 +67,20 @@ BEGIN
             SELECT d.recepcion_id,
                    CASE WHEN l.articulo_id = d.articulo_id
                          AND NOT EXISTS (
-                             SELECT 1 FROM movimientos_inventario m WHERE m.detalle_recepcion_id = d.id
+                             SELECT 1
+                             FROM movimientos_inventario m
+                             LEFT JOIN movimientos_inventario origen ON origen.id = m.movimiento_origen_id
+                             LEFT JOIN lotes lote_origen ON lote_origen.id = origen.lote_id
+                             LEFT JOIN operaciones_orden op_lote_origen ON op_lote_origen.id = lote_origen.operacion_origen_id
+                             LEFT JOIN ordenes_produccion orden_lote_origen ON orden_lote_origen.id = op_lote_origen.orden_id
+                             LEFT JOIN operaciones_orden op_origen ON op_origen.id = origen.operacion_orden_id
+                             LEFT JOIN ordenes_produccion orden_origen ON orden_origen.id = op_origen.orden_id
+                             WHERE m.detalle_recepcion_id = d.id
                                AND (m.lote_id IS DISTINCT FROM d.lote_id OR m.articulo_id IS DISTINCT FROM d.articulo_id
-                                    OR m.operacion_orden_id IS NOT NULL OR m.intervencion_id IS NOT NULL)
+                                    OR m.operacion_orden_id IS NOT NULL OR m.intervencion_id IS NOT NULL
+                                    OR origen.intervencion_id IS NOT NULL
+                                    OR coalesce(orden_lote_origen.area_id, lote_origen.area_id) <> coalesce(o.area_id, l.area_id)
+                                    OR orden_origen.area_id <> coalesce(o.area_id, l.area_id))
                          )
                         THEN coalesce(o.area_id, l.area_id) END AS area_id
             FROM detalles_recepcion d
