@@ -9083,7 +9083,7 @@ class OptifacotryApplicationTests {
 		jdbc.update("INSERT INTO articulos (id, activo, requiere_lote, unidad) VALUES (?, true, false, 'kg')", articulo);
 		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
 		jdbc.update("INSERT INTO recepciones (id, recibida_en) VALUES (?, now())", recepcion);
-		jdbc.update("INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, cantidad) VALUES (?, ?, ?, 4)",
+		jdbc.update("INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, cantidad, condicion) VALUES (?, ?, ?, 4, 'PENDIENTE_INSPECCION')",
 				detalle, recepcion, articulo);
 		jdbc.update("""
 				INSERT INTO movimientos_inventario (id, tipo, almacen_id, articulo_id, detalle_recepcion_id, cantidad)
@@ -9093,6 +9093,7 @@ class OptifacotryApplicationTests {
 		var saldoAntes = saldoDe(consultarExistencias("/api/v1/existencias-inventario?articuloId=" + articulo, inventario),
 				articulo, "SIN_LOTE");
 		assertThat(saldoAntes.path("existentes").asInt()).isEqualTo(4);
+		assertThat(saldoAntes.path("disponibles").asInt()).isZero();
 		mvc.perform(get("/api/v1/movimientos-inventario/{id}", movimiento).with(inventario)).andExpect(status().isNotFound());
 		String pendientes = "/api/v1/recepciones/historicas-sin-area";
 		mvc.perform(get(pendientes).with(inventario)).andExpect(status().isForbidden());
@@ -9123,6 +9124,15 @@ class OptifacotryApplicationTests {
 		var saldoDespues = saldoDe(consultarExistencias("/api/v1/existencias-inventario?articuloId=" + articulo, inventario),
 				articulo, "SIN_LOTE");
 		assertThat(saldoDespues.path("existentes").asInt()).isEqualTo(4);
+		assertThat(saldoDespues.path("bloqueadas").asInt()).isEqualTo(4);
+		assertThat(saldoDespues.path("disponibles").asInt()).isZero();
+		enviarAlta("detalles-recepcion/" + detalle + "/contabilizacion",
+				"{\"almacenId\":\"%s\"}".formatted(almacen), inventario).andExpect(status().isConflict());
+		enviarAlta("movimientos-inventario", """
+				{"tipo":"SALIDA","articuloId":"%s","almacenId":"%s","cantidad":1,"claveOperacion":"%s"}
+				""".formatted(articulo, almacen, UUID.randomUUID()), inventario).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos_inventario WHERE detalle_recepcion_id = ?",
+				Integer.class, detalle)).isEqualTo(1);
 	}
 
 	@Test
@@ -9197,11 +9207,16 @@ class OptifacotryApplicationTests {
 				(id, tipo, almacen_id, articulo_id, lote_id, movimiento_origen_id, detalle_recepcion_id, cantidad)
 				VALUES (?, 'DEVOLUCION', ?, ?, ?, ?, ?, 1)
 				""", UUID.randomUUID(), almacen, articulo, loteConOrigen, movimientoOrigen, detalleConOrigen);
-		var recepciones = configuracion.target(MigrationVersion.fromVersion("43")).load();
+		jdbc.update("UPDATE calidad_antes_de_recepciones.detalles_recepcion SET condicion = 'PENDIENTE_INSPECCION' WHERE id = ?", detalle);
+		var recepciones = configuracion.target(MigrationVersion.fromVersion("44")).load();
 		assertThat(recepciones.info().pending()).extracting(m -> m.getVersion().getVersion())
-				.containsExactly("39", "40", "41", "42", "43");
-		assertThat(recepciones.migrate().migrationsExecuted).isEqualTo(5);
+				.containsExactly("39", "40", "41", "42", "43", "44");
+		assertThat(recepciones.migrate().migrationsExecuted).isEqualTo(6);
 		recepciones.validate();
+		assertThat(jdbc.queryForObject("""
+				SELECT cantidad FROM calidad_antes_de_recepciones.entradas_recepcion_restringidas
+				WHERE articulo_id = ? AND almacen_id = ? AND lote_id = ?
+				""", java.math.BigDecimal.class, articulo, almacen, lote)).isEqualByComparingTo("4");
 		assertThat(jdbc.queryForObject("""
 				SELECT area_id FROM calidad_antes_de_recepciones.recepciones WHERE id = ?
 				""", UUID.class, compraPrimera)).isEqualTo(area);
@@ -9255,7 +9270,7 @@ class OptifacotryApplicationTests {
 		jdbc.update("INSERT INTO almacenes (id, activo) VALUES (?, true)", almacen);
 		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?)", lote, articulo, UUID.fromString(area));
 		jdbc.update("INSERT INTO recepciones (id) VALUES (?)", recepcion);
-		jdbc.update("INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, cantidad) VALUES (?, ?, ?, 4)",
+		jdbc.update("INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, cantidad, condicion) VALUES (?, ?, ?, 4, 'PENDIENTE_INSPECCION')",
 				detalle, recepcion, articulo);
 		jdbc.update("""
 				INSERT INTO movimientos_inventario (id,tipo,articulo_id,almacen_id,lote_id,detalle_recepcion_id,cantidad)
@@ -9596,4 +9611,41 @@ class OptifacotryApplicationTests {
 				""", Integer.class, UUID.fromString(area), proveedor)).isEqualTo(1);
 	}
 
+
+	@Test
+	void recepcionDanadaHistoricaRestringeSoloLaPartidaYReduceElSaldoGlobal() throws Exception {
+		var caso = prepararCalidadLote("recepcion-danada-historica", false);
+		var inventario = caso.inventario();
+		UUID area = jdbc.queryForObject("SELECT area_id FROM lotes WHERE id=?", UUID.class, caso.lote());
+		UUID recepcion = UUID.randomUUID(), detalle = UUID.randomUUID(), loteDanado = UUID.randomUUID();
+		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?)", loteDanado, caso.articulo(), area);
+		jdbc.update("INSERT INTO recepciones (id, area_id) VALUES (?, ?)", recepcion, area);
+		jdbc.update("""
+				INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, lote_id, cantidad, condicion)
+				VALUES (?, ?, ?, ?, 4, 'DANADO')
+				""", detalle, recepcion, caso.articulo(), loteDanado);
+		jdbc.update("""
+				INSERT INTO movimientos_inventario (id, tipo, articulo_id, almacen_id, lote_id, detalle_recepcion_id, cantidad)
+				VALUES (?, 'ENTRADA', ?, ?, ?, ?, 2), (?, 'DEVOLUCION', ?, ?, ?, ?, 2)
+				""", UUID.randomUUID(), caso.articulo(), caso.almacen(), loteDanado, detalle,
+				UUID.randomUUID(), caso.articulo(), caso.almacen(), loteDanado, detalle);
+
+		String consulta = "/api/v1/existencias-inventario?loteId=" + loteDanado;
+		for (String uso : List.of("RESERVA", "CONSUMO_PRODUCCION", "CONSUMO_MANTENIMIENTO", "SALIDA_GENERAL")) {
+			var saldo = saldoDe(consultarExistencias(consulta + "&uso=" + uso, inventario), caso.articulo(), "LOTE");
+			assertThat(saldo.path("existentes").asInt()).isEqualTo(4);
+			assertThat(saldo.path("bloqueadas").asInt()).isEqualTo(4);
+			assertThat(saldo.path("disponibles").asInt()).isZero();
+		}
+		assertThat(saldoCalidad(caso).path("disponibles").asInt()).isEqualTo(100);
+		enviarAlta("movimientos-inventario",
+				datosMovimiento("SALIDA", caso.articulo(), caso.almacen(), loteDanado, 1, UUID.randomUUID()), inventario)
+				.andExpect(status().isConflict());
+		String reservaSinLote = """
+				{"articuloId":"%s","almacenId":"%s","ordenId":"%s","cantidad":%d,"estado":"ACTIVA"}
+				""";
+		enviarAlta("reservas-materiales", reservaSinLote.formatted(caso.articulo(), caso.almacen(), caso.orden(), 101),
+				inventario).andExpect(status().isConflict());
+		altaComo("reservas-materiales", reservaSinLote.formatted(caso.articulo(), caso.almacen(), caso.orden(), 100), inventario);
+	}
 }

@@ -302,11 +302,13 @@ public class DisposicionLoteService {
         UUID almacenId = entidades.id(bloqueo.getAlmacen());
         UUID loteId = entidades.id(bloqueo.getLote());
         var saldo = jdbc.query("""
-                SELECT s.existentes - (
+                SELECT s.existentes - coalesce(q.cantidad, 0) - (
                     SELECT coalesce(sum(least(b.vigente, b.cantidad_asignada)), 0)
                     FROM saldos_bloqueo_lote b WHERE b.lote_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
                 ) AS pendientes_cubiertas
                 FROM saldo_inventario_calidad(?, ?, ?, 'CALIDAD', NULL, NULL, 0) s
+                LEFT JOIN entradas_recepcion_restringidas q ON q.articulo_id = s.articulo_id
+                    AND q.almacen_id = s.almacen_id AND q.lote_id = s.lote_id
                 WHERE s.lote_id = ?
                 """, rs -> rs.next() ? rs.getBigDecimal("pendientes_cubiertas") : null,
                 loteId, almacenId, articuloId, almacenId, loteId, loteId);

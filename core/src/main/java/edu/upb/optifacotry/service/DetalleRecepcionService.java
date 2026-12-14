@@ -153,6 +153,9 @@ public class DetalleRecepcionService {
         var visible = buscar(detalleId);
         recepciones.bloquearVisible(entidades.id(visible.getRecepcion()));
         var detalle = entidades.bloquear(DetalleRecepcion.class, detalleId);
+        if (!"CONFORME".equals(detalle.getCondicion())) {
+            throw new ConflictException("Solo se puede contabilizar material conforme.");
+        }
         var entradas = movimientos.findTop2ByDetalleRecepcion_IdOrderByIdAsc(detalleId);
         if (entradas.size() > 1) {
             throw new ConflictException("El detalle histórico ya tiene varias contabilizaciones. Consulte su historial.");
@@ -172,9 +175,6 @@ public class DetalleRecepcionService {
                 throw new ConflictException("El detalle ya se contabilizó en otro almacén.");
             }
             return movimiento.getId();
-        }
-        if (!"CONFORME".equals(detalle.getCondicion())) {
-            throw new ConflictException("Solo se puede contabilizar material conforme.");
         }
         validarCantidad(detalle.getCantidad());
         var articulo = entidades.bloquear(Articulo.class, entidades.id(detalle.getArticulo()));
