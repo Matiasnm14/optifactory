@@ -10543,4 +10543,21 @@ class OptifacotryApplicationTests {
 		assertThat(sinLinea.path("lineaId").isNull()).isTrue();
 		assertThat(sinLinea.path("fuenteLinea").isNull()).isTrue();
 	}
+
+	@Test
+	void reservasHu13AgrupanRequerimientosYRespetanArea() throws Exception {
+		var caso = prepararCalidadLote("hu13-consulta", false, 6);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo=5 WHERE id=?", caso.orden());
+		jdbc.update("""
+				INSERT INTO materiales_requeridos (id, operacion_id, articulo_id, cantidad_por_unidad)
+				SELECT ?, operacion_producto_id, ?, 2 FROM operaciones_orden WHERE id=?
+				""", UUID.randomUUID(), caso.articulo(), caso.operacion());
+		String ruta = "/api/v1/ordenes-produccion/{id}/materiales";
+		mvc.perform(get(ruta, caso.orden()).with(caso.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].requerida").value(15))
+				.andExpect(jsonPath("$[0].disponible").value(6)).andExpect(jsonPath("$[0].faltante").value(9))
+				.andExpect(jsonPath("$[0].opciones[0].loteId").value(caso.lote().toString()));
+		var ajeno = usuarioDeArea("hu13-ajeno", altaArea("Otra HU13"), "SUPERVISION_PRODUCCION");
+		mvc.perform(get(ruta, caso.orden()).with(ajeno)).andExpect(status().isNotFound());
+	}
 }
