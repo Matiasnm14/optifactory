@@ -31,25 +31,44 @@ WITH por_detalle AS (
 SELECT articulo_id, almacen_id, lote_id, sum(cantidad) AS cantidad
 FROM cambios GROUP BY articulo_id, almacen_id, lote_id HAVING sum(cantidad) > 0;
 
--- En bloqueos anteriores solo se reconoce la intersección inevitable por saldo físico.
--- No se atribuyen al material recibido reservas, reprocesos ni decisiones sin conciliar.
+-- Los bloqueos más antiguos ocupan primero el saldo libre, como en el alta.
+-- Se reparte solo el cruce inevitable del lote, empezando por los más recientes.
 CREATE VIEW cruces_recepcion_calidad AS
+WITH bloqueos AS (
+    SELECT b.id, b.articulo_id, b.almacen_id, b.lote_id, b.usos, b.pendiente_ejecucion,
+           b.vigente, b.reserva_id, original.bloqueado_en, q.cantidad AS retenida,
+           -- Las reservas, reprocesos y decisiones sin conciliar ocupan saldo, pero no reciben cruce.
+           CASE WHEN b.reserva_id IS NULL THEN greatest(b.vigente - b.reproceso - b.pendiente_conciliacion, 0)
+                ELSE 0 END AS elegible,
+           CASE WHEN original.cantidad_recepcion IS NOT NULL THEN original.cantidad_recepcion - coalesce((
+               SELECT sum(d.cantidad_recepcion) FROM disposiciones_lote d WHERE d.bloqueo_id = b.id
+           ), 0) END AS fijada
+    FROM saldos_bloqueo_lote b
+    JOIN entradas_recepcion_restringidas q USING (articulo_id, almacen_id, lote_id)
+    JOIN bloqueos_lote original ON original.id = b.id
+    WHERE b.vigente > 0
+), reparto AS (
+    SELECT b.*, sum(vigente) OVER partida AS bloqueada,
+           coalesce(sum(least(elegible, greatest(fijada, 0))) FILTER (WHERE fijada IS NOT NULL)
+                    OVER partida, 0) AS ya_atribuida,
+           coalesce(sum(elegible) FILTER (WHERE fijada IS NULL) OVER (
+               partida ORDER BY bloqueado_en DESC NULLS LAST, id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+           ), 0) AS posteriores
+    FROM bloqueos b
+    WINDOW partida AS (PARTITION BY articulo_id, almacen_id, lote_id)
+)
 SELECT b.id, b.articulo_id, b.almacen_id, b.lote_id, b.usos, b.pendiente_ejecucion,
-       least(q.cantidad, greatest(b.vigente - b.reproceso - b.pendiente_conciliacion, 0),
-             greatest(coalesce(original.cantidad_recepcion - ejecutada.cantidad,
-                               b.vigente + q.cantidad - fisico.cantidad), 0)) AS cantidad
-FROM saldos_bloqueo_lote b
-JOIN bloqueos_lote original ON original.id = b.id
-JOIN entradas_recepcion_restringidas q ON q.articulo_id = b.articulo_id AND q.almacen_id = b.almacen_id AND q.lote_id = b.lote_id
-CROSS JOIN LATERAL (
-    SELECT coalesce(sum(d.cantidad_recepcion), 0) AS cantidad FROM disposiciones_lote d WHERE d.bloqueo_id = b.id
-) ejecutada
+       CASE WHEN b.fijada IS NOT NULL THEN least(b.retenida, b.elegible, greatest(b.fijada, 0))
+            ELSE least(b.elegible, greatest(
+                b.retenida - greatest(fisico.cantidad - b.bloqueada, 0) - b.ya_atribuida - b.posteriores, 0))
+       END AS cantidad
+FROM reparto b
 CROSS JOIN LATERAL (
     SELECT sum(CASE WHEN m.tipo = 'SALIDA' THEN -m.cantidad ELSE m.cantidad END) AS cantidad
-    FROM movimientos_inventario m WHERE original.cantidad_recepcion IS NULL
+    FROM movimientos_inventario m WHERE b.fijada IS NULL
       AND m.articulo_id = b.articulo_id AND m.almacen_id = b.almacen_id AND m.lote_id = b.lote_id
 ) fisico
-WHERE b.reserva_id IS NULL AND b.vigente > 0;
+WHERE b.reserva_id IS NULL;
 
 UPDATE bloqueos_lote b SET cantidad_recepcion = c.cantidad FROM cruces_recepcion_calidad c WHERE c.id = b.id;
 

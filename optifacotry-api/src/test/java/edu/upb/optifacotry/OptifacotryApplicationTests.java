@@ -9224,12 +9224,35 @@ class OptifacotryApplicationTests {
 				INSERT INTO calidad_antes_de_recepciones.bloqueos_lote (id, lote_id, almacen_id, cantidad)
 				VALUES (?, ?, ?, 4)
 				""", bloqueoPrevio, lote, almacen);
+		// Mismo lote en otro almacén. Solo la suma de ambos bloqueos alcanza la recepción.
+		UUID otroAlmacen = UUID.randomUUID(), otroDetalle = UUID.randomUUID();
+		UUID primero = UUID.randomUUID(), segundo = UUID.randomUUID();
+		jdbc.update("INSERT INTO calidad_antes_de_recepciones.almacenes (id) VALUES (?)", otroAlmacen);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.detalles_recepcion
+				(id, recepcion_id, articulo_id, lote_id, cantidad, condicion)
+				VALUES (?, ?, ?, ?, 4, 'DANADO')
+				""", otroDetalle, recepcion, articulo, lote);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.movimientos_inventario
+				(id, tipo, almacen_id, articulo_id, lote_id, detalle_recepcion_id, cantidad)
+				VALUES (?, 'ENTRADA', ?, ?, ?, ?, 4), (?, 'ENTRADA', ?, ?, ?, NULL, 6)
+				""", UUID.randomUUID(), otroAlmacen, articulo, lote, otroDetalle, UUID.randomUUID(), otroAlmacen, articulo, lote);
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.bloqueos_lote (id, lote_id, almacen_id, cantidad, bloqueado_en)
+				VALUES (?, ?, ?, 5, '2026-01-02'), (?, ?, ?, 5, '2026-01-01')
+				""", segundo, lote, otroAlmacen, primero, lote, otroAlmacen);
 		var neto = configuracion.target(MigrationVersion.fromVersion("45")).load();
 		assertThat(neto.migrate().migrationsExecuted).isEqualTo(1);
 		neto.validate();
 		assertThat(jdbc.queryForObject("""
 				SELECT cantidad_recepcion FROM calidad_antes_de_recepciones.bloqueos_lote WHERE id = ?
 				""", java.math.BigDecimal.class, bloqueoPrevio)).isEqualByComparingTo("4");
+		assertThat(jdbc.queryForList("""
+				SELECT cantidad_recepcion FROM calidad_antes_de_recepciones.bloqueos_lote
+				WHERE lote_id = ? AND almacen_id = ? ORDER BY bloqueado_en
+				""", java.math.BigDecimal.class, lote, otroAlmacen))
+				.containsExactly(java.math.BigDecimal.ZERO, java.math.BigDecimal.valueOf(4));
 		assertThat(jdbc.queryForObject("""
 				SELECT cantidad FROM calidad_antes_de_recepciones.entradas_recepcion_restringidas
 				WHERE articulo_id = ? AND almacen_id = ? AND lote_id = ?
@@ -9696,6 +9719,35 @@ class OptifacotryApplicationTests {
 				caso.calidad()).path("id").asText();
 		confirmarCalidad(devolver, claveConfirmacionCalidad(), caso.inventario());
 		comprobarSaldoCalidad(caso, 6, 0, 6);
+	}
+
+	@Test
+	void recepcionNetaCruzaDosBloqueosHistoricosYConfirmaElDescarteUnaSolaVez() throws Exception {
+		var caso = prepararCalidadLote("cruce-historico", false, 6);
+		UUID detalle = recibirDanado(caso, 4);
+		UUID primero = UUID.randomUUID(), segundo = UUID.randomUUID(), descarte = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO bloqueos_lote (id, lote_id, almacen_id, cantidad, bloqueado_en)
+				VALUES (?, ?, ?, 5, '2026-01-01'), (?, ?, ?, 5, '2026-01-02')
+				""", primero, caso.lote(), caso.almacen(), segundo, caso.lote(), caso.almacen());
+		jdbc.update("""
+				INSERT INTO disposiciones_lote (id, bloqueo_id, decision, cantidad, responsable_id, decidida_en, clave_operacion)
+				VALUES (?, ?, 'DESCARTE', 5, ?, CURRENT_TIMESTAMP, ?)
+				""", descarte, segundo, UUID.fromString(caso.calidadId()), UUID.randomUUID());
+
+		comprobarSaldoCalidad(caso, 10, 10, 0);
+		var saldo = saldoCalidad(caso);
+		assertThat(saldo.path("estado").asText()).isEqualTo("VERIFICADO");
+		assertThat(saldo.path("deficit").decimalValue()).isEqualByComparingTo("0");
+		String comando = claveConfirmacionCalidad();
+		var salida = confirmarCalidad(descarte.toString(), comando, caso.inventario());
+		assertThat(salida.path("estado").asText()).isEqualTo("EJECUTADA");
+		assertThat(confirmarCalidad(descarte.toString(), comando, caso.inventario())).isEqualTo(salida);
+		assertThat(jdbc.queryForObject("SELECT cantidad_recepcion FROM disposiciones_lote WHERE id = ?",
+				java.math.BigDecimal.class, descarte)).isEqualByComparingTo("4");
+		comprobarSaldoCalidad(caso, 5, 5, 0);
+		recibirConforme(caso, detalle, 3);
+		comprobarSaldoCalidad(caso, 8, 5, 3);
 	}
 
 	@Test
