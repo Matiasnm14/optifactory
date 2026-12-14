@@ -10258,4 +10258,138 @@ class OptifacotryApplicationTests {
 		insertar.run();
 		jdbc.execute("ALTER TABLE solicitudes_reposicion ADD CONSTRAINT ck_reposicion_datos " + control);
 	}
+
+	@Test
+	void trazabilidadLoteRecorreAmbosSentidosYDescuentaDevoluciones() throws Exception {
+		var caso = prepararCalidadLote("traza-consumo", false, 20);
+		UUID producto = productoTrazado(caso.operacion());
+		String salida = altaComo("movimientos-inventario", salidaCalidad(caso, 8), caso.inventario()).path("id").asText();
+		altaComo("movimientos-inventario", datosMovimiento("SALIDA", caso.articulo(), caso.almacen(),
+				caso.lote(), 1, UUID.randomUUID()), caso.inventario());
+		devolverTrazado(caso, salida, 3);
+		var origen = trazaLote(producto, caso.calidad());
+		assertThat(origen.path("origen").path("ordenId").asText()).isEqualTo(caso.orden().toString());
+		assertThat(origen.path("materiales").size()).isEqualTo(1);
+		var material = origen.path("materiales").get(0);
+		assertThat(material.path("loteId").asText()).isEqualTo(caso.lote().toString());
+		assertThat(material.path("cantidadNeta").asInt()).isEqualTo(5);
+		assertThat(material.path("movimientoId").asText()).isEqualTo(salida);
+		var destino = trazaLote(caso.lote(), caso.calidad());
+		assertThat(destino.path("usos").get(0)).isEqualTo(material);
+		assertThat(destino.path("productosAfectados").size()).isEqualTo(1);
+		assertThat(destino.path("productosAfectados").get(0).path("loteId").asText()).isEqualTo(producto.toString());
+		devolverTrazado(caso, salida, 5);
+		assertThat(trazaLote(producto, caso.calidad()).path("materiales").size()).isZero();
+		assertThat(trazaLote(caso.lote(), caso.calidad()).path("productosAfectados").size()).isZero();
+	}
+
+	@Test
+	void trazabilidadLoteDistingueInspeccionesDeOrdenYDeOtrosLotes() throws Exception {
+		var caso = prepararCalidadLote("traza-inspeccion", true, 0);
+		UUID linea = UUID.randomUUID(), maquina = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, nombre, area_id) SELECT ?, 'Línea A', area_id FROM ordenes_produccion WHERE id = ?",
+				linea, caso.orden());
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", linea, caso.orden());
+		jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
+		jdbc.update("INSERT INTO envios_ordenes (id, orden_id, maquina_id) VALUES (?, ?, ?)", UUID.randomUUID(), caso.orden(), maquina);
+		jdbc.update("INSERT INTO inspecciones (id, orden_id, estado) VALUES (?, ?, 'APROBADA')", UUID.randomUUID(), caso.orden());
+		jdbc.update("INSERT INTO inspecciones (id, lote_id, estado) VALUES (?, ?, 'PENDIENTE'), (?, ?, 'AJENA')",
+				UUID.randomUUID(), caso.lote(), UUID.randomUUID(), productoTrazado(caso.operacion()));
+		jdbc.update("INSERT INTO bloqueos_lote (id, lote_id, cantidad, motivo) VALUES (?, ?, 1, 'Revisión')",
+				UUID.randomUUID(), caso.lote());
+		var traza = trazaLote(caso.lote(), caso.calidad());
+		assertThat(traza.path("origen").path("lineaId").asText()).isEqualTo(linea.toString());
+		assertThat(traza.path("maquinas").get(0).path("id").asText()).isEqualTo(maquina.toString());
+		assertThat(traza.path("maquinas").get(0).path("vinculo").asText()).isEqualTo("ENVIO_ORDEN");
+		var calidad = traza.path("calidad");
+		assertThat(calidad.path("inspecciones").size()).isEqualTo(2);
+		assertThat(calidad.path("inspecciones").toString()).contains("ORDEN", "LOTE").doesNotContain("AJENA");
+		assertThat(calidad.path("incidencias").get(0).path("tipo").asText()).isEqualTo("BLOQUEO");
+	}
+
+	@Test
+	void trazabilidadLoteRestringeRolAreaYRelacionesHistoricasCruzadas() throws Exception {
+		var caso = prepararCalidadLote("traza-ambito", false, 10);
+		var otro = prepararCalidadLote("traza-externa", true, 0);
+		String ruta = "/api/v1/lotes/" + caso.lote() + "/trazabilidad";
+		mvc.perform(get(ruta).with(caso.inventario())).andExpect(status().isForbidden());
+		mvc.perform(get(ruta).with(caso.externo())).andExpect(status().isNotFound());
+		jdbc.update("""
+				INSERT INTO movimientos_inventario (id, tipo, lote_id, articulo_id, almacen_id, cantidad, operacion_orden_id)
+				VALUES (?, 'SALIDA', ?, ?, ?, 1, ?)
+				""", UUID.randomUUID(), caso.lote(), caso.articulo(), caso.almacen(), otro.operacion());
+		var material = trazaLote(caso.lote(), caso.calidad());
+		assertThat(material.path("usos").size()).isZero();
+		assertThat(material.path("productosAfectados").size()).isZero();
+		assertThat(material.path("faltantes").size()).isPositive();
+		assertThat(trazaLote(otro.lote(), otro.calidad()).path("materiales").size()).isZero();
+	}
+
+	private UUID productoTrazado(UUID operacion) {
+		UUID id = UUID.randomUUID();
+		jdbc.update("INSERT INTO lotes (id, codigo, operacion_origen_id) VALUES (?, ?, ?)", id, "PT-" + id, operacion);
+		return id;
+	}
+
+	private void devolverTrazado(LoteCalidadPrueba caso, String salida, int cantidad) throws Exception {
+		altaComo("movimientos-inventario", agregarCampo(datosMovimiento("DEVOLUCION", caso.articulo(), caso.almacen(),
+				caso.lote(), cantidad, UUID.randomUUID()), "movimientoOrigenId", salida), caso.inventario());
+	}
+
+	private JsonNode trazaLote(UUID lote, RequestPostProcessor actor) throws Exception {
+		return deserializar(mvc.perform(get("/api/v1/lotes/{id}/trazabilidad", lote).with(actor)).andExpect(status().isOk()));
+	}
+
+	@Test
+	void trazabilidadLoteUsaPasosDePorcionSinDuplicarNiInferirPorOrden() throws Exception {
+		var caso = prepararCalidadLote("traza-porcion", false, 20);
+		UUID origen = UUID.randomUUID(), registro = UUID.randomUUID(), porcion = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO operaciones_orden (id, orden_id, operacion_producto_id)
+				SELECT ?, orden_id, operacion_producto_id FROM operaciones_orden WHERE id = ?
+				""", origen, caso.operacion());
+		UUID producto = productoTrazado(origen);
+		productoTrazado(origen);
+		altaComo("movimientos-inventario", salidaCalidad(caso, 6), caso.inventario());
+		var inicial = trazaLote(caso.lote(), caso.calidad());
+		assertThat(inicial.path("productosAfectados").size()).isZero();
+		assertThat(inicial.path("faltantes").toString()).contains("sin lote producido");
+		jdbc.update("INSERT INTO registros_produccion (id, operacion_orden_id, total) VALUES (?, ?, 10)", registro, origen);
+		jdbc.update("""
+				INSERT INTO porciones_lote (id, lote_id, origen_id, orden_id, registro_produccion_id,
+				                            origen_catalogo_id, cantidad, unidad, estado)
+				SELECT ?, ?, id, orden_id, ?, operacion_producto_id, 10, 'ud', 'ACTIVA'
+				FROM operaciones_orden WHERE id = ?
+				""", porcion, producto, registro, origen);
+		for (String tipo : List.of("PROCESO", "REPROCESO")) {
+			jdbc.update("""
+					INSERT INTO pasos_porcion_lote (id, porcion_id, orden_id, operacion_id, operacion_catalogo_id,
+					                                clave_operacion, tipo, responsable_id)
+					SELECT ?, ?, orden_id, id, operacion_producto_id, ?, ?, ? FROM operaciones_orden WHERE id = ?
+					""", UUID.randomUUID(), porcion, UUID.randomUUID(), tipo, UUID.fromString(caso.calidadId()), caso.operacion());
+		}
+		var afectados = trazaLote(caso.lote(), caso.calidad()).path("productosAfectados");
+		assertThat(afectados.size()).isEqualTo(1);
+		assertThat(afectados.get(0).path("loteId").asText()).isEqualTo(producto.toString());
+		var materiales = trazaLote(producto, caso.calidad()).path("materiales");
+		assertThat(materiales.size()).isEqualTo(1);
+		assertThat(materiales.get(0).path("cantidadNeta").asInt()).isEqualTo(6);
+	}
+
+	@Test
+	void trazabilidadLoteRespetaDestinatariosDeAlertasYPermisosDeParadas() throws Exception {
+		var caso = prepararCalidadLote("traza-incidencias", true, 0);
+		jdbc.update("""
+				INSERT INTO alertas (id, area_id, origen, lote_id, estado, creada_en)
+				SELECT ?, area_id, 'PARADA_MAQUINA', ?, 'ABIERTA', now() FROM ordenes_produccion WHERE id = ?
+				""", UUID.randomUUID(), caso.lote(), caso.orden());
+		jdbc.update("INSERT INTO paradas (id, orden_id, inicio, descripcion) VALUES (?, ?, now(), 'Atasco')",
+				UUID.randomUUID(), caso.orden());
+		var sinPermiso = trazaLote(caso.lote(), caso.calidad()).path("calidad");
+		assertThat(sinPermiso.path("incidencias").size()).isZero();
+		asignarRol(caso.calidadId(), "SUPERVISION_PRODUCCION");
+		var conPermiso = trazaLote(caso.lote(), caso.calidad()).path("calidad").path("incidencias");
+		assertThat(conPermiso.size()).isEqualTo(2);
+		assertThat(conPermiso.toString()).contains("ALERTA", "Atasco");
+	}
 }

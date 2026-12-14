@@ -31,7 +31,7 @@ const loadSession = signal => api('/api/v1/sesion', { signal });
 const searchSources = ['ordenes-produccion', 'maquinas', 'lotes', 'inspecciones'];
 const loadSearch = signal => resources([], searchSources, signal);
 
-function SearchResults({ term, close }) {
+function SearchResults({ term, close, canTrace }) {
   const request = useRequest(loadSearch);
   const query = normalize(term);
   return <Dialog title={`Buscar «${term}»`} close={close}><Query request={request}>{data => {
@@ -39,7 +39,7 @@ function SearchResults({ term, close }) {
     const groups = [
       { title: 'Órdenes', items: data['ordenes-produccion'], href: item => `#produccion/${item.id}` },
       { title: 'Equipos', items: data.maquinas, href: item => `#equipos/${item.id}` },
-      { title: 'Lotes', items: data.lotes, href: item => inspected.has(item.id) ? `#personal/${item.id}` : null },
+      { title: 'Lotes', items: data.lotes, href: item => canTrace || inspected.has(item.id) ? `#personal/${item.id}` : null },
     ].map(group => ({ ...group, matches: (group.items ?? []).filter(item =>
       normalize(`${item.codigo || ''} ${item.nombre || ''} ${item.identificadorExterno || ''}`).includes(query)) }));
     if (groups.every(group => !group.matches.length)) return <Empty>No hay coincidencias en los registros a los que tienes acceso.</Empty>;
@@ -132,7 +132,7 @@ function App() {
         <View key={route.section} id={route.id} session={session.data} navigate={navigate} />
       </main>
     </div>
-    {term && <SearchResults key={term} term={term} close={closeSearch} />}
+    {term && <SearchResults key={term} term={term} canTrace={session.data?.roles.includes('CALIDAD')} close={closeSearch} />}
   </div>;
 }
 

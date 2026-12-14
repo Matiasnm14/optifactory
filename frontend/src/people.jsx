@@ -1,3 +1,4 @@
+import { Traceability } from './traceability.jsx';
 import { resources, useRequest } from './api.js';
 import { amount, byId, formatNumber, formatPercent, groupBy, ratio, showDate } from './metrics.js';
 import { Badge, Empty, Heading, Panel, Progress, Query, Table } from './ui.jsx';
@@ -16,7 +17,7 @@ function Quality({ data, id, navigate }) {
   return <Panel title="Inspecciones de calidad" meta={data.inspecciones && formatNumber(inspections.length)}>
     {!inspections.length && <Empty>{data.inspecciones ? 'No hay inspecciones registradas.' : 'Tu cuenta no tiene acceso a las inspecciones.'}</Empty>}
     {id && <div className="alert-item"><button onClick={() => navigate('personal')}>Ver todos los lotes</button></div>}
-    {id && !inspections.some(item => item.loteId === id) && <Empty>Este lote no tiene una inspección visible.</Empty>}
+    {id && !inspections.some(item => item.loteId === id) && <Empty>Este lote no tiene inspecciones directas visibles.</Empty>}
     {inspections.filter(item => !id || item.loteId === id).map(inspection => <article className="quality-record" key={inspection.id}>
       <div className="split"><h3>{lots.get(inspection.loteId)?.codigo || 'Inspección sin lote visible'}</h3>
         <Badge state={inspection.estado} tone={['ACEPTADA', 'CONFORME', 'APROBADA'].includes(inspection.estado)
@@ -41,7 +42,7 @@ function Quality({ data, id, navigate }) {
   </Panel>;
 }
 
-export function People({ id, navigate }) {
+export function People({ id, navigate, session }) {
   const request = useRequest(loadPeople);
   return <>
     <Heading title="Personal y calidad" description="Asignaciones vigentes, disponibilidad e inspecciones por lote." />
@@ -56,7 +57,10 @@ export function People({ id, navigate }) {
         (!item.venceEn || item.venceEn >= today) && (!item.obtenidaEn || item.obtenidaEn <= today)), 'personaId');
       const periods = groupBy(data['periodos-personal']?.filter(item => current(item, now)), 'personaId');
       const assignments = groupBy(data['asignaciones-personal']?.filter(item => current(item, now)), 'lineaId');
-      return <div className="dashboard-grid people-grid">
+      return <>
+        {session?.roles.includes('CALIDAD') && data.lotes &&
+          <Traceability lots={data.lotes} id={id} navigate={navigate} />}
+        <div className="dashboard-grid people-grid">
         <div className="stack">
           {!assignments.size && <Panel title="Asignaciones vigentes"><Empty>{data['asignaciones-personal']
             ? 'No hay asignaciones vigentes en tus áreas.' : 'Tu cuenta no tiene acceso a las asignaciones.'}</Empty></Panel>}
@@ -86,7 +90,8 @@ export function People({ id, navigate }) {
           })}
         </div>
         <Quality data={data} id={id} navigate={navigate} />
-      </div>;
+        </div>
+      </>;
     }}</Query>
   </>;
 }

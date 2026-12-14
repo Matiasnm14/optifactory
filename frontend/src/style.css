@@ -271,3 +271,7 @@ dialog::backdrop { background: #15181b87; }
   .timeline li { min-width: 48px; }
   .notice { align-items: start; }
 }
+
+.lot-trace { margin-bottom: 16px; }
+.lot-trace select { width: 100%; min-width: 0; }
+.lot-trace li { margin: 4px 0; }
