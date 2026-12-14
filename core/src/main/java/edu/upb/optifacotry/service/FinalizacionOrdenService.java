@@ -31,8 +31,8 @@ import java.util.UUID;
 @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
 public class FinalizacionOrdenService {
     private static final String FINALIZADA = "FINALIZADA";
-    private static final String FINALIZAR = "FINALIZAR";
-    private static final String JUSTIFICAR = "JUSTIFICAR_RESULTADO_FINAL";
+    static final String FINALIZAR = "FINALIZAR";
+    static final String JUSTIFICAR = "JUSTIFICAR_RESULTADO_FINAL";
 
     private final OrdenProduccionRepository ordenes;
     private final EventoOrdenRepository eventos;

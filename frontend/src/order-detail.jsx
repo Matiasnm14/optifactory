@@ -3,6 +3,7 @@ import { useRequest } from './api.js';
 import { showDate, stateLabel } from './metrics.js';
 import { formatOrderQuantity, loadOrderDetail } from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
+import { OrderHistory } from './order-history.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
 const resultStatus = {
@@ -79,6 +80,7 @@ export function OrderDetail({ id }) {
           <ProductionResult order={data.order} progress={data.progress} unit={data.product?.unidad} />
         </div>
         <OrderResources orderId={data.order.id} timeZone={data.timeZone} />
+        <OrderHistory orderId={data.order.id} timeZone={data.timeZone} unit={data.product?.unidad} />
       </>}</Query>}
   </>;
 }

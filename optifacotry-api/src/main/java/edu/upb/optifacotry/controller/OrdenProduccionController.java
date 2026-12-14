@@ -15,6 +15,7 @@ import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionRespons
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.HistorialOrdenEventoResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RecursosOrdenResponseDto;
@@ -96,6 +97,12 @@ public class OrdenProduccionController {
     @GetMapping("/{id}")
     public OrdenProduccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/historial")
+    public PagedModel<HistorialOrdenEventoResponseDto> historialCompleto(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(eventos.historialCompleto(id, pageable));
     }
 
     @GetMapping("/{id}/asignaciones")
