@@ -40,7 +40,7 @@ public class TrazabilidadLoteService {
     public TrazabilidadLoteResponseDto consultar(UUID id) {
         var actor = permisos.actorActual();
         var lote = lotes.findById(id);
-        var origen = origen(lote.operacionOrigenId(), lote.areaId());
+        var origen = origen(id, lote.operacionOrigenId(), lote.areaId());
         List<Maquina> maquinas = origen == null ? List.of() : maquinas(origen.ordenId(), lote.areaId());
         var entradas = origen == null ? new ConsumosLote.Resultado(List.of(), 0, 0, Set.of())
                 : consumos.materiales(id, actor.areas());
@@ -59,7 +59,9 @@ public class TrazabilidadLoteService {
         if (ocultos > 0) faltantes.add("Lotes producidos fuera de tu ámbito (" + ocultos + ").");
         if (lote.articuloId() == null) faltantes.add("El lote no tiene artículo identificado.");
         if (origen != null) {
-            if (origen.lineaId() == null) faltantes.add("Sin línea de producción registrada.");
+            if (!"REGISTRO_PRODUCCION".equals(origen.fuenteLinea())) {
+                faltantes.add("Sin línea de fabricación acreditada para el lote.");
+            }
             if (maquinas.stream().noneMatch(m -> "ENVIO_ORDEN".equals(m.vinculo()))) {
                 faltantes.add("Sin máquina identificada por envío de la orden.");
             }
@@ -83,16 +85,25 @@ public class TrazabilidadLoteService {
         return new TrazabilidadLoteResponseDto(lote, origen, maquinas, materiales, usos, productos, controles, faltantes);
     }
 
-    private Origen origen(UUID operacion, UUID area) {
+    private Origen origen(UUID lote, UUID operacion, UUID area) {
         if (operacion == null) return null;
         return jdbc.query("""
-                SELECT o.id, o.codigo, p.nombre, l.id, l.nombre
+                SELECT o.id, o.codigo, p.nombre,
+                       coalesce(f.id, actual.id) AS linea_id,
+                       CASE WHEN f.id IS NOT NULL THEN f.nombre ELSE actual.nombre END AS linea,
+                       CASE WHEN f.id IS NOT NULL THEN 'REGISTRO_PRODUCCION'
+                            WHEN actual.id IS NOT NULL THEN 'ASIGNACION_ACTUAL' END AS fuente_linea
                 FROM operaciones_orden op JOIN ordenes_produccion o ON o.id = op.orden_id
                 LEFT JOIN operaciones_producto p ON p.id = op.operacion_producto_id
-                LEFT JOIN lineas l ON l.id = o.linea_id AND l.area_id = o.area_id
+                LEFT JOIN porciones_lote raiz ON raiz.lote_id = ? AND raiz.padre_id IS NULL
+                    AND raiz.origen_id = op.id AND raiz.orden_id = o.id
+                LEFT JOIN registros_produccion r ON r.id = raiz.registro_produccion_id AND r.operacion_orden_id = op.id
+                LEFT JOIN lineas f ON f.id = r.linea_id AND f.area_id = o.area_id
+                LEFT JOIN lineas actual ON actual.id = o.linea_id AND actual.area_id = o.area_id
                 WHERE op.id = ? AND o.area_id = ?
                 """, (rs, n) -> new Origen(rs.getObject(1, UUID.class), rs.getString(2), operacion,
-                rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5)), operacion, area).stream().findFirst().orElse(null);
+                rs.getString(3), rs.getObject("linea_id", UUID.class), rs.getString("linea"),
+                rs.getString("fuente_linea")), lote, operacion, area).stream().findFirst().orElse(null);
     }
 
     private List<Maquina> maquinas(UUID orden, UUID area) {

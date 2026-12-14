@@ -10499,4 +10499,44 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/lotes/{id}/trazabilidad", productoTrazado(operacion)).with(caso.calidad()))
 				.andExpect(status().isNotFound());
 	}
+
+	@Test
+	void trazabilidadLotePriorizaLineaDelRegistroRaizTrasReprogramarOrden() throws Exception {
+		var caso = prepararCalidadLote("traza-fabricacion", true, 0);
+		UUID inicial = UUID.randomUUID(), posterior = UUID.randomUUID(), registro = UUID.randomUUID();
+		for (UUID linea : List.of(inicial, posterior)) {
+			jdbc.update("INSERT INTO lineas (id, nombre, area_id) SELECT ?, ?, area_id FROM ordenes_produccion WHERE id = ?",
+					linea, linea.equals(inicial) ? "Fabricación" : "Programación posterior", caso.orden());
+		}
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", inicial, caso.orden());
+		jdbc.update("INSERT INTO registros_produccion (id, operacion_orden_id, linea_id, total) VALUES (?, ?, ?, 10)",
+				registro, caso.operacion(), inicial);
+		jdbc.update("""
+				INSERT INTO porciones_lote (id, lote_id, origen_id, orden_id, registro_produccion_id,
+				                            origen_catalogo_id, cantidad, unidad, estado)
+				SELECT ?, ?, id, orden_id, ?, operacion_producto_id, 10, 'ud', 'ACTIVA'
+				FROM operaciones_orden WHERE id = ?
+				""", UUID.randomUUID(), caso.lote(), registro, caso.operacion());
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", posterior, caso.orden());
+
+		var origen = trazaLote(caso.lote(), caso.calidad()).path("origen");
+		assertThat(origen.path("lineaId").asText()).isEqualTo(inicial.toString());
+		assertThat(origen.path("linea").asText()).isEqualTo("Fabricación");
+		assertThat(origen.path("fuenteLinea").asText()).isEqualTo("REGISTRO_PRODUCCION");
+
+		// Un segundo lote de la misma operación no hereda la porción del primero.
+		var segundo = trazaLote(productoTrazado(caso.operacion()), caso.calidad());
+		assertThat(segundo.path("origen").path("lineaId").asText()).isEqualTo(posterior.toString());
+		assertThat(segundo.path("origen").path("fuenteLinea").asText()).isEqualTo("ASIGNACION_ACTUAL");
+		assertThat(segundo.path("faltantes").toString()).contains("Sin línea de fabricación acreditada");
+
+		jdbc.update("UPDATE registros_produccion SET linea_id = NULL WHERE id = ?", registro);
+		var incompleto = trazaLote(caso.lote(), caso.calidad()).path("origen");
+		assertThat(incompleto.path("fuenteLinea").asText()).isEqualTo("ASIGNACION_ACTUAL");
+		assertThat(incompleto.path("linea").asText()).isEqualTo("Programación posterior");
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", caso.orden());
+		var sinLinea = trazaLote(caso.lote(), caso.calidad()).path("origen");
+		assertThat(sinLinea.path("lineaId").isNull()).isTrue();
+		assertThat(sinLinea.path("fuenteLinea").isNull()).isTrue();
+	}
 }

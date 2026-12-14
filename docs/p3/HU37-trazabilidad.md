@@ -28,6 +28,12 @@ En **Personal y calidad**, elige un lote en **Trazabilidad de lotes** o ábrelo 
 
 Para verificar el recorrido, registrar una salida de 8 unidades hacia una operación y devolver 3. El producto asociado debe mostrar 5 unidades en materiales. El lote de material debe mostrar esa misma salida y el producto relacionado. Al devolver las 5 restantes desaparece el vínculo de consumo neto. El historial de movimientos se conserva.
 
+## Línea de fabricación
+
+La consulta busca el registro de producción de la porción raíz del lote, dentro de su orden y operación. Si su línea es visible en el área de origen, devuelve su identificador y nombre con `origen.fuenteLinea = REGISTRO_PRODUCCION`. Una reprogramación posterior de la orden no sustituye ese dato.
+
+Sin una línea acreditada, se informa el faltante. Si la orden tiene línea visible, se muestra como `ASIGNACION_ACTUAL`. Si tampoco la tiene, los tres campos de línea son nulos. Las máquinas con vínculo LINEA_ACTUAL pertenecen a la asignación actual de la orden.
+
 ## Visibilidad y registros incompletos
 
 - Cuando hay consumos netos o sin verificar que el usuario no puede consultar, faltantes informa cuántos se omitieron. Distingue los materiales sin área de los ajenos al ámbito del usuario. Las devoluciones totales se descuentan antes de contar. Los productos ocultos se cuentan una vez por lote y no se exponen sus identificadores.

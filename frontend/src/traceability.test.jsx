@@ -43,3 +43,12 @@ test('permite seguir el material y el producto y muestra el alcance de la inspec
   assert.ok(html.includes('href="#personal/producto"'));
   assert.match(html, /Inspección de orden/);
 });
+
+test('distingue la fabricación registrada de la asignación actual de la orden', () => {
+  const origen = { ordenId: 'orden', lineaId: 'linea', linea: 'Corte', fuenteLinea: 'REGISTRO_PRODUCCION' };
+  const detalle = fuenteLinea => render(<TraceDetail data={{ ...trace, origen: { ...origen, fuenteLinea } }} />);
+  assert.match(detalle('REGISTRO_PRODUCCION'), /Línea de fabricación · Corte/);
+  const actual = detalle('ASIGNACION_ACTUAL');
+  assert.match(actual, /Asignación actual de la orden · Corte/);
+  assert.doesNotMatch(actual, /Línea de fabricación/);
+});

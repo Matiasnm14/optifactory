@@ -29,9 +29,10 @@ export function TraceDetail({ data }) {
       <h3>{lote.codigo || lote.id}</h3>
       {origen && <>
         <p>Orden {origen.codigoOrden || origen.ordenId} · {origen.operacion || origen.operacionOrdenId}</p>
-        <p>Línea de producción · {origen.linea || origen.lineaId || 'Sin identificar'}</p>
+        {origen.lineaId && <p>{origen.fuenteLinea === 'REGISTRO_PRODUCCION'
+          ? 'Línea de fabricación' : 'Asignación actual de la orden'} · {origen.linea || origen.lineaId}</p>}
         {maquinas.map(machine => <p key={machine.id}>{machine.nombre || machine.codigo || machine.id}
-          {' · '}{machine.vinculo === 'ENVIO_ORDEN' ? 'Destino de envío de la orden' : 'Asignación actual a la línea'}</p>)}
+          {' · '}{machine.vinculo === 'ENVIO_ORDEN' ? 'Destino de envío de la orden' : 'Máquina de la línea actual de la orden'}</p>)}
       </>}
     </div>
     <Movements title="Materiales de origen" rows={materiales} origin />
