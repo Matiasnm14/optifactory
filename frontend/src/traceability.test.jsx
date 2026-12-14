@@ -52,3 +52,17 @@ test('distingue la fabricación registrada de la asignación actual de la orden'
   assert.match(actual, /Asignación actual de la orden · Corte/);
   assert.doesNotMatch(actual, /Línea de fabricación/);
 });
+
+test('los códigos invisibles dejan el identificador en el selector, el título y ambos enlaces', () => {
+  for (const codigo of ['   ', '\t\u00a0', '\u200b\u200d', '\u2800', null]) {
+    const result = { content: [{ codigo, id: 'opcion', duplicado: true }], page: { totalPages: 1 } };
+    assert.match(render(<LotPage result={result} />), />opcion<\/option>/);
+    const html = render(<TraceDetail data={{ ...trace, lote: { id: 'origen', codigo },
+      materiales: [{ loteId: 'insumo', codigoLote: codigo, movimientoId: 'm' }],
+      productosAfectados: [{ loteId: 'destino', codigo }],
+    }} />);
+    assert.match(html, /<h3>origen<\/h3>/);
+    assert.match(html, /href="#personal\/insumo">insumo<\/a>/);
+    assert.match(html, /href="#personal\/destino">destino<\/a>/);
+  }
+});

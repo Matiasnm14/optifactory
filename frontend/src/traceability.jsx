@@ -1,11 +1,14 @@
 import { useCallback, useState } from 'react';
 import { api, useRequest } from './api.js';
-import { showDate, stateLabel } from './metrics.js';
+import { lotLabel, showDate, stateLabel } from './metrics.js';
 import { Badge, Empty, Panel, Query, Select, Table } from './ui.jsx';
 
+export { lotLabel };
+
 function LotLink({ item }) {
-  return item.loteId ? <a href={'#personal/' + item.loteId}>{item.codigoLote || item.codigo || item.loteId}</a>
-    : <span className="muted">Sin lote identificado</span>;
+  if (!item.loteId) return <span className="muted">Sin lote identificado</span>;
+  const label = lotLabel({ codigo: item.codigoLote ?? item.codigo, id: item.loteId });
+  return <a href={'#personal/' + item.loteId}>{label}</a>;
 }
 
 function Movements({ title, rows, origin }) {
@@ -26,7 +29,7 @@ export function TraceDetail({ data }) {
   const { lote, origen, maquinas, materiales, usos, productosAfectados, calidad, faltantes } = data;
   return <>
     <div className="alert-item">
-      <h3>{lote.codigo || lote.id}</h3>
+      <h3>{lotLabel(lote)}</h3>
       {origen && <>
         <p>Orden {origen.codigoOrden || origen.ordenId} · {origen.operacion || origen.operacionOrdenId}</p>
         {origen.lineaId && <p>{origen.fuenteLinea === 'REGISTRO_PRODUCCION'
@@ -70,11 +73,6 @@ function LoadTrace({ id }) {
   const load = useCallback(signal => api('/api/v1/lotes/' + encodeURIComponent(id) + '/trazabilidad', { signal }), [id]);
   const request = useRequest(load);
   return <Query request={request}>{data => <TraceDetail data={data} />}</Query>;
-}
-
-export function lotLabel(item) {
-  if (!item.codigo) return item.id;
-  return item.duplicado ? item.codigo + ' · ' + item.id : item.codigo;
 }
 
 export function LotPage({ result, id, navigate, go }) {

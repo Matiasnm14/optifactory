@@ -1,6 +1,6 @@
 import { Traceability } from './traceability.jsx';
 import { resources, useRequest } from './api.js';
-import { amount, byId, formatNumber, formatPercent, groupBy, ratio, showDate } from './metrics.js';
+import { amount, byId, formatNumber, formatPercent, groupBy, lotLabel, ratio, showDate } from './metrics.js';
 import { Badge, Empty, Heading, Panel, Progress, Query, Table } from './ui.jsx';
 
 const loadPeople = signal => resources([], ['personas', 'asignaciones-personal', 'periodos-personal', 'turnos',
@@ -18,7 +18,8 @@ function Quality({ data, id, navigate }) {
     {id && <div className="alert-item"><button onClick={() => navigate('personal')}>Ver todos los lotes</button></div>}
     {id && !inspections.some(item => item.loteId === id) && <Empty>Aquí solo se detallan controles registrados directamente en el lote. Las inspecciones de su orden se muestran en Trazabilidad.</Empty>}
     {inspections.filter(item => !id || item.loteId === id).map(inspection => <article className="quality-record" key={inspection.id}>
-      <div className="split"><h3>{inspection.codigoLote || (inspection.ordenId ? 'Inspección de orden' : 'Inspección de lote')}</h3>
+      <div className="split"><h3>{inspection.loteId
+        ? lotLabel({ codigo: inspection.codigoLote, id: inspection.loteId }) : 'Inspección de orden'}</h3>
         <Badge state={inspection.estado} tone={['ACEPTADA', 'CONFORME', 'APROBADA'].includes(inspection.estado)
           ? 'green' : ['RECHAZADA', 'RETENIDA', 'NO_CONFORME'].includes(inspection.estado) ? 'red' : 'neutral'} /></div>
       <p className="muted">{showDate(inspection.realizadaEn)}</p>

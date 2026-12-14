@@ -1,7 +1,7 @@
 import { Replenishment } from './replenishment.jsx';
 import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
-import { byId, completedOrder, formatNumber, groupBy, sum } from './metrics.js';
+import { byId, completedOrder, formatNumber, groupBy, lotLabel, sum } from './metrics.js';
 import { Badge, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
 
 const loadInventory = signal => resources(['articulos', 'reservas-materiales', 'almacenes'],
@@ -28,7 +28,7 @@ function NewReservation({ data, close, saved }) {
     <Select label="Almacén" name="store" required options={stores.map(item => [item.id, item.nombre])} />
     {article && (data.lotes ? <Select key={articleId} label="Lote" name="lot" required={article.requiereLote}
       placeholder={article.requiereLote ? 'Selecciona un lote' : 'Sin lote'}
-      options={data.lotes.filter(item => item.articuloId === articleId).map(item => [item.id, item.codigo || item.id])} />
+      options={data.lotes.filter(item => item.articuloId === articleId).map(item => [item.id, lotLabel(item)])} />
       : <label>ID del lote<input key={articleId} name="lot" required={article.requiereLote} pattern={uuid} /></label>)}
     <label>Cantidad{article?.unidad && ` (${article.unidad})`}<input name="quantity" type="number" min="0.001" step="0.001" required /></label>
   </FormDialog>;
