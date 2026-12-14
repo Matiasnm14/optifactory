@@ -17,3 +17,5 @@ V46 conserva los registros previos sin reconstruir datos desconocidos. Las filas
 En el listado y el detalle, una solicitud pendiente con datos incompletos se presenta como **PENDIENTE_CONCILIACION**. El campo mensajeConciliacion indica qué datos se deben completar o revisar. Por ejemplo, si faltan el solicitante y la fecha de creación, Inventario muestra ambos campos en lugar de ofrecer Resolver. Aprobar o rechazar devuelve 409 con la misma explicación.
 
 Este estado se calcula al consultar la solicitud. El registro original se conserva. Al conciliar los datos con evidencia, una pendiente válida vuelve a admitir una decisión.
+
+Si PostgreSQL conserva una cantidad histórica NaN, Infinity o -Infinity, el listado y el detalle devuelven cantidad en null y cantidadNoFinita con el texto original. La solicitud pendiente requiere conciliación y no admite decisiones. Las cantidades finitas mantienen su valor numérico y cantidadNoFinita queda en null.

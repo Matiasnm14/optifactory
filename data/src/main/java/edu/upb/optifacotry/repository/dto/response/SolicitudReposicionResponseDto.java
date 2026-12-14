@@ -8,6 +8,7 @@ public record SolicitudReposicionResponseDto(
     UUID id,
     UUID articuloId,
     BigDecimal cantidad,
+    String cantidadNoFinita,
     String motivo,
     UUID ordenId,
     UUID areaId,

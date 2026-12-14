@@ -139,7 +139,11 @@ public class SolicitudReposicionService {
         }
         var campos = new ArrayList<String>();
         if (solicitud.getArticulo() == null) campos.add("artículo");
-        if (solicitud.getCantidad() == null || solicitud.getCantidad().signum() <= 0) campos.add("cantidad positiva");
+        if (solicitud.getCantidadNoFinita() != null) {
+            campos.add("cantidad no finita (" + solicitud.getCantidadNoFinita() + ")");
+        } else if (solicitud.getCantidad() == null || solicitud.getCantidad().signum() <= 0) {
+            campos.add("cantidad positiva");
+        }
         if (!TextoVisible.tieneContenido(solicitud.getMotivo())) campos.add("motivo");
         if (solicitud.getSolicitante() == null) campos.add("solicitante");
         if (solicitud.getCreadaEn() == null) campos.add("fecha de creación");
@@ -157,6 +161,7 @@ public class SolicitudReposicionService {
             entity.getId(),
             entidades.id(entity.getArticulo()),
             entity.getCantidad(),
+            entity.getCantidadNoFinita(),
             entity.getMotivo(),
             entidades.id(entity.getOrden()),
             entidades.id(entity.getOrden() == null ? entity.getArea() : entity.getOrden().getArea()),

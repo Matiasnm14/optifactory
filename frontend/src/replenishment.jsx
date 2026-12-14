@@ -68,7 +68,9 @@ export function Replenishment({ articles, orders, canListOrders }) {
             <td>{date(item.creadaEn)}<small className="code block">{item.id}</small>
               <small className="block">Solicitante {item.solicitanteId || 'sin registrar'}</small></td>
             <td>{articles.get(item.articuloId)?.nombre || item.articuloId}
-              <small className="block">{item.cantidad} {articles.get(item.articuloId)?.unidad}</small></td>
+              <small className="block">{item.cantidadNoFinita
+                ? 'Cantidad original (' + item.cantidadNoFinita + ')'
+                : <>{item.cantidad ?? '—'} {articles.get(item.articuloId)?.unidad}</>}</small></td>
             <td>{areas.get(item.areaId)?.nombre || item.areaId}
               <small className="block">{orders.get(item.ordenId)?.codigo || item.ordenId || 'Sin orden'}</small></td>
             <td>{item.motivo}</td>

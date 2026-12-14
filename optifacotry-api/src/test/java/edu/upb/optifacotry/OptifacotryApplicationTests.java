@@ -10075,17 +10075,10 @@ class OptifacotryApplicationTests {
 	void reposicionHistoricaSinSolicitanteNiFechaRequiereConciliacion() throws Exception {
 		var caso = prepararCalidadLote("reposicion-historica", false, 0);
 		UUID id = UUID.randomUUID();
-		// Reproducir el registro previo a V46 y restaurar su CHECK NOT VALID antes de consultar la API.
-		String control = jdbc.queryForObject("""
-				SELECT pg_get_constraintdef(oid) FROM pg_constraint
-				WHERE conrelid = 'solicitudes_reposicion'::regclass AND conname = 'ck_reposicion_datos'
-				""", String.class);
-		jdbc.execute("ALTER TABLE solicitudes_reposicion DROP CONSTRAINT ck_reposicion_datos");
-		jdbc.update("""
+		insertarReposicionesHistoricas(() -> jdbc.update("""
 				INSERT INTO solicitudes_reposicion (id, articulo_id, cantidad, motivo, orden_id, estado)
 				VALUES (?, ?, 3, 'Nivel bajo', ?, 'PENDIENTE')
-				""", id, caso.articulo(), caso.orden());
-		jdbc.execute("ALTER TABLE solicitudes_reposicion ADD CONSTRAINT ck_reposicion_datos " + control);
+				""", id, caso.articulo(), caso.orden()));
 
 		String ruta = "solicitudes-reposicion/" + id;
 		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
@@ -10105,5 +10098,62 @@ class OptifacotryApplicationTests {
 				SELECT estado = 'PENDIENTE' AND decision IS NULL AND decidido_en IS NULL AND decidido_por IS NULL
 				    AND solicitante_id IS NULL AND creada_en IS NULL FROM solicitudes_reposicion WHERE id = ?
 				""", Boolean.class, id)).isTrue();
+	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void reposicionHistoricaNoFinitaNoImpideConsultarNiResolverLaValida() throws Exception {
+		var caso = prepararCalidadLote("reposicion-no-finita", false, 0);
+		var valida = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":2.75,"motivo":"Nivel bajo","ordenId":"%s"}
+				""".formatted(caso.articulo(), caso.orden()), caso.inventario());
+		UUID idValida = UUID.fromString(valida.path("id").asText());
+		insertarReposicionesHistoricas(() -> jdbc.update("""
+				INSERT INTO solicitudes_reposicion
+				    (id, articulo_id, cantidad, motivo, orden_id, solicitante_id, creada_en, estado)
+				SELECT gen_random_uuid(), articulo_id, especial::numeric, motivo, orden_id, solicitante_id, creada_en, estado
+				FROM solicitudes_reposicion CROSS JOIN unnest(ARRAY['NaN','Infinity','-Infinity']) AS valores(especial)
+				WHERE id = ?
+				""", idValida));
+
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk())).path("content");
+		assertThat(lista.size()).isEqualTo(4);
+		var especiales = new java.util.ArrayList<String>();
+		for (var fila : lista) {
+			String ruta = "solicitudes-reposicion/" + fila.path("id").asText();
+			if (idValida.toString().equals(fila.path("id").asText())) {
+				assertThat(fila.path("cantidad").asDouble()).isEqualTo(2.75);
+				assertThat(fila.path("cantidadNoFinita").isNull()).isTrue();
+				assertThat(fila.path("estado").asText()).isEqualTo("PENDIENTE");
+				continue;
+			}
+			var detalle = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario()))
+					.andExpect(status().isOk()));
+			assertThat(detalle).isEqualTo(fila);
+			assertThat(fila.path("cantidad").isNull()).isTrue();
+			String original = fila.path("cantidadNoFinita").asText();
+			especiales.add(original);
+			assertThat(fila.path("estado").asText()).isEqualTo("PENDIENTE_CONCILIACION");
+			assertThat(fila.path("mensajeConciliacion").asText()).contains("cantidad", original);
+			enviarAlta(ruta + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+					.andExpect(status().isConflict());
+			assertThat(jdbc.queryForObject("SELECT cantidad::text FROM solicitudes_reposicion WHERE id = ?",
+					String.class, UUID.fromString(fila.path("id").asText()))).isEqualTo(original);
+		}
+		assertThat(especiales).containsExactlyInAnyOrder("NaN", "Infinity", "-Infinity");
+		enviarAlta("solicitudes-reposicion/" + idValida + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("APROBADA"));
+	}
+
+	private void insertarReposicionesHistoricas(Runnable insertar) {
+		// Reproducir el registro previo a V46 y restaurar su CHECK NOT VALID antes de consultar la API.
+		String control = jdbc.queryForObject("""
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'solicitudes_reposicion'::regclass AND conname = 'ck_reposicion_datos'
+				""", String.class);
+		jdbc.execute("ALTER TABLE solicitudes_reposicion DROP CONSTRAINT ck_reposicion_datos");
+		insertar.run();
+		jdbc.execute("ALTER TABLE solicitudes_reposicion ADD CONSTRAINT ck_reposicion_datos " + control);
 	}
 }
