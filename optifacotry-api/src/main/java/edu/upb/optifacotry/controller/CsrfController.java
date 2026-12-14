@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class CsrfController {
 
-    @GetMapping("/api/v1/csrf")
+    @GetMapping({"/api/v1/csrf", "/login/csrf"})
     public CsrfToken csrf(CsrfToken token) {
         return token;
     }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { post, resources, useRequest, withOrderProgress } from './api.js';
-import { amount, byId, formatNumber, formatPercent, orderMetrics, showDate, totalsByUnit } from './metrics.js';
+import { amount, byId, completedOrder, formatNumber, formatPercent, orderMetrics, showDate, totalsByUnit } from './metrics.js';
 import { productionResources } from './summary.jsx';
 import { Badge, Dialog, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
 
@@ -44,7 +44,7 @@ export function Production({ id, session, navigate }) {
     {message && <p className="success" role="status">{message}</p>}
     <Query request={request}>{() => <>
       <Stats entries={[
-        { label: 'Órdenes', value: formatNumber(orders.length), note: `${orders.filter(order => order.estado === 'COMPLETADA').length} completadas` },
+        { label: 'Órdenes', value: formatNumber(orders.length), note: `${orders.filter(order => completedOrder.has(order.estado)).length} completadas` },
         { label: 'Cantidad programada', value: totals.length === 1 ? formatNumber(totals[0].target) : '—', note: totals.length === 1 ? totals[0].unit : totals.length > 1 ? 'Consulta el desglose por unidad' : 'Sin metas registradas' },
         { label: 'Avance medido', value: totals.length === 1 ? formatPercent(totals[0].progress) : '—',
           note: totals[0]?.progress != null && totals.length === 1

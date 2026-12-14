@@ -12,6 +12,7 @@ export async function api(path, options = {}) {
     throw new Error('No se pudo conectar con Optifactory.');
   }
   if (response.status === 401 || response.redirected) {
+    if (location.pathname !== '/login') location.replace('/login?expired');
     throw Object.assign(new Error('Tu sesión terminó. Vuelve a ingresar.'), { status: 401 });
   }
   if (!response.ok) {

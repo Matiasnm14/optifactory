@@ -5,6 +5,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 
 @Controller
 public class MonitoreoVistaController {
+
+    @GetMapping("/login")
+    public String acceso() {
+        return "forward:/acceso/index.html";
+    }
     @GetMapping({"/", "/monitoreo", "/monitoreo/"})
     public String monitoreo() {
         return "forward:/monitoreo/index.html";
