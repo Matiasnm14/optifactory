@@ -5708,6 +5708,19 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.page.totalElements").value(2))
 				.andExpect(jsonPath("$.content[0].descripcion").value("Incluye cinco descartes de corte"))
 				.andExpect(jsonPath("$.content[1].procesadas").value(40));
+
+		Instant ahora = Instant.now();
+		var programacion = jsonMapper.createObjectNode();
+		programacion.putObject("nuevo").put("lineaId", linea).put("turnoId", turno)
+				.put("inicioProgramado", ahora.minusSeconds(120).toString()).put("finProgramado", ahora.minusSeconds(60).toString());
+		jdbc.update("""
+				INSERT INTO eventos_orden (id, orden_id, tipo, detalle, ocurrido_en)
+				VALUES (?, ?, 'PROGRAMACION_CONFIRMADA', cast(? AS jsonb), ?)
+				""", UUID.randomUUID(), UUID.fromString(orden), programacion.toString(), Timestamp.from(ahora.minusSeconds(180)));
+		mvc.perform(get("/api/v1/indicadores-operacion").with(supervisor).param("lineaId", linea)
+				.param("desde", ahora.minusSeconds(240).toString()).param("hasta", ahora.plusSeconds(60).toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.produccion[0].real.valor").value(95))
+				.andExpect(jsonPath("$.produccion[0].conteos.reporteFinal").value(1));
 	}
 
 	@Test
@@ -8044,6 +8057,14 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.content[1].estadoAnterior").value("BORRADOR"))
 				.andExpect(jsonPath("$.content[1].responsableNombre").isNotEmpty())
 				.andExpect(jsonPath("$.content[1].responsableId").value(autor));
+
+		Instant ahora = Instant.now();
+		Instant desde = Instant.parse(inicio).isBefore(ahora) ? Instant.parse(inicio) : ahora.minusSeconds(60);
+		Instant hasta = Instant.parse(fin).isAfter(ahora) ? Instant.parse(fin).plusSeconds(1) : ahora.plusSeconds(60);
+		mvc.perform(get("/api/v1/indicadores-operacion").with(supervisor).param("lineaId", destino)
+				.param("desde", desde.toString()).param("hasta", hasta.toString()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.produccion[0].planificada.valor").value(12.5))
+				.andExpect(jsonPath("$.produccion[0].real.cobertura").value("SIN_DATOS"));
 	}
 
 	@Test
