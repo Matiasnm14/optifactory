@@ -1,3 +1,4 @@
+import { Replenishment } from './replenishment.jsx';
 import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
 import { byId, completedOrder, formatNumber, groupBy, sum } from './metrics.js';
@@ -57,6 +58,8 @@ export function Inventory({ session }) {
           { label: 'Reservas activas', value: formatNumber(current.length), note: `${reservations.length} registradas` },
           { label: 'Almacenes', value: formatNumber([...stores.values()].filter(item => item.activo !== false).length), note: 'Activos' },
         ]} />
+        {session?.roles.includes('INVENTARIO') && <Replenishment articles={articles} orders={orders}
+          canListOrders={Boolean(data['ordenes-produccion'])} />}
         <Panel title="Material reservado por unidad">
           {units.size ? [...units].map(([unit, items]) => {
             const total = sum(items, 'cantidad');

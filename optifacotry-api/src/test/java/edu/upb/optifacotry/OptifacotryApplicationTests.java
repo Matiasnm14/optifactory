@@ -9980,4 +9980,37 @@ class OptifacotryApplicationTests {
 				inventario).andExpect(status().isConflict());
 		altaComo("reservas-materiales", reservaSinLote.formatted(caso.articulo(), caso.almacen(), caso.orden(), 100), inventario);
 	}
+
+	@Test
+	void reposicionConYSinOrdenQuedaPendienteEnSuArea() throws Exception {
+		var caso = prepararCalidadLote("reposicion-alta", false, 0);
+		String base = """
+				{"articuloId":"%s","cantidad":2.5,"motivo":"  Bajo mínimo  "}
+				""".formatted(caso.articulo()).strip();
+		var sesion = deserializar(mvc.perform(get("/api/v1/sesion").with(caso.inventario())).andExpect(status().isOk()));
+		var libre = altaComo("solicitudes-reposicion", base, caso.inventario());
+		assertThat(libre.path("solicitanteId").asText()).isEqualTo(sesion.path("usuarioId").asText());
+		assertThat(libre.path("creadaEn").asText()).isNotBlank();
+		assertThat(libre.path("estado").asText()).isEqualTo("PENDIENTE");
+		assertThat(libre.path("motivo").asText()).isEqualTo("Bajo mínimo");
+		assertThat(libre.path("cantidad").asDouble()).isEqualTo(2.5);
+		String conOrden = agregarCampo(base, "ordenId", caso.orden().toString());
+		var vinculada = altaComo("solicitudes-reposicion", conOrden, caso.inventario());
+		assertThat(vinculada.path("ordenId").asText()).isEqualTo(caso.orden().toString());
+		assertThat(vinculada.path("areaId").asText()).isEqualTo(libre.path("areaId").asText()).isNotBlank();
+		var lista = deserializar(mvc.perform(get("/api/v1/solicitudes-reposicion").with(caso.inventario()))
+				.andExpect(status().isOk()));
+		assertThat(lista.path("content").size()).isEqualTo(2);
+		for (String invalida : new String[]{base.replace("2.5", "0"), base.replace("2.5", "-1"),
+				base.replace("Bajo mínimo", "\u200B"), base.replace("\"" + caso.articulo() + "\"", "null")}) {
+			enviarAlta("solicitudes-reposicion", invalida, caso.inventario()).andExpect(status().isBadRequest());
+		}
+		var otro = prepararCalidadLote("reposicion-otra", false, 0);
+		enviarAlta("solicitudes-reposicion", conOrden.replace(caso.articulo().toString(), otro.articulo().toString()),
+				caso.inventario()).andExpect(status().isBadRequest());
+		enviarAlta("solicitudes-reposicion", conOrden, otro.inventario()).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-reposicion", agregarCampo(base, "areaId", libre.path("areaId").asText()),
+				otro.inventario()).andExpect(status().isForbidden());
+		enviarAlta("solicitudes-reposicion", base, caso.calidad()).andExpect(status().isForbidden());
+	}
 }

@@ -2,6 +2,8 @@ package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.request.SolicitudReposicionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.SolicitudReposicionResponseDto;
+import edu.upb.optifacotry.repository.entity.Area;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.SolicitudReposicion;
@@ -14,6 +16,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
 
@@ -53,57 +56,46 @@ public class SolicitudReposicionService {
     public SolicitudReposicionResponseDto create(SolicitudReposicionRequestDto request) {
         var actor = permisos.actorActual();
         SolicitudReposicion entidad = new SolicitudReposicion();
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
+        var articulo = entidades.bloquear(Articulo.class, request.articuloId());
+        if (!Boolean.TRUE.equals(articulo.getActivo())) {
+            throw new InvalidRequestException("El artículo debe estar activo.");
+        }
+        if (request.ordenId() != null) {
+            var orden = entidades.bloquear(OrdenProduccion.class, request.ordenId());
+            UUID area = entidades.id(orden.getArea());
+            AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(area));
+            if (request.areaId() != null && !request.areaId().equals(area)) {
+                throw new InvalidRequestException("El área no corresponde a la orden.");
+            }
+            if (!repository.requiereMaterial(orden.getId(), entidades.id(orden.getVersion()), articulo.getId())) {
+                throw new InvalidRequestException("La orden no requiere este artículo.");
+            }
+            entidad.setOrden(orden);
+        } else {
+            entidad.setArea(areaSolicitud(request.areaId(), actor.areas()));
+        }
+        entidad.setArticulo(articulo);
+        entidad.setCantidad(request.cantidad());
+        entidad.setMotivo(TextoVisible.exigir(request.motivo(), "motivo"));
+        entidad.setSolicitante(entidades.referencia(Usuario.class, actor.usuarioId()));
+        entidad.setCreadaEn(Instant.now());
+        entidad.setEstado("PENDIENTE");
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
-    @Transactional
-    public SolicitudReposicionResponseDto update(UUID id, SolicitudReposicionRequestDto request) {
-        var actor = permisos.actorActual();
-        SolicitudReposicion entidad = entidades.bloquear(SolicitudReposicion.class, id);
-        verificarAreas(entidad, actor.areas());
-        applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
-        repository.flush();
-        entidades.refrescar(entidad);
-        return toResponse(entidad);
-    }
-
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
-    @Transactional
-    public void delete(UUID id) {
-        var actor = permisos.actorActual();
-        SolicitudReposicion entidad = entidades.bloquear(SolicitudReposicion.class, id);
-        verificarAreas(entidad, actor.areas());
-        repository.delete(entidad);
-        repository.flush();
-    }
-
-    private void verificarAreas(SolicitudReposicion entidad, Set<UUID> areas) {
-        AmbitoAreas.verificar(areas, () -> {
-            var orden = entidad.getOrden();
-            var lineaOrden = orden == null ? null : orden.getLinea();
-            var areaLineaOrden = lineaOrden == null ? null : lineaOrden.getArea();
-            return AmbitoAreas.presentes(entidades.id(areaLineaOrden));
-        });
-    }
-
-    private void applyRequest(SolicitudReposicionRequestDto request, SolicitudReposicion entity) {
-        entity.setArticulo(entidades.referencia(Articulo.class, request.articuloId()));
-        entity.setCantidad(request.cantidad());
-        entity.setMotivo(request.motivo());
-        entity.setOrden(entidades.referencia(OrdenProduccion.class, request.ordenId()));
-        entity.setSolicitante(entidades.referencia(Usuario.class, request.solicitanteId()));
-        entity.setCreadaEn(request.creadaEn());
-        entity.setEstado(request.estado());
-        entity.setDecision(request.decision());
-        entity.setJustificacion(request.justificacion());
-        entity.setDecididoPor(entidades.referencia(Usuario.class, request.decididoPor()));
-        entity.setDecididoEn(request.decididoEn());
+    private Area areaSolicitud(UUID solicitada, Set<UUID> areas) {
+        if (solicitada == null && areas.size() > 1) {
+            throw new InvalidRequestException("Selecciona el área de la solicitud.");
+        }
+        UUID id = solicitada != null ? solicitada : areas.stream().findFirst().orElse(null);
+        AmbitoAreas.verificar(areas, () -> AmbitoAreas.presentes(id));
+        var area = entidades.bloquear(Area.class, id);
+        if (!Boolean.TRUE.equals(area.getActivo())) {
+            throw new InvalidRequestException("El área debe estar activa.");
+        }
+        return area;
     }
 
     private SolicitudReposicionResponseDto toResponse(SolicitudReposicion entity) {

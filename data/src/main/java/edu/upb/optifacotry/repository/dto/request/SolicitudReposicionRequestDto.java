@@ -5,7 +5,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
 
 public record SolicitudReposicionRequestDto(
@@ -13,13 +12,6 @@ public record SolicitudReposicionRequestDto(
     @NotNull @Positive BigDecimal cantidad,
     @NotBlank String motivo,
     UUID ordenId,
-    UUID areaId,
-    UUID solicitanteId,
-    Instant creadaEn,
-    String estado,
-    String decision,
-    String justificacion,
-    UUID decididoPor,
-    Instant decididoEn
+    UUID areaId
 ) {
 }
