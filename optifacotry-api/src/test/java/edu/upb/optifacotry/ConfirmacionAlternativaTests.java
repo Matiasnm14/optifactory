@@ -12,15 +12,21 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import javax.sql.DataSource;
+import java.sql.Connection;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -44,6 +50,7 @@ class ConfirmacionAlternativaTests {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
     @Autowired EntityManager entidades;
     @Autowired JsonMapper json;
 
@@ -55,15 +62,18 @@ class ConfirmacionAlternativaTests {
     private final UUID parada = UUID.randomUUID();
     private final UUID supervisor = UUID.randomUUID();
     private final UUID reserva = UUID.randomUUID();
+    private final String loginSupervisor = "hu39-supervisor-" + supervisor;
+    private final String loginOperador = "hu39-operador-" + supervisor;
+    private final String loginAjeno = "hu39-ajeno-" + supervisor;
     private final Instant inicio = Instant.now().truncatedTo(ChronoUnit.DAYS).plus(2, ChronoUnit.DAYS).plusSeconds(54000);
 
     @BeforeEach
     void preparar() {
         UUID ajena = UUID.randomUUID();
         jdbc.update("insert into areas (id,nombre,activo) values (?,'Propia HU39',true),(?,'Ajena HU39',true)", area, ajena);
-        cuenta(supervisor, area, "hu39-supervisor", "SUPERVISION_PRODUCCION");
-        cuenta(UUID.randomUUID(), ajena, "hu39-ajeno", "SUPERVISION_PRODUCCION");
-        cuenta(UUID.randomUUID(), area, "hu39-operador", "OPERACION");
+        cuenta(supervisor, area, loginSupervisor, "SUPERVISION_PRODUCCION");
+        cuenta(UUID.randomUUID(), ajena, loginAjeno, "SUPERVISION_PRODUCCION");
+        cuenta(UUID.randomUUID(), area, loginOperador, "OPERACION");
 
         jdbc.update("""
                 insert into lineas (id,area_id,nombre,activo,capacidad,unidad_capacidad,periodo_capacidad,dotacion_minima)
@@ -134,7 +144,7 @@ class ConfirmacionAlternativaTests {
                 .andExpect(jsonPath("$.responsableId").value(supervisor.toString()))
                 .andExpect(jsonPath("$.cambios[0].estado").value("REALIZADO")));
         assertThat(leer(aplicar(id, firma).andExpect(status().isOk()))).isEqualTo(aplicada);
-        assertThat(leer(mvc.perform(get(BASE + "/{id}/aplicacion", id).with(user("hu39-supervisor")))
+        assertThat(leer(mvc.perform(get(BASE + "/{id}/aplicacion", id).with(user(loginSupervisor)))
                 .andExpect(status().isOk()))).isEqualTo(aplicada);
 
         assertThat(jdbc.queryForObject("select linea_id from ordenes_produccion where id=?", UUID.class, orden)).isEqualTo(destino);
@@ -180,12 +190,120 @@ class ConfirmacionAlternativaTests {
         String id = comparar(false);
         vista(id).andExpect(status().isConflict());
         aplicar(id, "a".repeat(64)).andExpect(status().isConflict());
-        mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user("hu39-ajeno")))
+        mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user(loginAjeno)))
                 .andExpect(status().isNotFound());
-        mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user("hu39-operador")))
+        mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user(loginOperador)))
                 .andExpect(status().isForbidden());
-        mvc.perform(post(BASE + "/{id}/aplicacion", id).with(user("hu39-supervisor"))
+        mvc.perform(post(BASE + "/{id}/aplicacion", id).with(user(loginSupervisor))
                         .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void rechazaUnTrasladoSiSeRetiraLaDisponibilidadDuranteLaConfirmacion() throws Exception {
+        UUID persona = UUID.randomUUID();
+        UUID disponibilidad = UUID.randomUUID();
+        jdbc.update("update lineas set dotacion_minima=1 where id=?", destino);
+        jdbc.update("insert into personas (id,area_id,nombre,activo) values (?,?,'Operario HU39',true)", persona, area);
+        jdbc.update("""
+                insert into periodos_personal (id,persona_id,tipo,inicio,fin) values (?,?,'DISPONIBILIDAD',?,?)
+                """, disponibilidad, persona, Timestamp.from(inicio.minusSeconds(60)), Timestamp.from(inicio.plusSeconds(3600)));
+
+        verificarCambioConcurrente("datosNoVerificables.PERSONAL", conexion -> {
+            try (var quitar = conexion.prepareStatement("delete from periodos_personal where id=?")) {
+                quitar.setObject(1, disponibilidad);
+                assertThat(quitar.executeUpdate()).isEqualTo(1);
+            }
+        });
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void rechazaUnTrasladoSiSeRegistraUnaParadaDuranteLaConfirmacion() throws Exception {
+        verificarCambioConcurrente("restricciones.MAQUINAS", this::insertarParada);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void dejaPendienteElTrasladoMientrasSigueAbiertaUnaEscrituraDeParada() throws Exception {
+        String id = comparar(true);
+        String firma = leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+        try (var conexion = dataSource.getConnection()) {
+            conexion.setAutoCommit(false);
+            try {
+                insertarParada(conexion);
+                aplicar(id, firma).andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Se están actualizando los recursos")));
+            } finally {
+                conexion.rollback();
+            }
+        }
+        comprobarOrdenSinTraslado();
+    }
+
+    private void insertarParada(Connection conexion) throws Exception {
+        try (var alta = conexion.prepareStatement("""
+                insert into paradas (id,maquina_id,inicio,descripcion)
+                values (?,?,now(),'Parada concurrente HU39')
+                """)) {
+            alta.setObject(1, UUID.randomUUID());
+            alta.setObject(2, maquinaDestino);
+            assertThat(alta.executeUpdate()).isEqualTo(1);
+        }
+    }
+
+    private void verificarCambioConcurrente(String condicion, CambioConcurrente cambio) throws Exception {
+        String id = comparar(true);
+        String firma = leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+        try (var ejecutor = Executors.newSingleThreadExecutor(); var conexion = dataSource.getConnection()) {
+            conexion.setAutoCommit(false);
+            try {
+                int bloqueador;
+                try (var bloqueo = conexion.prepareStatement("select pg_backend_pid() from usuarios where id=? for update")) {
+                    bloqueo.setObject(1, supervisor);
+                    try (var filas = bloqueo.executeQuery()) {
+                        assertThat(filas.next()).isTrue();
+                        bloqueador = filas.getInt(1);
+                    }
+                }
+                var respuesta = ejecutor.submit(() -> aplicar(id, firma));
+                esperarConfirmacionEnAutorizacion(bloqueador);
+                cambio.ejecutar(conexion);
+                conexion.commit();
+                respuesta.get(20, TimeUnit.SECONDS).andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.estado").value("PENDIENTE"))
+                        .andExpect(jsonPath("$." + condicion).isNotEmpty())
+                        .andExpect(jsonPath("$.cambios[0].estado").value("PENDIENTE"))
+                        .andExpect(jsonPath("$.cambios[1].estado").value("PENDIENTE"));
+            } finally {
+                conexion.rollback();
+            }
+        }
+        comprobarOrdenSinTraslado();
+    }
+
+    private void comprobarOrdenSinTraslado() {
+        assertThat(jdbc.queryForObject("select linea_id from ordenes_produccion where id=?", UUID.class, orden)).isEqualTo(linea);
+        assertThat(jdbc.queryForObject("select count(*) from eventos_orden where orden_id=?", Long.class, orden)).isZero();
+    }
+
+    private void esperarConfirmacionEnAutorizacion(int bloqueador) throws InterruptedException {
+        long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        do {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    select exists (select 1 from pg_stat_activity
+                    where ? = any(pg_blocking_pids(pid)) and query ilike '%usuarios%')
+                    """, Boolean.class, bloqueador))) return;
+            Thread.sleep(30);
+        } while (System.nanoTime() < limite);
+        throw new AssertionError("La confirmación no alcanzó el bloqueo de autorización");
+    }
+
+    @FunctionalInterface
+    private interface CambioConcurrente {
+        void ejecutar(Connection conexion) throws Exception;
     }
 
     private String comparar(boolean aprobar) throws Exception {
@@ -195,26 +313,28 @@ class ConfirmacionAlternativaTests {
                    {"nombre":"Trasladar","tipo":"TRASLADAR_PRODUCCION","lineaId":"%s","disponibleDesde":"%s","supuestos":"Traslado"}
                 ]}
                 """.formatted(orden, parada, destino, inicio);
-        var comparacion = leer(mvc.perform(post(BASE + "/comparaciones").with(user("hu39-supervisor")).with(csrf())
+        var comparacion = leer(mvc.perform(post(BASE + "/comparaciones").with(user(loginSupervisor)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(solicitud)).andExpect(status().isCreated()));
         String id = comparacion.path("id").asText();
         if (aprobar) {
             var datos = json.createObjectNode().put("alternativaId", comparacion.path("alternativas").get(1).path("id").asText())
                     .put("justificacion", "Trasladar a la línea disponible");
-            mvc.perform(post(BASE + "/{id}/decision", id).with(user("hu39-supervisor")).with(csrf())
+            mvc.perform(post(BASE + "/{id}/decision", id).with(user(loginSupervisor)).with(csrf())
                     .contentType(MediaType.APPLICATION_JSON).content(datos.toString())).andExpect(status().isOk());
         }
-        entidades.flush();
-        entidades.clear();
+        if (TestTransaction.isActive()) {
+            entidades.flush();
+            entidades.clear();
+        }
         return id;
     }
 
     private ResultActions vista(String id) throws Exception {
-        return mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user("hu39-supervisor")));
+        return mvc.perform(get(BASE + "/{id}/aplicacion/previsualizacion", id).with(user(loginSupervisor)));
     }
 
     private ResultActions aplicar(String id, String firma) throws Exception {
-        return mvc.perform(post(BASE + "/{id}/aplicacion", id).with(user("hu39-supervisor")).with(csrf())
+        return mvc.perform(post(BASE + "/{id}/aplicacion", id).with(user(loginSupervisor)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode().put("confirmacion", firma).toString()));
     }
 

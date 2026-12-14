@@ -63,6 +63,7 @@ public class ConfirmacionAlternativaService {
     private final CalculoAlternativasOperativas calculo;
     private final RecursosAplicacionAlternativa recursos;
     private final BloqueoSeguridadArea seguridad;
+    private final BloqueoRecursosAlternativa bloqueoRecursos;
     private final ProgramacionOrdenService programacion;
     private final OrdenProduccionService ordenService;
     private final PermisosService permisos;
@@ -74,7 +75,8 @@ public class ConfirmacionAlternativaService {
             OrdenProduccionRepository ordenes, LineaRepository lineas, DecisionAlternativaService decisiones,
             AlternativasGuardadas alternativas, ComparacionInterrupcionService comparaciones,
             CalculoAlternativasOperativas calculo, RecursosAplicacionAlternativa recursos, BloqueoSeguridadArea seguridad,
-            ProgramacionOrdenService programacion, OrdenProduccionService ordenService, PermisosService permisos,
+            BloqueoRecursosAlternativa bloqueoRecursos, ProgramacionOrdenService programacion,
+            OrdenProduccionService ordenService, PermisosService permisos,
             EntidadesJpa entidades, JsonMapper json) {
         this.evaluaciones = evaluaciones;
         this.aplicaciones = aplicaciones;
@@ -87,6 +89,7 @@ public class ConfirmacionAlternativaService {
         this.calculo = calculo;
         this.recursos = recursos;
         this.seguridad = seguridad;
+        this.bloqueoRecursos = bloqueoRecursos;
         this.programacion = programacion;
         this.ordenService = ordenService;
         this.permisos = permisos;
@@ -110,7 +113,7 @@ public class ConfirmacionAlternativaService {
                 .map(a -> resultado(a, decision));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResultadoAplicacionAlternativaDto aplicar(UUID id, String confirmacion, Instant inicioSolicitado) {
         visible(id);
         var evaluacion = entidades.bloquear(EvaluacionInterrupcion.class, id);
@@ -120,7 +123,8 @@ public class ConfirmacionAlternativaService {
         var orden = ordenes.bloquearVisible(decision.ordenId(), permisos.actorActual().areas())
                 .orElseThrow(() -> new ResourceNotFoundException(decision.ordenId()));
         var anterior = aplicaciones.findFirstByEvaluacion_IdAndEstadoOrderByAplicadaEnDescIdDesc(id, APLICADA);
-        var vista = anterior.isPresent() ? null : evaluar(origen(evaluacion), orden, inicioSolicitado, true);
+        var origen = anterior.isPresent() ? null : origen(evaluacion);
+        var vista = anterior.isPresent() ? null : evaluar(origen, orden, inicioSolicitado, true);
         var actor = permisos.actorActualParaEscritura();
         if (!actor.roles().contains(ROL)) {
             throw new ForbiddenOperationException("Se requiere Supervisión de Producción para aplicar la alternativa.");
@@ -130,7 +134,16 @@ public class ConfirmacionAlternativaService {
         }
         if (anterior.isPresent()) return resultado(anterior.get(), decision);
 
-        boolean coincide = vista.confirmacion() != null && vista.confirmacion().equals(confirmacion);
+        if (coincideConConfirmacion(vista, confirmacion)) {
+            bloqueoRecursos.protegerVerificacionFinal();
+            // Todavía no hay escrituras de aplicación. Los bloqueos SQL siguen vigentes al releer las entidades.
+            entidades.descartarLecturas();
+            orden = ordenVisible(decision.ordenId());
+            evaluacion = entidades.referencia(EvaluacionInterrupcion.class, id);
+            vista = evaluar(origen, orden, inicioSolicitado, false);
+        }
+
+        boolean coincide = coincideConConfirmacion(vista, confirmacion);
         var aplicacion = new AplicacionAlternativa();
         aplicacion.setEvaluacion(evaluacion);
         aplicacion.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
@@ -155,6 +168,10 @@ public class ConfirmacionAlternativaService {
         var uso = new Recursos(vista.maquinas(), vista.materiales());
         registrar(aplicacion, "RECURSOS", vista.propuesta().lineaId(), uso, coincide ? uso : null, motivo);
         return resultado(aplicacion, decision);
+    }
+
+    private boolean coincideConConfirmacion(PrevisualizacionAlternativaResponseDto vista, String confirmacion) {
+        return vista.confirmacion() != null && vista.confirmacion().equals(confirmacion);
     }
 
     private PrevisualizacionAlternativaResponseDto evaluar(Origen origen, OrdenProduccion orden,

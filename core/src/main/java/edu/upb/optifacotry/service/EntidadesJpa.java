@@ -32,6 +32,10 @@ class EntidadesJpa {
         return entidad;
     }
 
+    void descartarLecturas() {
+        entityManager.clear();
+    }
+
     void refrescar(BaseEntity entidad) {
         entityManager.refresh(entidad);
     }
