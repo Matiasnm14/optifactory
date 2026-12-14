@@ -19,12 +19,12 @@ class BloqueoRecursosAlternativa {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void protegerVerificacionFinal() {
-        // SHARE protege también las altas, bajas y cambios de receta hasta que termine la aplicación.
+        // SHARE mantiene estables los recursos leídos, incluidos los cambios de lote y de receta.
         // NOWAIT evita esperar por una escritura que a su vez pueda necesitar la orden o línea ya bloqueada.
         try {
             jdbc.execute("""
                     LOCK TABLE asignaciones_personal, capacitaciones, capacitaciones_requeridas_linea,
-                               historial_disponibilidad_retorno, intervenciones, maquinas, materiales_requeridos,
+                               historial_disponibilidad_retorno, intervenciones, lotes, maquinas, materiales_requeridos,
                                paradas, periodos_personal,
                                persona_capacitaciones, personas, recursos_compatibles, retornos_servicio,
                                revisiones_preventivas, trabajos_intervencion, usuarios

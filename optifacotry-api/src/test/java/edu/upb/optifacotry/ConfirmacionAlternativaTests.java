@@ -23,6 +23,8 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -64,10 +66,12 @@ class ConfirmacionAlternativaTests {
     private final UUID supervisor = UUID.randomUUID();
     private final UUID reserva = UUID.randomUUID();
     private final UUID receta = UUID.randomUUID();
+    private final UUID lote = UUID.randomUUID();
     private final UUID articulo = UUID.randomUUID();
     private final UUID operacion = UUID.randomUUID();
     private final String loginSupervisor = "hu39-supervisor-" + supervisor;
     private final String loginEditor = "hu39-editor-receta-" + supervisor;
+    private final String loginInventario = "hu39-inventario-" + supervisor;
     private final String loginOperador = "hu39-operador-" + supervisor;
     private final String loginAjeno = "hu39-ajeno-" + supervisor;
     private final Instant inicio = Instant.now().truncatedTo(ChronoUnit.DAYS).plus(2, ChronoUnit.DAYS).plusSeconds(54000);
@@ -252,22 +256,69 @@ class ConfirmacionAlternativaTests {
         verificarCambioConcurrente("restricciones.MATERIAL_" + articulo, conexion ->
                 cambiarReceta().andExpect(status().isOk()).andExpect(jsonPath("$.cantidadPorUnidad").value(3)));
 
-        assertThat(jdbc.queryForObject("""
-                select (a.nueva_verificacion #>> '{materiales,0,requerida}')::numeric = 180
-                   and (a.nueva_verificacion #>> '{materiales,0,cubierta}')::numeric = 120
-                from aplicaciones_alternativa a
-                join evaluaciones_interrupcion e on e.id=a.evaluacion_id
-                where e.orden_id=? and a.estado='PENDIENTE'
-                """, Boolean.class, orden)).isTrue();
+        comprobarCoberturaPendiente(180, 120);
     }
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void laEdicionDeRecetaEsperaHastaQueTerminaUnaConfirmacionYaVerificada() throws Exception {
         cuenta(UUID.randomUUID(), area, loginEditor, "SUPERVISION_PRODUCCION");
+        verificarQueLaEdicionEspera("update materiales_requeridos", () ->
+                cambiarReceta().andExpect(status().isOk()).andExpect(jsonPath("$.cantidadPorUnidad").value(3)));
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void dejaPendienteElTrasladoSiElLoteDeLaReservaVenceAntesDelFinProgramado() throws Exception {
+        prepararLoteDeReserva();
+        verificarCambioConcurrente("restricciones.MATERIAL_" + articulo, conexion -> acortarVencimiento());
+        comprobarCoberturaPendiente(120, 0);
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void laEdicionDelVencimientoEsperaHastaQueTerminaUnaConfirmacionYaVerificada() throws Exception {
+        prepararLoteDeReserva();
+        verificarQueLaEdicionEspera("update lotes", this::acortarVencimiento);
+    }
+
+    private void prepararLoteDeReserva() {
+        cuenta(UUID.randomUUID(), area, loginInventario, "INVENTARIO");
+        jdbc.update("update articulos set requiere_lote=true where id=?", articulo);
+        jdbc.update("insert into lotes (id,articulo_id,codigo,vencimiento,area_id) values (?,?,?,?,?)",
+                lote, articulo, "HU39-" + lote, fechaProgramada(), area);
+        jdbc.update("update movimientos_inventario set lote_id=? where articulo_id=?", lote, articulo);
+        jdbc.update("update reservas_materiales set lote_id=? where id=?", lote, reserva);
+    }
+
+    private LocalDate fechaProgramada() {
+        return inicio.atOffset(ZoneOffset.UTC).toLocalDate();
+    }
+
+    private void acortarVencimiento() throws Exception {
+        String vencimiento = fechaProgramada().minusDays(1).toString();
+        var datos = json.createObjectNode().put("articuloId", articulo.toString())
+                .put("areaId", area.toString()).put("codigo", "HU39-" + lote).put("vencimiento", vencimiento);
+        mvc.perform(put("/api/v1/lotes/{id}", lote).with(user(loginInventario)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.vencimiento").value(vencimiento));
+    }
+
+    private void comprobarCoberturaPendiente(int requerida, int cubierta) {
+        assertThat(jdbc.queryForObject("""
+                select (a.nueva_verificacion #>> '{materiales,0,requerida}')::numeric = ?
+                   and (a.nueva_verificacion #>> '{materiales,0,cubierta}')::numeric = ?
+                from aplicaciones_alternativa a
+                join evaluaciones_interrupcion e on e.id=a.evaluacion_id
+                where e.orden_id=? and a.estado='PENDIENTE'
+                """, Boolean.class, requerida, cubierta, orden)).isTrue();
+    }
+
+    private void verificarQueLaEdicionEspera(String consulta, RunnableConExcepcion cambiar) throws Exception {
         String id = comparar(true);
         String firma = leer(vista(id).andExpect(status().isOk())
-                .andExpect(jsonPath("$.materiales[0].requerida").value(120))).path("confirmacion").asText();
+                .andExpect(jsonPath("$.materiales[0].requerida").value(120))
+                .andExpect(jsonPath("$.materiales[0].cubierta").value(120))).path("confirmacion").asText();
         assertThat(firma).hasSize(64);
 
         try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
@@ -281,14 +332,16 @@ class ConfirmacionAlternativaTests {
                 }
                 var aplicacion = ejecutor.submit(() -> aplicar(id, firma));
                 int confirmacion = esperarBloqueoPostgresql(bloqueador, "insert into eventos_orden");
-                var edicion = ejecutor.submit(this::cambiarReceta);
-                esperarBloqueoPostgresql(confirmacion, "update materiales_requeridos");
+                var edicion = ejecutor.submit(() -> {
+                    cambiar.ejecutar();
+                    return null;
+                });
+                esperarBloqueoPostgresql(confirmacion, consulta);
                 conexion.commit();
 
                 aplicacion.get(20, TimeUnit.SECONDS).andExpect(status().isOk())
                         .andExpect(jsonPath("$.estado").value("APLICADA"));
-                edicion.get(20, TimeUnit.SECONDS).andExpect(status().isOk())
-                        .andExpect(jsonPath("$.cantidadPorUnidad").value(3));
+                edicion.get(20, TimeUnit.SECONDS);
             } finally {
                 conexion.rollback();
             }
@@ -365,6 +418,11 @@ class ConfirmacionAlternativaTests {
             Thread.sleep(30);
         } while (System.nanoTime() < limite);
         throw new AssertionError("No se detectó el bloqueo esperado: " + consulta);
+    }
+
+    @FunctionalInterface
+    private interface RunnableConExcepcion {
+        void ejecutar() throws Exception;
     }
 
     @FunctionalInterface
