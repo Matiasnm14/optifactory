@@ -14,6 +14,8 @@ import java.util.UUID;
 public interface ReservaMaterialRepository extends JpaRepository<ReservaMaterial, UUID>,
         JpaSpecificationExecutor<ReservaMaterial> {
 
+    java.util.List<ReservaMaterial> findByOrden_IdAndEstadoIgnoreCaseOrderByIdAsc(UUID ordenId, String estado);
+
     static Specification<ReservaMaterial> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

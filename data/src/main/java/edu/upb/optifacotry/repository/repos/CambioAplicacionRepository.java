@@ -12,6 +12,8 @@ import java.util.UUID;
 public interface CambioAplicacionRepository extends JpaRepository<CambioAplicacion, UUID>,
         JpaSpecificationExecutor<CambioAplicacion> {
 
+    java.util.List<CambioAplicacion> findByAplicacion_IdOrderByEntidadAscIdAsc(UUID aplicacionId);
+
     static Specification<CambioAplicacion> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

@@ -82,7 +82,7 @@ class DatosAlternativasOperativas {
                        (s.operacion_orden_id is null and
                         (s.linea_id = :linea or (s.linea_id is null and s.area_id = :area))))
                   and (s.inicio is null or s.inicio < :fin)
-                  and (s.reanudado_en is null or s.reanudado_en > :inicio))
+                  and (s.reanudado_en is null or s.reanudado_por is null or s.reanudado_en > :inicio))
                 """).param("area", areaId).param("linea", lineaId).param("orden", ordenId)
                 .param("inicio", Timestamp.from(inicio)).param("fin", Timestamp.from(fin))
                 .query(Boolean.class).single();
