@@ -12,6 +12,8 @@ public record DetalleRecepcionResponseDto(
     BigDecimal cantidadEsperada,
     String referenciaLineaCompra,
     String condicion,
-    String observaciones
+    String observaciones,
+    BigDecimal cantidadRecibidaAcumulada,
+    BigDecimal cantidadPendiente
 ) {
 }

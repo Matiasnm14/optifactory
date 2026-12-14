@@ -1,5 +1,7 @@
 package edu.upb.optifacotry.repository.dto.request;
 
+import tools.jackson.databind.JsonNode;
+
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -11,6 +13,7 @@ public record DetalleRecepcionRequestDto(
     BigDecimal cantidadEsperada,
     String referenciaLineaCompra,
     String condicion,
-    String observaciones
+    JsonNode observaciones,
+    UUID claveOperacion
 ) {
 }

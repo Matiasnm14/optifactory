@@ -8,6 +8,7 @@ import edu.upb.optifacotry.repository.entity.Lote;
 import edu.upb.optifacotry.repository.entity.OperacionOrden;
 import edu.upb.optifacotry.repository.repos.LoteRepository;
 import edu.upb.optifacotry.repository.repos.BloqueoLoteRepository;
+import edu.upb.optifacotry.repository.repos.DetalleRecepcionRepository;
 import edu.upb.optifacotry.repository.repos.MovimientoInventarioRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -30,17 +31,20 @@ public class LoteService {
     private final EntidadesJpa entidades;
     private final MovimientoInventarioRepository movimientos;
     private final BloqueoLoteRepository bloqueos;
+    private final DetalleRecepcionRepository detallesRecepcion;
     private final ContextoCalidadLote contextoCalidad;
     private final AuditoriaCambioService auditoria;
 
     public LoteService(LoteRepository repository, PermisosService permisos, EntidadesJpa entidades,
                        MovimientoInventarioRepository movimientos, BloqueoLoteRepository bloqueos,
-                       ContextoCalidadLote contextoCalidad, AuditoriaCambioService auditoria) {
+                       ContextoCalidadLote contextoCalidad, AuditoriaCambioService auditoria,
+                       DetalleRecepcionRepository detallesRecepcion) {
         this.repository = repository;
         this.permisos = permisos;
         this.entidades = entidades;
         this.movimientos = movimientos;
         this.bloqueos = bloqueos;
+        this.detallesRecepcion = detallesRecepcion;
         this.contextoCalidad = contextoCalidad;
         this.auditoria = auditoria;
     }
@@ -88,14 +92,14 @@ public class LoteService {
             }
             return toResponse(entidad);
         }
-        boolean conMovimientos = movimientos.existsByLote_Id(id);
-        boolean conBloqueos = bloqueos.existsByLote_Id(id);
-        if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId()) && (conMovimientos || conBloqueos)) {
-            throw new ConflictException("El lote conserva su artículo después de registrar movimientos o bloqueos.");
+        boolean tieneHistorial = movimientos.existsByLote_Id(id) || bloqueos.existsByLote_Id(id)
+                || detallesRecepcion.existsByLote_Id(id);
+        if (!Objects.equals(entidades.id(entidad.getArticulo()), request.articuloId()) && tieneHistorial) {
+            throw new ConflictException("El lote conserva su artículo después de registrar recepciones, movimientos o bloqueos.");
         }
-        if ((conMovimientos || conBloqueos) && (!Objects.equals(entidades.id(entidad.getArea()), request.areaId())
+        if (tieneHistorial && (!Objects.equals(entidades.id(entidad.getArea()), request.areaId())
                 || !Objects.equals(entidades.id(entidad.getOperacionOrigen()), request.operacionOrigenId()))) {
-            throw new ConflictException("El lote conserva su área y origen después de registrar movimientos o bloqueos.");
+            throw new ConflictException("El lote conserva su área y origen después de registrar recepciones, movimientos o bloqueos.");
         }
         applyRequest(request, entidad);
         verificarAreas(entidad, actor.areas());
@@ -113,6 +117,10 @@ public class LoteService {
                 || !Objects.equals(request.fecha(), anterior.fecha())
                 || !Objects.equals(request.vencimiento(), anterior.vencimiento()))) {
             throw new ConflictException("La asignación inicial solo permite indicar el área del lote.");
+        }
+        if (detallesRecepcion.existsByLote_IdAndRecepcion_Area_IdIsNotNullAndRecepcion_Area_IdNot(
+                lote.getId(), request.areaId())) {
+            throw new ConflictException("El área del lote debe coincidir con sus recepciones registradas.");
         }
         lote.setArea(entidades.referencia(Area.class, request.areaId()));
         repository.flush();

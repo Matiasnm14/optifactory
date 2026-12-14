@@ -54,6 +54,9 @@ public class MovimientoInventario extends BaseEntity {
     @JoinColumn(name = "detalle_recepcion_id", foreignKey = @ForeignKey(name = "fk_movimientos_inventario_detalle_recepcion_id"))
     private DetalleRecepcion detalleRecepcion;
 
+    @Column(name = "contabilizacion_recepcion", nullable = false)
+    private boolean contabilizacionRecepcion;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "movimiento_origen_id", foreignKey = @ForeignKey(name = "fk_movimientos_inventario_movimiento_origen_id"))
     private MovimientoInventario movimientoOrigen;

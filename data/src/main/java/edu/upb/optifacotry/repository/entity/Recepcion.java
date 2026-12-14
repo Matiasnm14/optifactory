@@ -17,7 +17,6 @@ import java.time.Instant;
 @Entity
 @Table(name = "recepciones")
 public class Recepcion extends BaseEntity {
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "proveedor_id", foreignKey = @ForeignKey(name = "fk_recepciones_proveedor_id"))
     private Proveedor proveedor;
@@ -31,4 +30,8 @@ public class Recepcion extends BaseEntity {
 
     @Column(name = "recibida_en")
     private Instant recibidaEn;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "area_id", foreignKey = @ForeignKey(name = "fk_recepciones_area_id"))
+    private Area area;
 }
