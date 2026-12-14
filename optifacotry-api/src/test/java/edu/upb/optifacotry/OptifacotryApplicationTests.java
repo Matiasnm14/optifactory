@@ -5225,6 +5225,108 @@ class OptifacotryApplicationTests {
 		enviarReporteAvance(orden, otroReporte, operador).andExpect(status().isCreated());
 	}
 
+	@Test
+	void finalizacionExigeSupervisorDelAreaYMotivoDesdePausa() throws Exception {
+		String orden = guardarOrdenProgramada(altaLineaPersonal("Línea para finalizar una orden pausada"));
+		var operador = usuarioDeArea("operario-finalizacion", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-finalizacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-finalizacion-ajeno", altaArea("Área ajena de finalización"),
+				"SUPERVISION_PRODUCCION");
+		moverEjecucion(orden, "finalizar", supervisor).andExpect(status().isConflict());
+		moverEjecucion(orden, "iniciar", operador).andExpect(status().isOk());
+		long revisionAnterior = revisionEjecucion(orden);
+		pausarEjecucion(orden, "{\"motivo\":\"Parada de máquina\"}", operador).andExpect(status().isOk());
+		String json = "{\"motivo\":\"  Se decide terminar desde la pausa  \"}";
+		moverEjecucion(orden, "finalizar", operador).andExpect(status().isForbidden());
+		moverEjecucion(orden, "finalizar", ajeno).andExpect(status().isNotFound());
+		enviarEjecucion(orden, "finalizar", revisionAnterior, json, supervisor).andExpect(status().isConflict());
+		for (String invalido : List.of("", "{\"motivo\":null}", "{\"motivo\":123}", "{\"motivo\":\"\u200b\"}")) {
+			enviarEjecucion(orden, "finalizar", revisionEjecucion(orden), invalido, supervisor)
+					.andExpect(status().isBadRequest());
+		}
+		mvc.perform(post("/api/v1/ordenes-produccion/{id}/finalizar", orden).with(supervisor)
+				.header("X-Revision-Ejecucion", revisionEjecucion(orden)).contentType(MediaType.APPLICATION_JSON).content(json))
+				.andExpect(status().isForbidden());
+		enviarEjecucion(orden, "finalizar", revisionEjecucion(orden), json, supervisor)
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("FINALIZADA"));
+		UUID responsable = usuarios.findTop2ByReferenciaAutenticacion("supervisor-finalizacion").getFirst().getId();
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/revision-final", orden).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PENDIENTE_RESULTADO"))
+				.andExpect(jsonPath("$.finalizacion.estadoAnterior").value("PAUSADA"))
+				.andExpect(jsonPath("$.finalizacion.motivo").value("Se decide terminar desde la pausa"))
+				.andExpect(jsonPath("$.finalizacion.responsableId").value(responsable.toString()))
+				.andExpect(jsonPath("$.finalizacion.ocurridoEn").isNotEmpty());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/revision-final", orden).with(ajeno))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void finalizacionConcurrenteRegistraUnSoloEventoDesdeProduccion() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea para finalización concurrente"), "EN_PRODUCCION");
+		var supervisor = usuarioDeArea("supervisor-finalizacion-concurrente", areaPruebas, "SUPERVISION_PRODUCCION");
+		var barrera = new CyclicBarrier(2);
+		Callable<Integer> finalizar = () -> {
+			barrera.await(10, TimeUnit.SECONDS);
+			return enviarEjecucion(orden, "finalizar", 0, "", supervisor).andReturn().getResponse().getStatus();
+		};
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			var respuestas = ejecutor.invokeAll(List.of(finalizar, finalizar), 15, TimeUnit.SECONDS);
+			assertThat(List.of(respuestas.get(0).get(), respuestas.get(1).get())).containsExactlyInAnyOrder(200, 409);
+		}
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id = ? AND tipo = 'FINALIZAR'",
+				Long.class, UUID.fromString(orden))).isEqualTo(1L);
+	}
+
+	@Test
+	void revisionFinalVinculaLaJustificacionALaCorreccionVigente() throws Exception {
+		String orden = ordenParaCorreccion();
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", UUID.fromString(orden));
+		String turno = turnoParaCorreccion();
+		var actor = user("operador");
+		var parcial = datosReporteAvance(turno, 0, 50, 50, 0, false);
+		var anterior = deserializar(enviarReporteAvance(orden, parcial.toString(), actor).andExpect(status().isCreated()));
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		assertThat(deserializar(enviarReporteAvance(orden, parcial.toString(), actor).andExpect(status().isCreated())))
+				.isEqualTo(anterior);
+		enviarReporteAvance(orden, datosReporteAvance(turno, 1, 60, 60, 0, false).toString(), actor)
+				.andExpect(status().isConflict());
+		String motivo = "{\"revisionEsperada\":2,\"motivo\":\"Cinco unidades descartadas\"}";
+		justificarResultado(orden, motivo, actor).andExpect(status().isConflict());
+		var resultado = deserializar(enviarReporteAvance(orden,
+				datosReporteAvance(turno, 1, 100, 95, 5, true).toString(), actor).andExpect(status().isCreated()));
+		var revision = deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("JUSTIFICADA"))
+				.andExpect(jsonPath("$.estadoOrden").value("FINALIZADA"))
+				.andExpect(jsonPath("$.diferenciaAceptadas").value(-5))
+				.andExpect(jsonPath("$.avance.rechazadas").value(5)));
+		assertThat(deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk()))).isEqualTo(revision);
+		justificarResultado(orden, motivo.replace("Cinco unidades descartadas", "Motivo distinto"), actor)
+				.andExpect(status().isConflict());
+
+		var datos = datosCorreccion("REPORTE_GLOBAL", resultado.path("id").asText());
+		datos.putObject("cantidades").put("procesadas", 100).put("aceptadas", 96)
+				.put("rechazadas", 4).put("pendientes", 0);
+		var correccion = altaComo("correcciones-produccion", datos.toString(), actor);
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/revision-final", orden).with(actor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("REQUIERE_JUSTIFICACION"))
+				.andExpect(jsonPath("$.diferenciaAceptadas").value(-4))
+				.andExpect(jsonPath("$.justificacionVigente").isEmpty());
+		justificarResultado(orden, motivo, actor).andExpect(status().isConflict());
+		var motivoActual = jsonMapper.createObjectNode().put("revisionEsperada", 2)
+				.put("ultimaCorreccionIdEsperada", correccion.path("id").asText()).put("motivo", "Cuatro descartes confirmados");
+		justificarResultado(orden, motivoActual.toString(), actor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("JUSTIFICADA"));
+		assertThat(jdbc.queryForList("""
+				SELECT motivo FROM eventos_orden WHERE orden_id = ? AND tipo = 'JUSTIFICAR_RESULTADO_FINAL'
+				""", String.class, UUID.fromString(orden)))
+				.containsExactlyInAnyOrder("Cinco unidades descartadas", "Cuatro descartes confirmados");
+	}
+
+	private ResultActions justificarResultado(String orden, String cuerpo, RequestPostProcessor actor) throws Exception {
+		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/revision-final/justificacion", orden)
+				.with(actor).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+	}
+
 	private ResultActions moverEjecucion(String orden, String accion, RequestPostProcessor actor) throws Exception {
 		return enviarEjecucion(orden, accion, revisionEjecucion(orden), "", actor);
 	}
