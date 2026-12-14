@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
@@ -26,8 +27,11 @@ public class WebSecurityConfig {
 
     @Bean
     SecurityFilterChain seguridadHttp(HttpSecurity http, PermisosService permisos) throws Exception {
-        return http.authorizeHttpRequests(autorizacion -> autorizacion.anyRequest().authenticated())
-                .formLogin(withDefaults())
+        return http.authorizeHttpRequests(autorizacion -> autorizacion
+                        .requestMatchers(HttpMethod.GET, "/login", "/login/csrf", "/acceso/index.html",
+                                "/acceso/app.js", "/acceso/app.css").permitAll()
+                        .anyRequest().authenticated())
+                .formLogin(login -> login.loginPage("/login").defaultSuccessUrl("/monitoreo/").permitAll())
                 .httpBasic(withDefaults())
                 .exceptionHandling(errors -> errors.defaultAuthenticationEntryPointFor(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),

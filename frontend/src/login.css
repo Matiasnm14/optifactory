@@ -1,0 +1,35 @@
+.access-shell {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.access-brand {
+  background: #15181b;
+  padding: 18px clamp(16px, 5vw, 64px);
+}
+
+.access-content {
+  align-self: center;
+  justify-self: center;
+  width: min(440px, calc(100% - 32px));
+  margin-block: 24px;
+  padding: clamp(20px, 5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.access-content > .muted { margin-top: 8px; }
+.access-content form { display: grid; gap: 16px; margin-top: 24px; }
+.access-content input, .access-content .primary { min-height: 44px; }
+.access-content .access-feedback {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--red);
+  background: var(--red-bg);
+}
+.access-content .access-feedback.success { color: var(--green); background: var(--green-bg); }
+.access-feedback button { margin-top: 8px; }
