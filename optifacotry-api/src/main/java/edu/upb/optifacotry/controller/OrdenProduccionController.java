@@ -2,6 +2,8 @@ package edu.upb.optifacotry.controller;
 
 import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
+import edu.upb.optifacotry.repository.dto.request.FinalizarOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.request.JustificarResultadoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.PausarOrdenRequestDto;
@@ -16,10 +18,12 @@ import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseD
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto;
 import edu.upb.optifacotry.service.ConflictosProgramacionService;
 import edu.upb.optifacotry.service.DisponibilidadProgramacionService;
 import edu.upb.optifacotry.service.EjecucionOrdenService;
 import edu.upb.optifacotry.service.EventoOrdenService;
+import edu.upb.optifacotry.service.FinalizacionOrdenService;
 import edu.upb.optifacotry.service.OrdenProduccionService;
 import edu.upb.optifacotry.service.ProgramacionOrdenService;
 import jakarta.validation.Valid;
@@ -64,16 +68,19 @@ public class OrdenProduccionController {
     private final ProgramacionOrdenService programacion;
     private final EventoOrdenService eventos;
     private final EjecucionOrdenService ejecucion;
+    private final FinalizacionOrdenService finalizacion;
 
     public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
                                      ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
-                                     EventoOrdenService eventos, EjecucionOrdenService ejecucion) {
+                                     EventoOrdenService eventos, EjecucionOrdenService ejecucion,
+                                     FinalizacionOrdenService finalizacion) {
         this.service = service;
         this.disponibilidad = disponibilidad;
         this.conflictos = conflictos;
         this.programacion = programacion;
         this.eventos = eventos;
         this.ejecucion = ejecucion;
+        this.finalizacion = finalizacion;
     }
 
     @GetMapping
@@ -133,6 +140,24 @@ public class OrdenProduccionController {
             @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
             @RequestHeader(name = CONFIRMAR_LINEA_COMPARTIDA, required = false) UUID lineaConfirmadaId) {
         return respuestaEjecucion(ejecucion.reanudar(id, revisionEsperada, lineaConfirmadaId));
+    }
+
+    @PostMapping("/{id}/finalizar")
+    public OrdenProduccionResponseDto finalizar(@PathVariable UUID id,
+            @RequestHeader(REVISION_EJECUCION) long revisionEsperada,
+            @RequestBody(required = false) FinalizarOrdenRequestDto request) {
+        return finalizacion.finalizar(id, revisionEsperada, request == null ? null : request.motivo());
+    }
+
+    @GetMapping("/{id}/revision-final")
+    public RevisionFinalOrdenResponseDto revisionFinal(@PathVariable UUID id) {
+        return finalizacion.consultar(id);
+    }
+
+    @PutMapping("/{id}/revision-final/justificacion")
+    public RevisionFinalOrdenResponseDto justificarResultado(@PathVariable UUID id,
+            @Valid @RequestBody JustificarResultadoOrdenRequestDto request) {
+        return finalizacion.justificar(id, request);
     }
 
     private ResponseEntity<OrdenProduccionResponseDto> respuestaEjecucion(EjecucionOrdenService.Transicion resultado) {

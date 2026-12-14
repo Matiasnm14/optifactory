@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 
 import java.util.Set;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>, JpaSpecificationExecutor<EventoOrden> {
@@ -22,6 +23,8 @@ public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>,
     Page<EventoOrden> findByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos, Pageable pageable);
 
     long countByOrden_IdAndTipoIn(UUID ordenId, List<String> tipos);
+
+    Optional<EventoOrden> findFirstByOrden_IdAndTipoOrderByOcurridoEnDescIdDesc(UUID ordenId, String tipo);
 
     // El inicio es el primero; la pausa y la reanudación interesan por su ocurrencia más reciente.
     @Query(value = """

@@ -180,14 +180,17 @@ public class OrdenProduccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AvanceOrdenResponseDto obtenerAvance(UUID id) {
-        var orden = ordenVisible(id);
+        return obtenerAvance(ordenVisible(id));
+    }
+
+    AvanceOrdenResponseDto obtenerAvance(OrdenProduccion orden) {
         UUID origen = orden.getOperacionConsolidacionId();
         BigDecimal objetivo = orden.getCantidadObjetivo();
         if (origen == null) {
             return new AvanceOrdenResponseDto(null, EstadoAcumulado.SIN_OPERACION, 0, objetivo,
                     null, null, null, null, null, null);
         }
-        var ultimo = reportes.findFirstByOrdenIdOrderByRevisionDesc(id).orElse(null);
+        var ultimo = reportes.findFirstByOrdenIdOrderByRevisionDesc(orden.getId()).orElse(null);
         if (ultimo == null) {
             return new AvanceOrdenResponseDto(origen, EstadoAcumulado.SIN_REPORTES, 0, objetivo,
                     null, null, null, null, null, null);
@@ -348,7 +351,7 @@ public class OrdenProduccionService {
         orden.setOperacionConsolidacionId(operacionId);
     }
 
-    private OrdenProduccion ordenVisible(UUID id) {
+    OrdenProduccion ordenVisible(UUID id) {
         return repository.findOne(filtroOrdenVisible(id, permisos.actorActual().areas()))
                 .orElseThrow(() -> new ResourceNotFoundException(id));
     }
