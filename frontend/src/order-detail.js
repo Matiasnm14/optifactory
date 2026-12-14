@@ -24,8 +24,7 @@ export async function loadOrderDetail(id, signal) {
     catalogEntry('versiones-producto', order.versionId, signal),
     catalogEntry('areas', order.areaId, signal),
     catalogEntry('turnos', order.turnoId, signal),
-    order.inicioProgramado || order.finProgramado
-      ? api('/api/v1/ordenes-produccion/programacion/zona-horaria', { signal }) : null,
+    api('/api/v1/ordenes-produccion/programacion/zona-horaria', { signal }),
   ]);
   const product = await catalogEntry('productos', version?.productoId, signal);
   return { order, progress, version, area, shift, product, timeZone: zone?.zonaHoraria ?? 'UTC' };
@@ -34,4 +33,9 @@ export async function loadOrderDetail(id, signal) {
 export function formatOrderQuantity(value, unit) {
   if (value == null) return 'Sin datos';
   return unit ? `${formatNumber(value)} ${unit}` : formatNumber(value);
+}
+
+export function loadOrderResourcePage(id, resource, page, signal) {
+  const query = new URLSearchParams({ page, size: 20 });
+  return api(`/api/v1/ordenes-produccion/${encodeURIComponent(id)}/${resource}?${query}`, { signal });
 }

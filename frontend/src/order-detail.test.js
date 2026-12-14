@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatOrderQuantity, loadOrderDetail } from './order-detail.js';
+import { formatOrderQuantity, loadOrderDetail, loadOrderResourcePage } from './order-detail.js';
 
 const id = '00000000-0000-0000-0000-000000000197';
 const orderUrl = `/api/v1/ordenes-produccion/${id}`;
@@ -47,6 +47,7 @@ test('un catálogo no visible conserva el detalle y los datos ausentes se distin
   t.mock.method(globalThis, 'fetch', async path => {
     if (path === orderUrl) return Response.json({ id, areaId: 'a1' });
     if (path === `${orderUrl}/avance`) return Response.json({ estado: 'SIN_REPORTES', aceptadas: null });
+    if (path === '/api/v1/ordenes-produccion/programacion/zona-horaria') return Response.json({ zonaHoraria: 'America/La_Paz' });
     assert.equal(path, '/api/v1/areas/a1');
     return Response.json({}, { status: 403 });
   });
@@ -56,4 +57,16 @@ test('un catálogo no visible conserva el detalle y los datos ausentes se distin
   assert.equal(detail.progress.estado, 'SIN_REPORTES');
   assert.equal(formatOrderQuantity(detail.progress.aceptadas, 'kg'), 'Sin datos');
   assert.equal(formatOrderQuantity(0, 'kg'), '0 kg');
+});
+
+test('carga una sola página de recursos acotada a la orden', async t => {
+  const page = { content: [{ id: 'reserva-2' }], page: { number: 1, size: 20, totalElements: 21, totalPages: 2 } };
+  const signal = new AbortController().signal;
+  const fetch = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, `${orderUrl}/reservas?page=1&size=20`);
+    assert.equal(options.signal, signal);
+    return Response.json(page);
+  });
+  assert.deepEqual(await loadOrderResourcePage(id, 'reservas', 1, signal), page);
+  assert.equal(fetch.mock.callCount(), 1);
 });

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useRequest } from './api.js';
 import { showDate, stateLabel } from './metrics.js';
 import { formatOrderQuantity, loadOrderDetail } from './order-detail.js';
+import { OrderResources } from './order-resources.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
 const resultStatus = {
@@ -71,10 +72,13 @@ export function OrderDetail({ id }) {
     <Heading title={order?.codigo ? `Orden ${order.codigo}` : 'Detalle de orden'} description="Datos, programación y resultados"
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
-      <Query request={request}>{data => <div className="order-detail-grid">
-        <OrderFacts {...data} />
-        <Schedule {...data} />
-        <ProductionResult order={data.order} progress={data.progress} unit={data.product?.unidad} />
-      </div>}</Query>}
+      <Query request={request}>{data => <>
+        <div className="order-detail-grid">
+          <OrderFacts {...data} />
+          <Schedule {...data} />
+          <ProductionResult order={data.order} progress={data.progress} unit={data.product?.unidad} />
+        </div>
+        <OrderResources orderId={data.order.id} timeZone={data.timeZone} />
+      </>}</Query>}
   </>;
 }

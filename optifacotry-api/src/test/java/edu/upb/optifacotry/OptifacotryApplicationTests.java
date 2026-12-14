@@ -5327,6 +5327,97 @@ class OptifacotryApplicationTests {
 				.with(actor).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo));
 	}
 
+	@Test
+	void recursosOrdenPaginanSoloLosVinculosDirectosYConservanLaLineaRegistrada() throws Exception {
+		UUID linea = UUID.fromString(altaLineaPersonal("Línea registrada de recursos"));
+		UUID destino = UUID.fromString(altaLineaPersonal("Línea posterior de recursos"));
+		UUID orden = UUID.fromString(guardarOrdenConLinea(linea.toString(), "PROGRAMADA"));
+		UUID otraOrden = UUID.fromString(guardarOrdenConLinea(linea.toString(), "PROGRAMADA"));
+		UUID tarea = UUID.randomUUID(), otraTarea = UUID.randomUUID();
+		UUID persona = UUID.fromString(altaPersona("CI-RECURSOS-ORDEN", "Ana Recursos", true));
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id, secuencia) VALUES (?, ?, 1), (?, ?, 1)",
+				tarea, orden, otraTarea, otraOrden);
+		jdbc.update("""
+				INSERT INTO asignaciones_personal (id, linea_id, persona_id, operacion_orden_id, inicio, fin)
+				VALUES (?, ?, ?, ?, '2026-12-14 10:00Z', '2026-12-14 11:00Z'),
+				       (?, ?, ?, ?, '2026-12-14 12:00Z', '2026-12-14 13:00Z'),
+				       (?, ?, ?, ?, '2026-12-14 14:00Z', '2026-12-14 15:00Z'),
+				       (?, ?, ?, NULL, '2026-12-14 16:00Z', '2026-12-14 17:00Z')
+				""", UUID.randomUUID(), linea, persona, tarea, UUID.randomUUID(), linea, persona, tarea,
+				UUID.randomUUID(), linea, persona, otraTarea, UUID.randomUUID(), linea, persona);
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad) VALUES (?, 'Insumo de la orden', 'kg')", articulo);
+		jdbc.update("INSERT INTO almacenes (id, nombre) VALUES (?, 'Almacén de la orden')", almacen);
+		UUID reservaActiva = UUID.randomUUID(), reservaConsumida = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, almacen_id, cantidad, estado)
+				VALUES (?, ?, ?, ?, 2.5, 'ACTIVA'), (?, ?, ?, ?, 1, 'CONSUMIDA'), (?, ?, ?, ?, 99, 'ACTIVA')
+				""", reservaActiva, orden, articulo, almacen, reservaConsumida, orden, articulo, almacen,
+				UUID.randomUUID(), otraOrden, articulo, almacen);
+		jdbc.update("""
+				INSERT INTO paradas (id, orden_id, linea_id, inicio, fin, descripcion) VALUES
+				(?, ?, ?, '2026-12-14 10:00Z', '2026-12-14 10:08Z', 'Parada cerrada'),
+				(?, ?, ?, '2026-12-14 11:00Z', NULL, 'Parada en curso'),
+				(?, ?, ?, '2026-12-14 12:00Z', NULL, 'Parada de otra orden'),
+				(?, NULL, ?, '2026-12-14 13:00Z', NULL, 'Parada de línea no vinculada')
+				""", UUID.randomUUID(), orden, linea, UUID.randomUUID(), orden, linea, UUID.randomUUID(), otraOrden,
+				linea, UUID.randomUUID(), linea);
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", destino, orden);
+		var supervisor = usuarioDeArea("supervisor-recursos-orden", areaPruebas, "SUPERVISION_PRODUCCION");
+		String ruta = "/api/v1/ordenes-produccion/{id}/";
+		for (String recurso : List.of("asignaciones", "reservas", "paradas")) {
+			mvc.perform(get(ruta + recurso, orden).with(supervisor).param("page", "1").param("size", "1"))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+					.andExpect(jsonPath("$.page.totalPages").value(2)).andExpect(jsonPath("$.content.length()").value(1));
+		}
+		mvc.perform(get(ruta + "asignaciones", orden).with(supervisor).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].persona").value("Ana Recursos"))
+				.andExpect(jsonPath("$.content[0].linea").value("Línea registrada de recursos"))
+				.andExpect(jsonPath("$.content[0].inicio").value("2026-12-14T12:00:00Z"));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("size", "1").param("sort", "campoInterno"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(reservaActiva.toString()))
+				.andExpect(jsonPath("$.content[0].cantidad").value(2.5)).andExpect(jsonPath("$.content[0].unidad").value("kg"));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("page", "1").param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(reservaConsumida.toString()));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("page", "2147483647").param("size", "1000"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.size").value(100))
+				.andExpect(jsonPath("$.page.totalElements").value(2)).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta + "paradas", orden).with(supervisor).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].descripcion").value("Parada en curso"))
+				.andExpect(jsonPath("$.content[0].activa").value(true));
+		mvc.perform(get(ruta + "paradas", orden).with(supervisor).param("page", "1").param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].duracionSegundos").value(480))
+				.andExpect(jsonPath("$.content[0].linea").value("Línea registrada de recursos"));
+	}
+
+	@Test
+	void recursosOrdenProtegenAreaYRutasGeneralesDeInventario() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea de permiso de recursos"), "PROGRAMADA");
+		String areaAjena = altaArea("Área ajena de recursos");
+		var supervisor = usuarioDeArea("supervisor-permiso-recursos", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-ajeno-recursos", areaAjena, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operacion-permiso-recursos", areaPruebas, "OPERACION");
+		UUID reservaAjena = UUID.randomUUID(), loteAjeno = UUID.randomUUID(), articulo = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre) VALUES (?, 'Material de otro ámbito')", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?::uuid)", loteAjeno, articulo, areaAjena);
+		jdbc.update("INSERT INTO reservas_materiales (id, orden_id, articulo_id, lote_id, cantidad, estado) VALUES (?, ?::uuid, ?, ?, 5, 'ACTIVA')",
+				reservaAjena, orden, articulo, loteAjeno);
+		String ruta = "/api/v1/ordenes-produccion/{id}/";
+		for (String recurso : List.of("asignaciones", "reservas", "paradas")) {
+			mvc.perform(get(ruta + recurso, orden).with(ajeno)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + recurso, UUID.randomUUID()).with(supervisor)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + recurso, orden).with(supervisor)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(0));
+		}
+		mvc.perform(get(ruta + "asignaciones", orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "reservas", orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "paradas", orden).with(operador)).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/reservas-materiales").with(supervisor)).andExpect(status().isForbidden());
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", reservaAjena).with(supervisor)).andExpect(status().isForbidden());
+		mvc.perform(delete("/api/v1/reservas-materiales/{id}", reservaAjena).with(supervisor).with(csrf()))
+				.andExpect(status().isForbidden());
+	}
+
 	private ResultActions moverEjecucion(String orden, String accion, RequestPostProcessor actor) throws Exception {
 		return enviarEjecucion(orden, accion, revisionEjecucion(orden), "", actor);
 	}
