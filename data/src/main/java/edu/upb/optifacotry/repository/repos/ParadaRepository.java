@@ -14,26 +14,30 @@ import java.util.UUID;
 public interface ParadaRepository extends JpaRepository<Parada, UUID>, JpaSpecificationExecutor<Parada> {
 
     default List<Parada> paraIndicadores(UUID lineaId, UUID areaId, Instant desde, Instant corte) {
-        return findAll(visibles(Set.of(areaId)).and((raiz, consulta, criterios) -> {
-            raiz.fetch("linea", JoinType.LEFT);
-            raiz.fetch("maquina", JoinType.LEFT).fetch("linea", JoinType.LEFT);
-            raiz.fetch("orden", JoinType.LEFT).fetch("linea", JoinType.LEFT);
+        return findAll((raiz, consulta, criterios) -> {
             raiz.fetch("causa", JoinType.LEFT);
+            var linea = raiz.join("linea", JoinType.LEFT);
             var maquina = raiz.join("maquina", JoinType.LEFT);
             var orden = raiz.join("orden", JoinType.LEFT);
             var inicio = raiz.<Instant>get("inicio");
             var fin = raiz.<Instant>get("fin");
+            var lineaRegistrada = criterios.and(
+                    criterios.equal(linea.get("id"), lineaId),
+                    criterios.equal(linea.get("area").get("id"), areaId),
+                    criterios.or(orden.get("id").isNull(), criterios.equal(orden.get("area").get("id"), areaId)));
+            var lineaPorVerificar = criterios.and(
+                    linea.get("id").isNull(),
+                    visibles(Set.of(areaId)).toPredicate(raiz, consulta, criterios),
+                    criterios.or(criterios.equal(maquina.get("linea").get("id"), lineaId),
+                            criterios.equal(orden.get("linea").get("id"), lineaId)));
             return criterios.and(
-                    criterios.or(criterios.equal(raiz.get("linea").get("id"), lineaId),
-                            criterios.and(raiz.get("linea").isNull(),
-                                    criterios.or(criterios.equal(maquina.get("linea").get("id"), lineaId),
-                                            criterios.equal(orden.get("linea").get("id"), lineaId)))),
+                    criterios.or(lineaRegistrada, lineaPorVerificar),
                     criterios.or(criterios.and(
                                     criterios.or(inicio.isNull(), criterios.lessThanOrEqualTo(inicio, corte)),
                                     criterios.or(fin.isNull(), criterios.greaterThanOrEqualTo(fin, desde))),
                             criterios.and(criterios.lessThan(fin, inicio),
                                     criterios.lessThanOrEqualTo(fin, corte), criterios.greaterThanOrEqualTo(inicio, desde))));
-        }));
+        });
     }
 
     static Specification<Parada> visibles(Set<UUID> areas) {

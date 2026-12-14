@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,8 +19,12 @@ import java.util.UUID;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "optifactory.integracion.monitor-activo=false")
@@ -176,6 +181,52 @@ class IndicadoresOperacionTests {
     }
 
     @Test
+    void conservaLaParadaCuandoLaMaquinaSeTrasladaPorApiAOtraArea() throws Exception {
+        UUID otraArea = area(), destino = linea(otraArea), maquina = UUID.randomUUID();
+        UUID responsable = cuenta(area, "RESPONSABLE_MANTENIMIENTO");
+        jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[cast(? AS uuid), cast(? AS uuid)] WHERE id = ?",
+                area, otraArea, responsable);
+        UUID supervisorDestino = cuenta(otraArea, "SUPERVISION_PRODUCCION");
+        String codigo = "EQ-" + maquina;
+        jdbc.update("INSERT INTO maquinas (id, codigo, linea_id, activo) VALUES (?, ?, ?, true)", maquina, codigo, linea);
+        parada(linea, maquina, causa("Parada con traslado"), "2025-04-01T10:05:00Z", "2025-04-01T10:20:00Z");
+        var origen = consultar(linea, DESDE, HASTA, supervisor).path("paradas");
+        assertThat(origen.path("total").path("valor").asInt()).isEqualTo(900);
+        assertThat(origen.path("total").path("cobertura").asText()).isEqualTo("COMPLETA");
+
+        mvc.perform(put("/api/v1/maquinas/{id}", maquina).with(user(login(responsable))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"codigo":"%s","lineaId":"%s","activo":true}
+                        """.formatted(codigo, destino)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(destino.toString()));
+
+        assertThat(consultar(linea, DESDE, HASTA, supervisor).path("paradas")).isEqualTo(origen);
+        assertThat(consultar(destino, DESDE, HASTA, supervisorDestino).path("paradas").path("conteos")
+                .path("registros").asInt()).isZero();
+    }
+
+    @Test
+    void rechazaLaLineaContradictoriaAlCrearOReasignarUnaParada() throws Exception {
+        UUID destino = linea(area), maquina = UUID.randomUUID();
+        jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, destino);
+        var datos = json.createObjectNode().put("maquinaId", maquina.toString()).put("lineaId", linea.toString())
+                .put("inicio", "2025-04-01T10:05:00Z").put("descripcion", "Parada HU26");
+        String error = "La línea de la parada debe coincidir con la línea asignada a la máquina.";
+        mvc.perform(post("/api/v1/paradas").with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value(error));
+        var creada = mvc.perform(post("/api/v1/paradas").with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.deepCopy().put("lineaId", destino.toString()).toString()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = json.readTree(creada).path("id").asText();
+        mvc.perform(put("/api/v1/paradas/{id}", id).with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value(error));
+        assertThat(consultar(linea, DESDE, HASTA, supervisor).path("paradas").path("conteos")
+                .path("registros").asInt()).isZero();
+    }
+
+    @Test
     void recortaParadasAcumulaSimultaneasYReconstruyeLaCausaAlCorte() throws Exception {
         UUID anterior = causa("Anterior"), nueva = causa("Confirmada"), abierta = causa("Abierta"), borde = causa("Cero");
         UUID primera = parada(linea, null, nueva, "2025-04-01T09:50:00Z", "2025-04-01T10:20:00Z");
@@ -244,7 +295,10 @@ class IndicadoresOperacionTests {
         reporte(ordenAjena, ajena, 1, 20, true, "2025-04-01T10:20:00Z");
         UUID maquina = UUID.randomUUID();
         jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, ajena);
-        parada(linea, maquina, null, "2025-04-01T10:10:00Z", "2025-04-01T10:25:00Z");
+        UUID paradaAjena = parada(linea, maquina, null, "2025-04-01T10:10:00Z", "2025-04-01T10:25:00Z");
+        jdbc.update("UPDATE paradas SET orden_id = ? WHERE id = ?", ordenAjena, paradaAjena);
+        UUID paradaSinLinea = parada(null, maquina, null, "2025-04-01T10:10:00Z", "2025-04-01T10:25:00Z");
+        jdbc.update("UPDATE paradas SET orden_id = ? WHERE id = ?", ordenLocal, paradaSinLinea);
 
         var datos = consultar(linea, DESDE, HASTA, auditor);
         assertThat(datos.path("produccion").get(0).path("real").path("valor").asInt()).isEqualTo(10);

@@ -75,7 +75,7 @@ public class ParadaService {
         }
         Parada entidad = new Parada();
         applyRequest(request, entidad);
-        verificarAreas(entidad, actor.areas());
+        verificarContexto(entidad, actor.areas(), true);
         validarDatosObligatorios(request);
         entidad.setDescripcion(request.descripcion().strip());
         entidad.setCreadoPor(entidades.referencia(Usuario.class, actor.usuarioId()));
@@ -101,9 +101,11 @@ public class ParadaService {
         if (entidad.getFin() != null && (request.inicio() == null || request.inicio().isAfter(entidad.getFin()))) {
             throw new InvalidRequestException("El inicio debe ser anterior o igual al fin.");
         }
+        boolean cambiaAsignacion = !Objects.equals(request.maquinaId(), entidades.id(entidad.getMaquina()))
+                || !Objects.equals(request.lineaId(), entidades.id(entidad.getLinea()));
         applyRequest(request, entidad);
         entidad.setDescripcion(request.descripcion().strip());
-        verificarAreas(entidad, actor.areas());
+        verificarContexto(entidad, actor.areas(), cambiaAsignacion);
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
@@ -170,10 +172,19 @@ public class ParadaService {
     }
 
     private void verificarAreas(Parada entidad, Set<UUID> areas) {
+        verificarContexto(entidad, areas, false);
+    }
+
+    private void verificarContexto(Parada entidad, Set<UUID> areas, boolean validarAsignacion) {
+        var maquina = entidad.getMaquina();
+        var linea = entidad.getLinea();
+        boolean comprobarLineaMaquina = validarAsignacion && maquina != null && linea != null;
         AmbitoAreas.verificar(areas, () -> {
-            var linea = entidad.getLinea();
+            if (comprobarLineaMaquina) {
+                // Comparte el bloqueo de la máquina con los traslados entre líneas.
+                entidades.refrescarParaLectura(maquina);
+            }
             var areaLinea = linea == null ? null : linea.getArea();
-            var maquina = entidad.getMaquina();
             var lineaMaquina = maquina == null ? null : maquina.getLinea();
             var areaLineaMaquina = lineaMaquina == null ? null : lineaMaquina.getArea();
             var orden = entidad.getOrden();
@@ -186,6 +197,10 @@ public class ParadaService {
                     entidades.id(areaOrden),
                     entidades.id(areaLineaOrden));
         });
+        if (comprobarLineaMaquina && maquina.getLinea() != null
+                && !entidades.id(linea).equals(entidades.id(maquina.getLinea()))) {
+            throw new InvalidRequestException("La línea de la parada debe coincidir con la línea asignada a la máquina.");
+        }
     }
 
     private void applyRequest(ParadaRequestDto request, Parada entity) {
