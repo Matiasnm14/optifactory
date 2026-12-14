@@ -227,6 +227,88 @@ class IndicadoresOperacionTests {
     }
 
     @Test
+    void conservaElObjetivoHistoricoConAvancePorOperacionYSinReporteGlobal() throws Exception {
+        var producto = producto("kg");
+        UUID orden = orden(area, linea, producto, 100, "EN_PRODUCCION");
+        programar(orden, linea, 4, 10, 45, "PROGRAMACION_CONFIRMADA");
+        jdbc.update("""
+                INSERT INTO eventos_orden (id, orden_id, tipo, ocurrido_en)
+                VALUES (?, ?, 'INICIAR', '2025-04-01T10:01:00Z')
+                """, UUID.randomUUID(), orden);
+        UUID operacion = UUID.randomUUID();
+        jdbc.update("INSERT INTO operaciones_orden (id, orden_id) VALUES (?, ?)", operacion, orden);
+        jdbc.update("""
+                INSERT INTO registros_produccion (id, operacion_orden_id, linea_id, turno_id, total,
+                    aceptadas, rechazadas, pendientes, registrado_en)
+                VALUES (?, ?, ?, ?, 40, 40, 0, 0, '2025-04-01T10:50:00Z')
+                """, UUID.randomUUID(), operacion, linea, turno);
+
+        var alRegistrar = consultar(linea, DESDE, "2025-04-01T10:50:00Z", supervisor).path("produccion").get(0);
+        assertThat(alRegistrar.path("planificada").path("valor").isNull()).isTrue();
+        var posterior = consultar(linea, DESDE, HASTA, supervisor).path("produccion").get(0);
+        assertThat(posterior.path("planificada").path("valor").asInt()).isEqualTo(100);
+        assertThat(posterior.path("planificada").path("unidad").asText()).isEqualTo("kg");
+        assertThat(posterior.path("planificada").path("cobertura").asText()).isEqualTo("COMPLETA");
+        assertThat(posterior.path("real").path("valor").isNull()).isTrue();
+        assertThat(posterior.path("real").path("cobertura").asText()).isEqualTo("SIN_DATOS");
+    }
+
+    @Test
+    void guardaLaLineaDeLaMaquinaAlCrearUnaParadaSinLineaExplicita() throws Exception {
+        UUID maquina = UUID.randomUUID(), causa = causa("Parada observada");
+        jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
+        var datos = json.createObjectNode().put("maquinaId", maquina.toString()).put("causaId", causa.toString())
+                .put("inicio", "2025-04-01T10:05:00Z").put("descripcion", "Parada HU26");
+        var creada = mvc.perform(post("/api/v1/paradas").with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.lineaId").value(linea.toString()))
+                .andReturn().getResponse().getContentAsString();
+        String id = json.readTree(creada).path("id").asText();
+        mvc.perform(put("/api/v1/paradas/{id}", id).with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(datos.put("descripcion", "Descripción revisada").toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lineaId").value(linea.toString()));
+        mvc.perform(post("/api/v1/paradas/{id}/reanudacion", id).with(user(login(supervisor))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"fin\":\"2025-04-01T11:00:00Z\"}"))
+                .andExpect(status().isOk());
+
+        var total = consultar(linea, DESDE, HASTA, supervisor).path("paradas").path("total");
+        assertThat(total.path("valor").asInt()).isEqualTo(3300);
+        assertThat(total.path("cobertura").asText()).isEqualTo("COMPLETA");
+    }
+
+    @Test
+    void protegeElAreaDeUnaLineaConParadasAunqueNoTengaOrdenesNiAvances() throws Exception {
+        UUID otraArea = area(), maquina = UUID.randomUUID();
+        UUID responsable = cuenta(area, "RESPONSABLE_MANTENIMIENTO");
+        jdbc.update("UPDATE usuarios SET areas_ids = ARRAY[cast(? AS uuid), cast(? AS uuid)] WHERE id = ?",
+                area, otraArea, responsable);
+        UUID auditorDestino = cuenta(otraArea, "AUDITORIA");
+        jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
+        parada(linea, maquina, causa("Causa del área original"), "2025-04-01T10:05:00Z", "2025-04-01T10:20:00Z");
+
+        String traslado = """
+                {"nombre":"Línea HU26","areaId":"%s","activo":true}
+                """.formatted(otraArea);
+        mvc.perform(put("/api/v1/lineas/{id}", linea).with(user(login(responsable))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(traslado))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("No se puede cambiar el área de una línea con paradas registradas."));
+        mvc.perform(get(RUTA).with(user(login(auditorDestino))).param("lineaId", linea.toString())
+                .param("desde", DESDE).param("hasta", HASTA)).andExpect(status().isNotFound());
+        assertThat(consultar(linea, DESDE, HASTA, supervisor).path("paradas").path("total").path("valor").asInt())
+                .isEqualTo(900);
+
+        UUID legada = linea(area);
+        UUID maquinaLegada = UUID.randomUUID();
+        jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquinaLegada, legada);
+        parada(null, maquinaLegada, null, "2025-04-01T10:05:00Z", "2025-04-01T10:20:00Z");
+        mvc.perform(put("/api/v1/lineas/{id}", legada).with(user(login(responsable))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(traslado)).andExpect(status().isConflict());
+        mvc.perform(put("/api/v1/lineas/{id}", linea(area)).with(user(login(responsable))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(traslado)).andExpect(status().isOk());
+    }
+
+    @Test
     void recortaParadasAcumulaSimultaneasYReconstruyeLaCausaAlCorte() throws Exception {
         UUID anterior = causa("Anterior"), nueva = causa("Confirmada"), abierta = causa("Abierta"), borde = causa("Cero");
         UUID primera = parada(linea, null, nueva, "2025-04-01T09:50:00Z", "2025-04-01T10:20:00Z");

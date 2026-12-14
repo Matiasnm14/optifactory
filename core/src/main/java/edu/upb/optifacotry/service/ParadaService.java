@@ -101,11 +101,15 @@ public class ParadaService {
         if (entidad.getFin() != null && (request.inicio() == null || request.inicio().isAfter(entidad.getFin()))) {
             throw new InvalidRequestException("El inicio debe ser anterior o igual al fin.");
         }
-        boolean cambiaAsignacion = !Objects.equals(request.maquinaId(), entidades.id(entidad.getMaquina()))
-                || !Objects.equals(request.lineaId(), entidades.id(entidad.getLinea()));
+        var lineaRegistrada = entidad.getLinea();
+        boolean cambiaMaquina = !Objects.equals(request.maquinaId(), entidades.id(entidad.getMaquina()));
+        boolean cambiaLinea = request.lineaId() != null && !request.lineaId().equals(entidades.id(lineaRegistrada));
         applyRequest(request, entidad);
+        if (request.lineaId() == null && !cambiaMaquina) {
+            entidad.setLinea(lineaRegistrada);
+        }
         entidad.setDescripcion(request.descripcion().strip());
-        verificarContexto(entidad, actor.areas(), cambiaAsignacion);
+        verificarContexto(entidad, actor.areas(), cambiaMaquina || cambiaLinea);
         repository.flush();
         entidades.refrescar(entidad);
         return toResponse(entidad);
@@ -177,12 +181,17 @@ public class ParadaService {
 
     private void verificarContexto(Parada entidad, Set<UUID> areas, boolean validarAsignacion) {
         var maquina = entidad.getMaquina();
-        var linea = entidad.getLinea();
-        boolean comprobarLineaMaquina = validarAsignacion && maquina != null && linea != null;
         AmbitoAreas.verificar(areas, () -> {
-            if (comprobarLineaMaquina) {
-                // Comparte el bloqueo de la máquina con los traslados entre líneas.
+            if (validarAsignacion && maquina != null) {
                 entidades.refrescarParaLectura(maquina);
+                if (entidad.getLinea() == null) {
+                    entidad.setLinea(maquina.getLinea());
+                }
+            }
+            var linea = entidad.getLinea();
+            if (validarAsignacion && linea != null) {
+                // El cambio de área toma el mismo bloqueo antes de consultar si hay paradas.
+                entidades.refrescarParaLectura(linea);
             }
             var areaLinea = linea == null ? null : linea.getArea();
             var lineaMaquina = maquina == null ? null : maquina.getLinea();
@@ -197,8 +206,8 @@ public class ParadaService {
                     entidades.id(areaOrden),
                     entidades.id(areaLineaOrden));
         });
-        if (comprobarLineaMaquina && maquina.getLinea() != null
-                && !entidades.id(linea).equals(entidades.id(maquina.getLinea()))) {
+        if (validarAsignacion && maquina != null && maquina.getLinea() != null
+                && !entidades.id(maquina.getLinea()).equals(entidades.id(entidad.getLinea()))) {
             throw new InvalidRequestException("La línea de la parada debe coincidir con la línea asignada a la máquina.");
         }
     }

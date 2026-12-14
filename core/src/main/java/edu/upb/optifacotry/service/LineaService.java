@@ -7,6 +7,7 @@ import edu.upb.optifacotry.repository.entity.Linea;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.LineaRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
+import edu.upb.optifacotry.repository.repos.ParadaRepository;
 import edu.upb.optifacotry.repository.repos.RegistroProduccionRepository;
 import edu.upb.optifacotry.repository.repos.ReporteAvanceOrdenRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
@@ -31,6 +32,7 @@ public class LineaService {
     private final OrdenProduccionRepository ordenes;
     private final RegistroProduccionRepository registros;
     private final ReporteAvanceOrdenRepository reportes;
+    private final ParadaRepository paradas;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
     private final AuditoriaCambioService auditoria;
@@ -38,13 +40,15 @@ public class LineaService {
     private final CoberturaOrdenesVigentes cobertura;
 
     public LineaService(LineaRepository repository, OrdenProduccionRepository ordenes,
-                         RegistroProduccionRepository registros, ReporteAvanceOrdenRepository reportes, PermisosService permisos,
+                         RegistroProduccionRepository registros, ReporteAvanceOrdenRepository reportes,
+                         ParadaRepository paradas, PermisosService permisos,
                          EntidadesJpa entidades, AuditoriaCambioService auditoria, JsonMapper json,
                          CoberturaOrdenesVigentes cobertura) {
         this.repository = repository;
         this.ordenes = ordenes;
         this.registros = registros;
         this.reportes = reportes;
+        this.paradas = paradas;
         this.permisos = permisos;
         this.entidades = entidades;
         this.auditoria = auditoria;
@@ -95,6 +99,10 @@ public class LineaService {
         if (!anterior.areaId().equals(areaSolicitada)
                 && (ordenes.existsByLinea_Id(id) || registros.existsByLinea_Id(id) || reportes.existsByLineaId(id))) {
             throw new ConflictException("No se puede cambiar el área de una línea con órdenes o avances registrados.");
+        }
+        if (!anterior.areaId().equals(areaSolicitada)
+                && (paradas.existsByLinea_Id(id) || paradas.existsByLineaIsNullAndMaquina_Linea_Id(id))) {
+            throw new ConflictException("No se puede cambiar el área de una línea con paradas registradas.");
         }
         var asignaciones = Boolean.TRUE.equals(anterior.activo()) && Boolean.FALSE.equals(request.activo())
                 ? cobertura.enLinea(entidad) : List.<CoberturaOrdenesVigentes.Asignacion>of();

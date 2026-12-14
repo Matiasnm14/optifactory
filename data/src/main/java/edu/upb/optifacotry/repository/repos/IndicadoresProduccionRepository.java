@@ -48,6 +48,13 @@ public class IndicadoresProduccionRepository {
                    e.detalle #>> '{nuevo,inicioProgramado}' AS inicio_historico,
                    e.detalle #>> '{nuevo,finProgramado}' AS fin_historico,
                    h.programacion_sin_fecha, h.confirmacion_futura, h.inicio_confirmado, h.cancelada_en,
+                   EXISTS (
+                       SELECT 1 FROM operaciones_orden op
+                       JOIN registros_produccion a ON a.operacion_orden_id = op.id
+                       LEFT JOIN lineas la ON la.id = a.linea_id
+                       WHERE op.orden_id = o.id AND a.registrado_en < :corte
+                         AND (a.linea_id IS NULL OR la.area_id = :area)
+                   ) AS avance_operacion,
                    CASE WHEN lr.id IS NOT NULL THEN r.linea_id END AS linea_reporte,
                    CASE WHEN lr.id IS NOT NULL THEN r.resultado_final END AS resultado_final,
                    CASE WHEN lr.id IS NULL THEN NULL
@@ -94,7 +101,7 @@ public class IndicadoresProduccionRepository {
                 rs.getBoolean("tiene_programacion"), rs.getObject("linea_historica", UUID.class),
                 rs.getString("turno_historico"), rs.getString("inicio_historico"), rs.getString("fin_historico"),
                 rs.getBoolean("programacion_sin_fecha"), rs.getBoolean("confirmacion_futura"),
-                rs.getBoolean("inicio_confirmado"), instante(rs, "cancelada_en"),
+                rs.getBoolean("inicio_confirmado"), instante(rs, "cancelada_en"), rs.getBoolean("avance_operacion"),
                 rs.getObject("linea_reporte", UUID.class), rs.getObject("resultado_final", Boolean.class),
                 rs.getBigDecimal("aceptadas")));
     }
@@ -107,7 +114,8 @@ public class IndicadoresProduccionRepository {
     public record Orden(UUID lineaActual, Instant finActual, String estado, UUID productoId, String unidad,
                         BigDecimal objetivo, boolean tieneProgramacion, UUID lineaHistorica, String turnoHistorico,
                         String inicioHistorico, String finHistorico, boolean programacionSinFecha,
-                        boolean confirmacionFutura, boolean inicioConfirmado, Instant canceladaEn, UUID lineaReporte,
+                        boolean confirmacionFutura, boolean inicioConfirmado, Instant canceladaEn, boolean avanceOperacion,
+                        UUID lineaReporte,
                         Boolean resultadoFinal, BigDecimal aceptadas) {
     }
 }

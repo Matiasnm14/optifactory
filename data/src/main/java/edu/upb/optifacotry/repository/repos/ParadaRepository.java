@@ -13,6 +13,10 @@ import java.util.UUID;
 
 public interface ParadaRepository extends JpaRepository<Parada, UUID>, JpaSpecificationExecutor<Parada> {
 
+    boolean existsByLinea_Id(UUID lineaId);
+
+    boolean existsByLineaIsNullAndMaquina_Linea_Id(UUID lineaId);
+
     default List<Parada> paraIndicadores(UUID lineaId, UUID areaId, Instant desde, Instant corte) {
         return findAll((raiz, consulta, criterios) -> {
             raiz.fetch("causa", JoinType.LEFT);

@@ -26,7 +26,8 @@ import static edu.upb.optifacotry.service.IndicadoresOperacionService.metrica;
 
 @Component
 class IndicadoresProduccion {
-    private static final List<String> FUENTES_PLAN = List.of("eventos_orden", "ordenes_produccion", "versiones_producto", "productos");
+    private static final List<String> FUENTES_PLAN = List.of("eventos_orden", "ordenes_produccion", "versiones_producto",
+            "productos", "reportes_avance_orden", "registros_produccion");
     private static final List<String> FUENTES_REAL = List.of("eventos_orden", "reportes_avance_orden", "correcciones_produccion");
     private static final List<String> FUENTES_CUMPLIMIENTO = List.of("produccion.planificada", "produccion.real");
 
@@ -39,7 +40,7 @@ class IndicadoresProduccion {
     List<Produccion> calcular(UUID linea, UUID area, Periodo periodo) {
         if (!periodo.observado()) return sinOrdenes(Motivo.PERIODO_SIN_OBSERVACION);
         var ordenes = repository.consultar(linea, area, periodo.corte());
-        var unidadesFijadas = ordenes.stream().filter(o -> o.lineaReporte() != null)
+        var unidadesFijadas = ordenes.stream().filter(o -> o.lineaReporte() != null || o.avanceOperacion())
                 .map(Orden::productoId).filter(Objects::nonNull).collect(Collectors.toSet());
         var grupos = new TreeMap<Grupo, Acumulado>(Comparator
                 .comparing(Grupo::producto, Comparator.nullsLast(Comparator.naturalOrder()))
