@@ -33,13 +33,24 @@ class SaldoInventarioCalidad {
                     .disponibles().min(global.disponibles());
     }
 
-    BigDecimal cupoBloqueo(UUID articulo, UUID almacen, UUID lote) {
-        var saldos = cargar(articulo, almacen, lote, false, null, "CALIDAD", null, BigDecimal.ZERO);
-        if (saldos.isEmpty()) {
-            return BigDecimal.ZERO;
+    BigDecimal cruceConRecepcion(UUID articulo, UUID almacen, UUID lote, BigDecimal cantidad, boolean conReserva) {
+        // Calidad puede bloquear material retenido. Solo atribuimos la parte que no cabe
+        // en el resto del saldo físico y nunca la imputamos a una reserva confirmada.
+        var cupo = jdbc.query("""
+                SELECT existentes - bloqueadas - bloqueo_global
+                FROM saldo_inventario_sin_restriccion_recepcion(?, ?, ?, 'CALIDAD', NULL, NULL, 0)
+                WHERE lote_id = ?
+                """, rs -> rs.next() ? rs.getBigDecimal(1) : null, articulo, almacen, lote, lote);
+        if (cupo == null || cantidad.compareTo(cupo) > 0) {
+            throw new ConflictException("La cantidad supera el saldo físico del lote que aún puede bloquearse.");
         }
-        var saldo = saldos.getFirst();
-        return exigirSaldo(saldo.existentes, BigDecimal.ZERO, saldo.bloqueadas, BigDecimal.ZERO).disponibles();
+        var saldo = cargar(articulo, almacen, lote, false, null, "CALIDAD", null, BigDecimal.ZERO).getFirst();
+        var libre = exigirSaldo(saldo.existentes, BigDecimal.ZERO, saldo.bloqueadas, BigDecimal.ZERO).disponibles();
+        var cruce = cantidad.subtract(libre).max(BigDecimal.ZERO);
+        if (conReserva && cruce.signum() > 0) {
+            throw new ConflictException("La cantidad reservada no puede incluir material retenido por recepción.");
+        }
+        return cruce;
     }
 
     static void validarCantidad(BigDecimal cantidad) {

@@ -102,11 +102,10 @@ public class BloqueoLoteService {
         if (articulo.getUnidad() == null || articulo.getUnidad().isBlank()) {
             throw new ConflictException("El artículo requiere una unidad de inventario.");
         }
-        if (request.cantidad().compareTo(saldos.cupoBloqueo(articulo.getId(), almacen.getId(), lote.getId())) > 0) {
-            throw new ConflictException("La cantidad supera el saldo físico del lote que aún puede bloquearse.");
-        }
         var reserva = comprobarCruce(request, articulo.getId(), actor);
         var bloqueo = new BloqueoLote();
+        bloqueo.setCantidadRecepcion(saldos.cruceConRecepcion(articulo.getId(), almacen.getId(), lote.getId(),
+                request.cantidad(), reserva != null));
         bloqueo.setLote(lote);
         bloqueo.setAlmacen(almacen);
         bloqueo.setReserva(reserva);

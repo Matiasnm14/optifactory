@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import tools.jackson.databind.JsonNode;
 
 import java.util.UUID;
 
@@ -37,6 +38,19 @@ public class RecepcionController {
     public PagedModel<RecepcionResponseDto> findAll(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
         return new PagedModel<>(service.findAll(pageable));
     }
+
+    @GetMapping("/historicas-sin-area")
+    public PagedModel<RecepcionResponseDto> historicasSinArea(
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.historicasSinArea(pageable));
+    }
+
+    @PutMapping("/{id}/area-historica")
+    public RecepcionResponseDto asignarAreaHistorica(@PathVariable UUID id, @RequestBody AreaHistorica datos) {
+        return service.asignarAreaHistorica(id, datos.areaId(), datos.justificacion());
+    }
+
+    public record AreaHistorica(UUID areaId, JsonNode justificacion) {}
 
     @GetMapping("/{id}")
     public RecepcionResponseDto findById(@PathVariable UUID id) {

@@ -127,7 +127,7 @@ public class EventoOrdenService {
         throw new ForbiddenOperationException("La cuenta no tiene permiso para esta operación.");
     }
 
-    private EventoOrdenResponseDto toResponse(EventoOrden entity) {
+    EventoOrdenResponseDto toResponse(EventoOrden entity) {
         return toResponse(entity, null);
     }
 
