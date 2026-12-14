@@ -10481,12 +10481,16 @@ class OptifacotryApplicationTests {
 	@Test
 	void trazabilidadLotePaginaCodigosRepetidosSoloEnAreasVisibles() throws Exception {
 		var caso = prepararCalidadLote("traza-selector", false, 0);
-		jdbc.update("INSERT INTO lotes (id, codigo, area_id) SELECT ?, codigo, area_id FROM lotes WHERE id = ?",
-				UUID.randomUUID(), caso.lote());
+		for (String codigo : List.of("traza-selector", "  traza-selector ", "\ttraza-selector\u00A0")) {
+			jdbc.update("INSERT INTO lotes (id, codigo, area_id) SELECT ?, ?, area_id FROM lotes WHERE id = ?",
+					UUID.randomUUID(), codigo, caso.lote());
+		}
 		String ruta = "/api/v1/lotes/selector?size=1&texto=TRAZA-selector";
-		mvc.perform(get(ruta).with(caso.calidad())).andExpect(status().isOk())
-				.andExpect(jsonPath("$.page.totalElements").value(2))
-				.andExpect(jsonPath("$.content[0].duplicado").value(true));
+		for (int pagina = 0; pagina < 4; pagina++) {
+			mvc.perform(get(ruta + "&page=" + pagina).with(caso.calidad())).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(4))
+					.andExpect(jsonPath("$.content[0].duplicado").value(true));
+		}
 		mvc.perform(get(ruta).with(caso.externo())).andExpect(status().isOk())
 				.andExpect(jsonPath("$.page.totalElements").value(0));
 	}

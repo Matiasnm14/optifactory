@@ -38,14 +38,14 @@ public interface LoteRepository extends JpaRepository<Lote, UUID>, JpaSpecificat
             LEFT JOIN operaciones_orden op ON op.id = l.operacion_origen_id
             LEFT JOIN ordenes_produccion o ON o.id = op.orden_id
             WHERE (CASE WHEN l.operacion_origen_id IS NULL THEN l.area_id ELSE o.area_id END) IN (:areas)
-              AND strpos(lower(coalesce(l.codigo, '')), lower(:texto)) > 0
+              AND strpos(lower(coalesce(btrim(l.codigo, :espacios), '')), lower(btrim(:texto, :espacios))) > 0
             """;
 
     @Query(value = """
-            SELECT l.id AS id, l.codigo AS codigo, count(*) OVER (PARTITION BY l.codigo) > 1 AS duplicado
-            """ + FILTRO_SELECTOR + " ORDER BY l.codigo, l.id",
+            SELECT l.id AS id, l.codigo AS codigo, count(*) OVER (PARTITION BY btrim(l.codigo, :espacios)) > 1 AS duplicado
+            """ + FILTRO_SELECTOR + " ORDER BY btrim(l.codigo, :espacios), l.id",
             countQuery = "SELECT count(*) " + FILTRO_SELECTOR, nativeQuery = true)
-    Page<Opcion> opciones(Set<UUID> areas, String texto, Pageable pagina);
+    Page<Opcion> opciones(Set<UUID> areas, String texto, String espacios, Pageable pagina);
 
     static Specification<Lote> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> visibleDesde(raiz, areas, criterios);

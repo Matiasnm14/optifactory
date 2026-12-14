@@ -66,3 +66,13 @@ test('los códigos invisibles dejan el identificador en el selector, el título 
     assert.match(html, /href="#personal\/destino">destino<\/a>/);
   }
 });
+
+test('distingue con el identificador los códigos que coinciden al recortar los bordes', () => {
+  const result = {
+    content: [{ id: 'uno', codigo: '  LT-7', duplicado: true }, { id: 'dos', codigo: 'LT-7\t\u00a0', duplicado: true }],
+    page: { number: 0, totalPages: 1 },
+  };
+  const html = render(<LotPage result={result} />);
+  assert.match(html, />LT-7 · uno<\/option>/);
+  assert.match(html, />LT-7 · dos<\/option>/);
+});
