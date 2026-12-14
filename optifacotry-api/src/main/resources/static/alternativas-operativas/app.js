@@ -183,6 +183,12 @@ function reiniciarAplicacion() {
 function mostrarResultadoAplicacion(resultado) {
   if (!resultado) return;
   const aplicado = resultado.estado === 'APLICADA';
+  if (aplicado) {
+    ++revisionAplicacion;
+    vistaAplicacion = null;
+    el('preview-application').disabled = true;
+    el('confirm-application').disabled = true;
+  }
   el('preview-application').hidden = aplicado;
   el('application-start').disabled = aplicado;
   el('confirm-application').hidden = true;
@@ -218,6 +224,20 @@ function mostrarProgramacion(detalle, titulo, horario) {
   ]);
 }
 
+function consultarAplicacion(result) {
+  const version = revisionAplicacion;
+  return request(base + '/' + result.id + '/aplicacion').then(resultado => {
+    if (comparacionVisible === result && (resultado?.estado === 'APLICADA' || version === revisionAplicacion)) {
+      mostrarResultadoAplicacion(resultado);
+    }
+    return true;
+  }).catch(error => {
+    result.consultaAplicacion = null;
+    if (comparacionVisible === result) el('application-status').textContent = error.message;
+    return false;
+  });
+}
+
 function renderDecision(result) {
   const decision = result.decision;
   const summary = el('approved-decision');
@@ -233,12 +253,8 @@ function renderDecision(result) {
       Fecha: fecha(decision.aprobadoEn),
     });
     el('application').hidden = false;
-    const version = ++revisionAplicacion;
-    request(base + '/' + result.id + '/aplicacion').then(resultado => {
-      if (comparacionVisible === result && version === revisionAplicacion) mostrarResultadoAplicacion(resultado);
-    }).catch(error => {
-      if (comparacionVisible === result && version === revisionAplicacion) el('application-status').textContent = error.message;
-    });
+    ++revisionAplicacion;
+    result.consultaAplicacion = consultarAplicacion(result);
     return;
   }
   decisionForm.reset();
@@ -342,10 +358,11 @@ el('application-start').addEventListener('input', () => {
 
 el('preview-application').addEventListener('click', async () => {
   const actual = comparacionVisible;
-  if (!actual?.decision) return;
-  const version = ++revisionAplicacion;
-  vistaAplicacion = null;
   const boton = el('preview-application');
+  if (!actual?.decision || boton.hidden || boton.disabled) return;
+  const version = ++revisionAplicacion;
+  const consultaAplicacion = actual.consultaAplicacion ??= consultarAplicacion(actual);
+  vistaAplicacion = null;
   boton.disabled = true;
   el('application-start').disabled = true;
   el('confirm-application').hidden = true;
@@ -357,7 +374,7 @@ el('preview-application').addEventListener('click', async () => {
     const inicioSolicitado = inicio ? new Date(inicio).toISOString() : null;
     const parametros = inicioSolicitado ? '?' + new URLSearchParams({inicioSolicitado}) : '';
     const vista = await request(base + '/' + actual.id + '/aplicacion/previsualizacion' + parametros);
-    if (comparacionVisible !== actual || version !== revisionAplicacion) return;
+    if (!(await consultaAplicacion) || comparacionVisible !== actual || version !== revisionAplicacion) return;
     vistaAplicacion = {...vista, inicioSolicitado};
     mostrarProgramacion(detalle, 'Programación vigente', vista.anterior);
     mostrarProgramacion(detalle, 'Programación propuesta', vista.propuesta);
@@ -386,7 +403,8 @@ el('preview-application').addEventListener('click', async () => {
 
 el('confirm-application').addEventListener('click', async () => {
   const actual = comparacionVisible;
-  if (!actual?.decision || !vistaAplicacion?.confirmacion || el('confirm-application').disabled) return;
+  const boton = el('confirm-application');
+  if (!actual?.decision || !vistaAplicacion?.confirmacion || boton.hidden || boton.disabled) return;
   const version = ++revisionAplicacion;
   const {confirmacion, inicioSolicitado} = vistaAplicacion;
   vistaAplicacion = null;

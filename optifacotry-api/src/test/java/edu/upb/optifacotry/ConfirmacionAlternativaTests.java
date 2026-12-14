@@ -24,6 +24,7 @@ import java.sql.Connection;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
@@ -280,6 +281,57 @@ class ConfirmacionAlternativaTests {
     void laEdicionDelVencimientoEsperaHastaQueTerminaUnaConfirmacionYaVerificada() throws Exception {
         prepararLoteDeReserva();
         verificarQueLaEdicionEspera("update lotes", this::acortarVencimiento);
+    }
+
+    @Test
+    void bloqueaUnaSuspensionHistoricaSinResponsableDeReanudacion() throws Exception {
+        String id = comparar(true);
+        String firma = leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+        UUID suspension = UUID.randomUUID();
+        jdbc.update("""
+                insert into suspensiones_actividad (id,area_id,linea_id,inicio,motivo,reanudado_en)
+                values (?,?,?,now() - interval '1 day','Suspensión de seguridad',now())
+                """, suspension, area, destino);
+
+        aplicar(id, firma).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.estado").value("PENDIENTE"))
+                .andExpect(jsonPath("$.restricciones.SEGURIDAD").isNotEmpty());
+        comprobarOrdenSinTraslado();
+
+        jdbc.update("update suspensiones_actividad set reanudado_por=? where id=?", supervisor, suspension);
+        assertThat(leer(vista(id).andExpect(status().isOk())).path("confirmacion").asText()).hasSize(64);
+    }
+
+    @Test
+    void admiteUnLoteVigenteHastaElFinExclusivoAMedianoche() throws Exception {
+        prepararLoteDeReserva();
+        jdbc.update("""
+                update turnos set inicio='20:00', fin='04:00'
+                where id=(select turno_id from ordenes_produccion where id=?)
+                """, orden);
+        var medianoche = fechaProgramada().plusDays(1).atStartOfDay(ZoneId.of("America/La_Paz")).toInstant();
+        // El pendiente de 60 unidades a 100 unidades por hora dura 36 minutos.
+        var inicioNocturno = medianoche.minusSeconds(2160);
+        String id = comparar(true);
+        var ruta = BASE + "/{id}/aplicacion/previsualizacion";
+
+        mvc.perform(get(ruta, id).with(user(loginSupervisor))
+                        .param("inicioSolicitado", inicioNocturno.plusSeconds(1).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.materiales[0].cubierta").value(0))
+                .andExpect(jsonPath("$.confirmacion").isEmpty());
+
+        String firma = leer(mvc.perform(get(ruta, id).with(user(loginSupervisor))
+                        .param("inicioSolicitado", inicioNocturno.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.propuesta.fin").value(medianoche.toString()))
+                .andExpect(jsonPath("$.materiales[0].cubierta").value(120))).path("confirmacion").asText();
+        assertThat(firma).hasSize(64);
+        var datos = json.createObjectNode().put("confirmacion", firma).put("inicioSolicitado", inicioNocturno.toString());
+        mvc.perform(post(BASE + "/{id}/aplicacion", id).with(user(loginSupervisor)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(datos.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("APLICADA"));
     }
 
     private void prepararLoteDeReserva() {

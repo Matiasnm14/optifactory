@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -91,6 +92,7 @@ class RecursosAplicacionAlternativa {
             requerida.stream().map(r -> r.articuloId()).distinct().sorted()
                     .forEach(id -> entidades.bloquear(Articulo.class, id));
         }
+        LocalDate ultimoDiaIncluido = fin.minusNanos(1).atZone(ZoneId.of(horario.zonaHoraria())).toLocalDate();
         var activas = reservas.findByOrden_IdAndEstadoIgnoreCaseOrderByIdAsc(orden.getId(), "ACTIVA");
         var resultado = new ArrayList<Material>();
         for (var material : requerida) {
@@ -99,7 +101,7 @@ class RecursosAplicacionAlternativa {
             for (var reserva : activas) {
                 if (!material.articuloId().equals(entidades.id(reserva.getArticulo()))) continue;
                 try {
-                    if (!utilizable(reserva, fin)) continue;
+                    if (!utilizable(reserva, ultimoDiaIncluido)) continue;
                     cubierta = cubierta.add(reserva.getCantidad());
                     verificadas.add(reserva.getId());
                 } catch (ConflictException e) {
@@ -117,7 +119,7 @@ class RecursosAplicacionAlternativa {
         return resultado;
     }
 
-    private boolean utilizable(ReservaMaterial reserva, Instant fin) {
+    private boolean utilizable(ReservaMaterial reserva, LocalDate ultimoDiaIncluido) {
         var articulo = reserva.getArticulo();
         var almacen = reserva.getAlmacen();
         var lote = reserva.getLote();
@@ -125,8 +127,7 @@ class RecursosAplicacionAlternativa {
         if (almacen == null || !Boolean.TRUE.equals(almacen.getActivo()) || cantidad == null || cantidad.signum() <= 0
                 || articulo.getRequiereLote() == null || (lote != null) != articulo.getRequiereLote()) return false;
         if (lote != null && (!articulo.getId().equals(entidades.id(lote.getArticulo()))
-                || (lote.getVencimiento() != null && fin.atZone(ZoneId.of(horario.zonaHoraria())).toLocalDate()
-                        .isAfter(lote.getVencimiento())))) return false;
+                || (lote.getVencimiento() != null && ultimoDiaIncluido.isAfter(lote.getVencimiento())))) return false;
         return saldo.utilizable(articulo.getId(), almacen.getId(), entidades.id(lote), lote == null, reserva.getId(),
                 UsoInventario.CONSUMO_PRODUCCION, null, BigDecimal.ZERO).compareTo(cantidad) >= 0;
     }
