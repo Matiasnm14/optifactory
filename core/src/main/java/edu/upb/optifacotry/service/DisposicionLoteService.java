@@ -134,8 +134,15 @@ public class DisposicionLoteService {
             return toResponse(disposicion);
         }
         ContextoCalidadLote.exigirSinReservaVigente(disposicion.getBloqueo());
+        var retirada = jdbc.query("""
+                SELECT cantidad FROM cruces_recepcion_calidad WHERE id = ?
+                """, rs -> rs.next() ? rs.getBigDecimal(1).min(disposicion.getCantidad()) : BigDecimal.ZERO,
+                disposicion.getBloqueo().getId());
         var salida = movimientos.registrarSalidaCalidad(disposicion, request.claveOperacion());
         disposicion.setMovimiento(salida);
+        if (retirada.signum() > 0 && disposicion.getReprocesoOrigen() == null) {
+            disposicion.setCantidadRecepcion(retirada);
+        }
         repository.flush();
         return toResponse(disposicion);
     }
@@ -293,25 +300,31 @@ public class DisposicionLoteService {
             ContextoCalidadLote.exigirAlmacenActivo(almacen);
             // Una disposición hija reutiliza el saldo físico ya comprometido para el reproceso.
             BigDecimal cantidadAdicional = request.reprocesoOrigenId() == null ? request.cantidad() : BigDecimal.ZERO;
-            verificarSaldoFisico(bloqueo, cantidadAdicional);
+            verificarSaldoFisico(bloqueo, cantidadAdicional, request.decision().requiereSalida());
         }
     }
 
-    private void verificarSaldoFisico(BloqueoLote bloqueo, BigDecimal cantidad) {
+    private void verificarSaldoFisico(BloqueoLote bloqueo, BigDecimal cantidad, boolean salida) {
         UUID articuloId = entidades.id(bloqueo.getLote().getArticulo());
         UUID almacenId = entidades.id(bloqueo.getAlmacen());
         UUID loteId = entidades.id(bloqueo.getLote());
         var saldo = jdbc.query("""
-                SELECT s.existentes - coalesce(q.cantidad, 0) - (
-                    SELECT coalesce(sum(least(b.vigente, b.cantidad_asignada)), 0)
-                    FROM saldos_bloqueo_lote b WHERE b.lote_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
-                ) AS pendientes_cubiertas
+                WITH compromisos AS (
+                    SELECT b.id, least(b.vigente, b.cantidad_asignada) AS asignada,
+                           b.pendiente_ejecucion, coalesce(c.cantidad, 0) AS retenida
+                    FROM saldos_bloqueo_lote b LEFT JOIN cruces_recepcion_calidad c ON c.id = b.id
+                    WHERE b.lote_id = ? AND (b.almacen_id = ? OR b.almacen_id IS NULL)
+                )
+                SELECT s.existentes - coalesce(q.cantidad, 0)
+                    - (SELECT coalesce(sum(asignada - least(retenida, pendiente_ejecucion)), 0) FROM compromisos)
+                    + (SELECT CASE WHEN ? THEN greatest(retenida - pendiente_ejecucion, 0) ELSE 0 END
+                       FROM compromisos WHERE id = ?) AS pendientes_cubiertas
                 FROM saldo_inventario_calidad(?, ?, ?, 'CALIDAD', NULL, NULL, 0) s
                 LEFT JOIN entradas_recepcion_restringidas q ON q.articulo_id = s.articulo_id
                     AND q.almacen_id = s.almacen_id AND q.lote_id = s.lote_id
                 WHERE s.lote_id = ?
                 """, rs -> rs.next() ? rs.getBigDecimal("pendientes_cubiertas") : null,
-                loteId, almacenId, articuloId, almacenId, loteId, loteId);
+                loteId, almacenId, salida, bloqueo.getId(), articuloId, almacenId, loteId, loteId);
         if (saldo == null || cantidad.compareTo(saldo) > 0) {
             throw new ConflictException("El saldo físico del lote no cubre las cantidades pendientes de salida, reproceso y conciliación.");
         }

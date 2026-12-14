@@ -6966,6 +6966,10 @@ class OptifacotryApplicationTests {
 	}
 
 	private LoteCalidadPrueba prepararCalidadLote(String caso, boolean producido) throws Exception {
+		return prepararCalidadLote(caso, producido, 100);
+	}
+
+	private LoteCalidadPrueba prepararCalidadLote(String caso, boolean producido, int inicial) throws Exception {
 		String area = altaArea("Calidad de lotes " + caso);
 		var inventario = usuarioDeArea("inventario-calidad-" + caso, area, "INVENTARIO");
 		var produccion = usuarioDeArea("produccion-calidad-" + caso, area, "OPERACION");
@@ -6989,7 +6993,9 @@ class OptifacotryApplicationTests {
 		datosLote = producido ? agregarCampo(datosLote, "operacionOrigenId", operacion.toString())
 				: agregarCampo(datosLote, "areaId", area);
 		UUID lote = UUID.fromString(altaComo("lotes", datosLote, inventario).path("id").asText());
-		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, 100, UUID.randomUUID()), inventario);
+		if (inicial > 0) {
+			altaComo("movimientos-inventario", datosMovimiento("ENTRADA", articulo, almacen, lote, inicial, UUID.randomUUID()), inventario);
+		}
 		return new LoteCalidadPrueba(articulo, almacen, lote, orden, operacion, calidadId, user("calidad-lote-" + caso),
 				inventario, produccion, externo);
 	}
@@ -9213,6 +9219,17 @@ class OptifacotryApplicationTests {
 				.containsExactly("39", "40", "41", "42", "43", "44");
 		assertThat(recepciones.migrate().migrationsExecuted).isEqualTo(6);
 		recepciones.validate();
+		UUID bloqueoPrevio = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO calidad_antes_de_recepciones.bloqueos_lote (id, lote_id, almacen_id, cantidad)
+				VALUES (?, ?, ?, 4)
+				""", bloqueoPrevio, lote, almacen);
+		var neto = configuracion.target(MigrationVersion.fromVersion("45")).load();
+		assertThat(neto.migrate().migrationsExecuted).isEqualTo(1);
+		neto.validate();
+		assertThat(jdbc.queryForObject("""
+				SELECT cantidad_recepcion FROM calidad_antes_de_recepciones.bloqueos_lote WHERE id = ?
+				""", java.math.BigDecimal.class, bloqueoPrevio)).isEqualByComparingTo("4");
 		assertThat(jdbc.queryForObject("""
 				SELECT cantidad FROM calidad_antes_de_recepciones.entradas_recepcion_restringidas
 				WHERE articulo_id = ? AND almacen_id = ? AND lote_id = ?
@@ -9611,6 +9628,134 @@ class OptifacotryApplicationTests {
 				""", Integer.class, UUID.fromString(area), proveedor)).isEqualTo(1);
 	}
 
+
+	private UUID recibirDanado(LoteCalidadPrueba caso, int cantidad) {
+		UUID recepcion = UUID.randomUUID(), detalle = UUID.randomUUID();
+		jdbc.update("INSERT INTO recepciones (id, area_id) SELECT ?, area_id FROM lotes WHERE id = ?", recepcion, caso.lote());
+		jdbc.update("""
+				INSERT INTO detalles_recepcion (id, recepcion_id, articulo_id, lote_id, cantidad, condicion)
+				VALUES (?, ?, ?, ?, ?, 'DANADO')
+				""", detalle, recepcion, caso.articulo(), caso.lote(), cantidad);
+		jdbc.update("""
+				INSERT INTO movimientos_inventario (id, tipo, articulo_id, almacen_id, lote_id, detalle_recepcion_id, cantidad)
+				VALUES (?, 'ENTRADA', ?, ?, ?, ?, ?)
+				""", UUID.randomUUID(), caso.articulo(), caso.almacen(), caso.lote(), detalle, cantidad);
+		return detalle;
+	}
+
+	private void recibirConforme(LoteCalidadPrueba caso, UUID anterior, int cantidad) throws Exception {
+		UUID recepcion = jdbc.queryForObject("SELECT recepcion_id FROM detalles_recepcion WHERE id = ?", UUID.class, anterior);
+		var datos = """
+				{"recepcionId":"%s","articuloId":"%s","loteId":"%s","cantidad":%d,"condicion":"CONFORME","claveOperacion":"%s"}
+				""".formatted(recepcion, caso.articulo(), caso.lote(), cantidad, UUID.randomUUID());
+		var detalle = altaComo("detalles-recepcion", datos, caso.inventario()).path("id").asText();
+		enviarAlta("detalles-recepcion/" + detalle + "/contabilizacion",
+				"{\"almacenId\":\"%s\"}".formatted(caso.almacen()), caso.inventario()).andExpect(status().isOk());
+	}
+
+	@Test
+	void recepcionNetaConSalidaVinculadaYDevolucionPorOrigen() throws Exception {
+		var caso = prepararCalidadLote("neta", false, 0);
+		UUID detalle = recibirDanado(caso, 4), salida = UUID.randomUUID();
+		comprobarSaldoCalidad(caso, 4, 4, 0);
+		jdbc.update("""
+				INSERT INTO movimientos_inventario (id, tipo, articulo_id, almacen_id, lote_id, detalle_recepcion_id, cantidad)
+				VALUES (?, 'SALIDA', ?, ?, ?, ?, 4)
+				""", salida, caso.articulo(), caso.almacen(), caso.lote(), detalle);
+		recibirConforme(caso, detalle, 6);
+		comprobarSaldoCalidad(caso, 6, 0, 6);
+		String devolver = agregarCampo(datosMovimiento("DEVOLUCION", caso.articulo(), caso.almacen(), caso.lote(),
+				2, UUID.randomUUID()), "movimientoOrigenId", salida.toString());
+		altaComo("movimientos-inventario", devolver, caso.inventario());
+		comprobarSaldoCalidad(caso, 8, 2, 6);
+		altaComo("movimientos-inventario", salidaCalidad(caso, 6), caso.inventario());
+		comprobarSaldoCalidad(caso, 2, 2, 0);
+	}
+
+	@Test
+	void recepcionNetaPermiteSoloElDescarteAutorizadoYConservaLaEntregaPosterior() throws Exception {
+		var caso = prepararCalidadLote("descarte-danado", false, 0);
+		UUID detalle = recibirDanado(caso, 4);
+		String bloqueo = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 4, UUID.randomUUID(), "\"RESERVA\""),
+				caso.calidad()).path("id").asText();
+		comprobarSaldoCalidad(caso, 4, 4, 0);
+		enviarAlta("movimientos-inventario", salidaCalidad(caso, 1), caso.inventario()).andExpect(status().isConflict());
+		enviarAlta("disposiciones-lote", agregarCampo(datosDisposicionCalidad(bloqueo, "REPROCESO", 1),
+				"operacionOrdenId", caso.operacion().toString()), caso.calidad()).andExpect(status().isConflict());
+		var descarte = altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "DESCARTE", 3),
+				caso.calidad()).path("id").asText();
+		comprobarSaldoCalidad(caso, 4, 4, 0);
+		String comando = claveConfirmacionCalidad();
+		var ejecutada = confirmarCalidad(descarte, comando, caso.inventario());
+		assertThat(ejecutada.path("estado").asText()).isEqualTo("EJECUTADA");
+		assertThat(confirmarCalidad(descarte, comando, caso.inventario())).isEqualTo(ejecutada);
+		comprobarSaldoCalidad(caso, 1, 1, 0);
+		recibirConforme(caso, detalle, 6);
+		comprobarSaldoCalidad(caso, 7, 1, 6);
+		var devolver = altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "DEVOLUCION", 1),
+				caso.calidad()).path("id").asText();
+		confirmarCalidad(devolver, claveConfirmacionCalidad(), caso.inventario());
+		comprobarSaldoCalidad(caso, 6, 0, 6);
+	}
+
+	@Test
+	void recepcionNetaEjecutaUnDescarteYaPendienteSinIgnorarLasReservas() throws Exception {
+		var caso = prepararCalidadLote("pendiente-recepcion", false, 0);
+		UUID detalle = recibirDanado(caso, 4), bloqueo = UUID.randomUUID(), descarte = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO bloqueos_lote (id, lote_id, almacen_id, cantidad)
+				VALUES (?, ?, ?, 4)
+				""", bloqueo, caso.lote(), caso.almacen());
+		jdbc.update("""
+				INSERT INTO disposiciones_lote (id, bloqueo_id, decision, cantidad, responsable_id, decidida_en, clave_operacion)
+				VALUES (?, ?, 'DESCARTE', 4, ?, CURRENT_TIMESTAMP, ?)
+				""", descarte, bloqueo, UUID.fromString(caso.calidadId()), UUID.randomUUID());
+		comprobarSaldoCalidad(caso, 4, 4, 0);
+		UUID reserva = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, articulo_id, almacen_id, lote_id, orden_id, cantidad, estado)
+				VALUES (?, ?, ?, ?, ?, 1, 'ACTIVA')
+				""", reserva, caso.articulo(), caso.almacen(), caso.lote(), caso.orden());
+		String comando = claveConfirmacionCalidad();
+		enviarAlta("disposiciones-lote/" + descarte + "/confirmar", comando, caso.inventario())
+				.andExpect(status().isConflict());
+		jdbc.update("UPDATE reservas_materiales SET estado='LIBERADA' WHERE id=?", reserva);
+		var salida = confirmarCalidad(descarte.toString(), comando, caso.inventario());
+		assertThat(salida.path("estado").asText()).isEqualTo("EJECUTADA");
+		assertThat(confirmarCalidad(descarte.toString(), comando, caso.inventario())).isEqualTo(salida);
+		comprobarSaldoCalidad(caso, 0, 0, 0);
+		recibirConforme(caso, detalle, 6);
+		comprobarSaldoCalidad(caso, 6, 0, 6);
+	}
+
+	@Test
+	void recepcionNetaAnularOLiberarElBloqueoNoDesbloqueaLaRecepcion() throws Exception {
+		var caso = prepararCalidadLote("anulacion-recepcion", false, 0);
+		recibirDanado(caso, 4);
+		String bloqueo = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 4, UUID.randomUUID(), "\"RESERVA\""),
+				caso.calidad()).path("id").asText();
+		String descarte = altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "DESCARTE", 4),
+				caso.calidad()).path("id").asText();
+		enviarAlta("disposiciones-lote/" + descarte + "/anular", datosAjusteCalidad(), caso.calidad()).andExpect(status().isOk());
+		enviarAlta("disposiciones-lote/" + descarte + "/confirmar", claveConfirmacionCalidad(), caso.inventario())
+				.andExpect(status().isConflict());
+		altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "LIBERACION", 4), caso.calidad());
+		comprobarSaldoCalidad(caso, 4, 4, 0);
+		enviarAlta("reservas-materiales", datosReservaCalidad(caso, 1), caso.inventario()).andExpect(status().isConflict());
+	}
+
+	@Test
+	void recepcionNetaUnDescarteIndependienteNoLiberaElDanadoDelMismoLote() throws Exception {
+		var caso = prepararCalidadLote("independiente", false, 6);
+		recibirDanado(caso, 4);
+		String bloqueo = altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 4, UUID.randomUUID(), "\"RESERVA\""),
+				caso.calidad()).path("id").asText();
+		comprobarSaldoCalidad(caso, 10, 8, 2);
+		String descarte = altaComo("disposiciones-lote", datosDisposicionCalidad(bloqueo, "DESCARTE", 4),
+				caso.calidad()).path("id").asText();
+		confirmarCalidad(descarte, claveConfirmacionCalidad(), caso.inventario());
+		comprobarSaldoCalidad(caso, 6, 4, 2);
+	}
 
 	@Test
 	void recepcionDanadaHistoricaRestringeSoloLaPartidaYReduceElSaldoGlobal() throws Exception {

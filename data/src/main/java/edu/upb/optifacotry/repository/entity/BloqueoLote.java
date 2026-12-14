@@ -22,6 +22,9 @@ import java.util.UUID;
 @Table(name = "bloqueos_lote")
 public class BloqueoLote extends BaseEntity {
 
+    @Column(name = "cantidad_recepcion", columnDefinition = "numeric")
+    private BigDecimal cantidadRecepcion;
+
     @Column(name = "clave_operacion", unique = true)
     private UUID claveOperacion;
 
