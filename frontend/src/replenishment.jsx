@@ -30,13 +30,31 @@ function NewRequest({ articles, orders, canListOrders, areas, close, saved }) {
   </FormDialog>;
 }
 
+function Decision({ item, article, close, saved }) {
+  const [decision, setDecision] = useState('');
+  return <FormDialog title="Resolver solicitud" close={close} onSaved={saved} submitLabel="Registrar decisión"
+    onSave={form => post(resource + '/' + item.id + '/decision', {
+      decision, justificacion: form.get('reason').trim() || null,
+    })}>
+    <p><strong>{article?.nombre || item.articuloId}</strong> · {item.cantidad} {article?.unidad}</p>
+    <p>{item.motivo}</p>
+    <small className="code block">{item.id}</small>
+    <Select label="Decisión" required value={decision} onChange={event => setDecision(event.target.value)}
+      options={[['APROBAR', 'Aprobar'], ['RECHAZAR', 'Rechazar']]} />
+    <label>Justificación {decision === 'RECHAZAR' ? '(obligatoria)' : '(opcional)'}
+      <input name="reason" required={decision === 'RECHAZAR'} pattern=".*\S.*" /></label>
+  </FormDialog>;
+}
+
 export function Replenishment({ articles, orders, canListOrders }) {
   const request = useRequest(load);
   const [create, setCreate] = useState(false);
+  const [selected, setSelected] = useState(null);
   const [message, setMessage] = useState('');
   function saved() {
     setCreate(false);
-    setMessage('Solicitud registrada.');
+    setSelected(null);
+    setMessage(selected ? 'Decisión registrada.' : 'Solicitud registrada.');
     request.refresh();
   }
   return <Panel title="Solicitudes de reposición" meta={request.data &&
@@ -45,8 +63,8 @@ export function Replenishment({ articles, orders, canListOrders }) {
     <Query request={request}>{data => {
       const areas = byId(data.areas);
       return <>
-        <Table caption="Seguimiento de reposiciones" headers={['Solicitud', 'Artículo', 'Área y orden', 'Motivo', 'Estado']}
-          rows={data[resource]} empty="No hay solicitudes de reposición." row={item => <tr key={item.id}>
+        <Table caption="Seguimiento de reposiciones" headers={['Solicitud', 'Artículo', 'Área y orden', 'Motivo', 'Estado', 'Decisión']}
+          rows={[...data[resource]].sort((a, b) => (b.creadaEn || '').localeCompare(a.creadaEn || ''))} empty="No hay solicitudes de reposición." row={item => <tr key={item.id}>
             <td>{date(item.creadaEn)}<small className="code block">{item.id}</small>
               <small className="block">Solicitante {item.solicitanteId}</small></td>
             <td>{articles.get(item.articuloId)?.nombre || item.articuloId}
@@ -55,7 +73,14 @@ export function Replenishment({ articles, orders, canListOrders }) {
               <small className="block">{orders.get(item.ordenId)?.codigo || item.ordenId || 'Sin orden'}</small></td>
             <td>{item.motivo}</td>
             <td><Badge state={item.estado} /></td>
+            <td>{item.estado === 'PENDIENTE' && !item.decision
+              ? <button className="secondary" disabled={request.pending}
+                onClick={() => { setMessage(''); setSelected(item); }}>Resolver</button>
+              : <>{item.decision || '—'}<small className="block">{item.justificacion}</small>
+                <small className="block">{date(item.decididoEn)} · {item.decididoPor}</small></>}</td>
           </tr>} />
+        {selected && <Decision item={selected} article={articles.get(selected.articuloId)}
+          close={() => { setSelected(null); request.refresh(); }} saved={saved} />}
         {create && <NewRequest articles={articles} orders={orders} canListOrders={canListOrders}
           areas={data.areas} close={() => setCreate(false)} saved={saved} />}
       </>;

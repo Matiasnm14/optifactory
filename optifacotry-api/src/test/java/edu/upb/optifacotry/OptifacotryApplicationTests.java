@@ -10013,4 +10013,60 @@ class OptifacotryApplicationTests {
 				otro.inventario()).andExpect(status().isForbidden());
 		enviarAlta("solicitudes-reposicion", base, caso.calidad()).andExpect(status().isForbidden());
 	}
+
+	@Test
+	void reposicionExigeJustificacionYProtegeLaDecision() throws Exception {
+		var caso = prepararCalidadLote("reposicion-rechazo", false, 0);
+		var solicitud = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":6,"motivo":"Faltante","ordenId":"%s"}
+				""".formatted(caso.articulo(), caso.orden()), caso.inventario());
+		String ruta = "solicitudes-reposicion/" + solicitud.path("id").asText();
+		String destino = ruta + "/decision";
+		String aprobar = "{\"decision\":\"APROBAR\"}";
+		var ajeno = usuarioDeArea("inventario-ajeno-reposicion", altaArea("Externa reposición"), "INVENTARIO");
+		mvc.perform(get("/api/v1/" + ruta).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/" + ruta).with(caso.calidad())).andExpect(status().isForbidden());
+		enviarAlta(destino, aprobar, ajeno).andExpect(status().isForbidden());
+		enviarAlta(destino, aprobar, caso.calidad()).andExpect(status().isForbidden());
+		for (String invalida : new String[]{"{}", "{\"decision\":\"RECHAZAR\"}",
+				"{\"decision\":\"RECHAZAR\",\"justificacion\":\"\u200B\"}"}) {
+			enviarAlta(destino, invalida, caso.inventario()).andExpect(status().isBadRequest());
+		}
+		var responsable = usuarioDeArea("responsable-reposicion", solicitud.path("areaId").asText(), "INVENTARIO");
+		var sesion = deserializar(mvc.perform(get("/api/v1/sesion").with(responsable)).andExpect(status().isOk()));
+		enviarAlta(destino, """
+				{"decision":"RECHAZAR","justificacion":"  Pedido en tránsito  "}
+				""", responsable).andExpect(status().isOk());
+		enviarAlta(destino, aprobar, caso.inventario()).andExpect(status().isConflict());
+		var finalizada = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(finalizada.path("estado").asText()).isEqualTo("RECHAZADA");
+		assertThat(finalizada.path("decision").asText()).isEqualTo("RECHAZAR");
+		assertThat(finalizada.path("justificacion").asText()).isEqualTo("Pedido en tránsito");
+		assertThat(finalizada.path("decididoPor").asText()).isEqualTo(sesion.path("usuarioId").asText());
+		assertThat(finalizada.path("decididoEn").asText()).isNotBlank();
+	}
+
+	@Test
+	void reposicionAdmiteUnaSolaAprobacionConcurrente() throws Exception {
+		var caso = prepararCalidadLote("reposicion-concurrente", false, 0);
+		var solicitud = altaComo("solicitudes-reposicion", """
+				{"articuloId":"%s","cantidad":1,"motivo":"Faltante"}
+				""".formatted(caso.articulo()), caso.inventario());
+		String ruta = "solicitudes-reposicion/" + solicitud.path("id").asText();
+		var inicio = new CyclicBarrier(2);
+		try (var ejecutor = Executors.newFixedThreadPool(2)) {
+			Callable<Integer> aprobar = () -> {
+				inicio.await(10, TimeUnit.SECONDS);
+				return enviarAlta(ruta + "/decision", "{\"decision\":\"APROBAR\"}", caso.inventario())
+						.andReturn().getResponse().getStatus();
+			};
+			var a = ejecutor.submit(aprobar);
+			var b = ejecutor.submit(aprobar);
+			assertThat(java.util.List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(200, 409);
+		}
+		var resultado = deserializar(mvc.perform(get("/api/v1/" + ruta).with(caso.inventario())).andExpect(status().isOk()));
+		assertThat(resultado.path("estado").asText()).isEqualTo("APROBADA");
+		assertThat(resultado.path("decision").asText()).isEqualTo("APROBAR");
+	}
 }

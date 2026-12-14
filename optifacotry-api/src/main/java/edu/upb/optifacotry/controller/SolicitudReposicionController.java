@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.controller;
 
+import edu.upb.optifacotry.repository.dto.request.DecisionReposicionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.SolicitudReposicionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.SolicitudReposicionResponseDto;
 import edu.upb.optifacotry.service.SolicitudReposicionService;
@@ -43,5 +44,11 @@ public class SolicitudReposicionController {
         SolicitudReposicionResponseDto response = service.create(request);
         return ResponseEntity.created(ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .pathSegment(response.id().toString()).build().toUri()).body(response);
+    }
+
+    @PostMapping("/{id}/decision")
+    public SolicitudReposicionResponseDto decidir(@PathVariable UUID id,
+                                                  @Valid @RequestBody DecisionReposicionRequestDto request) {
+        return service.decidir(id, request);
     }
 }

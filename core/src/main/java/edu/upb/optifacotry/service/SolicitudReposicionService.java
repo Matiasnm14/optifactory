@@ -1,14 +1,16 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.dto.request.DecisionReposicionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.SolicitudReposicionRequestDto;
 import edu.upb.optifacotry.repository.dto.response.SolicitudReposicionResponseDto;
 import edu.upb.optifacotry.repository.entity.Area;
-import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.SolicitudReposicion;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.SolicitudReposicionRepository;
+import edu.upb.optifacotry.service.exception.ConflictException;
+import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -83,6 +85,34 @@ public class SolicitudReposicionService {
         var guardada = repository.saveAndFlush(entidad);
         entidades.refrescar(guardada);
         return toResponse(guardada);
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @Transactional
+    public SolicitudReposicionResponseDto decidir(UUID id, DecisionReposicionRequestDto request) {
+        var actor = permisos.actorActual();
+        var solicitud = entidades.bloquear(SolicitudReposicion.class, id);
+        var orden = solicitud.getOrden();
+        if (orden != null) {
+            entidades.refrescarParaLectura(orden);
+        }
+        var area = orden == null ? solicitud.getArea() : orden.getArea();
+        AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(entidades.id(area)));
+        if (!"PENDIENTE".equals(solicitud.getEstado()) || solicitud.getDecision() != null
+                || solicitud.getDecididoPor() != null || solicitud.getDecididoEn() != null) {
+            throw new ConflictException("Solo se puede decidir una solicitud pendiente.");
+        }
+        boolean rechazo = request.decision() == DecisionReposicionRequestDto.Decision.RECHAZAR;
+        String motivo = request.justificacion();
+        solicitud.setJustificacion(rechazo || TextoVisible.tieneContenido(motivo)
+                ? TextoVisible.exigir(motivo, "justificación") : null);
+        solicitud.setEstado(rechazo ? "RECHAZADA" : "APROBADA");
+        solicitud.setDecision(request.decision().name());
+        solicitud.setDecididoPor(entidades.referencia(Usuario.class, actor.usuarioId()));
+        solicitud.setDecididoEn(Instant.now());
+        repository.flush();
+        entidades.refrescar(solicitud);
+        return toResponse(solicitud);
     }
 
     private Area areaSolicitud(UUID solicitada, Set<UUID> areas) {
