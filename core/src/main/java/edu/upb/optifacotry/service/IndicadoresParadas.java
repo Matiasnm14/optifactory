@@ -77,11 +77,7 @@ class IndicadoresParadas {
     }
 
     private Observacion observar(Parada parada, UUID lineaId, Periodo periodo) {
-        var lineaMaquina = parada.getMaquina() == null ? null : entidades.id(parada.getMaquina().getLinea());
-        var lineaOrden = parada.getOrden() == null ? null : entidades.id(parada.getOrden().getLinea());
-        boolean atribuida = lineaId.equals(entidades.id(parada.getLinea()))
-                && (lineaMaquina == null || lineaMaquina.equals(lineaId))
-                && (lineaOrden == null || lineaOrden.equals(lineaId));
+        boolean atribuida = lineaId.equals(entidades.id(parada.getLinea()));
         Instant inicio = parada.getInicio();
         Instant fin = parada.getFin();
         boolean abierta = fin == null;

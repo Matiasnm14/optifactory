@@ -25,8 +25,9 @@ public interface ParadaRepository extends JpaRepository<Parada, UUID>, JpaSpecif
             var fin = raiz.<Instant>get("fin");
             return criterios.and(
                     criterios.or(criterios.equal(raiz.get("linea").get("id"), lineaId),
-                            criterios.equal(maquina.get("linea").get("id"), lineaId),
-                            criterios.equal(orden.get("linea").get("id"), lineaId)),
+                            criterios.and(raiz.get("linea").isNull(),
+                                    criterios.or(criterios.equal(maquina.get("linea").get("id"), lineaId),
+                                            criterios.equal(orden.get("linea").get("id"), lineaId)))),
                     criterios.or(criterios.and(
                                     criterios.or(inicio.isNull(), criterios.lessThanOrEqualTo(inicio, corte)),
                                     criterios.or(fin.isNull(), criterios.greaterThanOrEqualTo(fin, desde))),

@@ -144,6 +144,38 @@ class IndicadoresOperacionTests {
     }
 
     @Test
+    void conservaLaParadaEnSuLineaTrasUnaReprogramacionPosteriorAlCorte() throws Exception {
+        UUID destino = linea(area), maquina = UUID.randomUUID(), causa = causa("Parada histórica");
+        UUID orden = orden(area, linea, producto("ud"), 100, "PROGRAMADA");
+        programar(orden, linea, 4, 10, 30, "PROGRAMACION_CONFIRMADA");
+        jdbc.update("INSERT INTO maquinas (id, linea_id) VALUES (?, ?)", maquina, linea);
+        UUID parada = parada(linea, maquina, causa, "2025-04-01T10:05:00Z", "2025-04-01T10:20:00Z");
+        jdbc.update("UPDATE paradas SET orden_id = ? WHERE id = ?", orden, parada);
+
+        var original = consultar(linea, DESDE, HASTA, supervisor).path("paradas");
+        assertThat(original.path("total").path("valor").asInt()).isEqualTo(900);
+        assertThat(original.path("total").path("cobertura").asText()).isEqualTo("COMPLETA");
+        var destinoOriginal = consultar(destino, DESDE, HASTA, supervisor).path("paradas");
+        assertThat(destinoOriginal.path("conteos").path("registros").asInt()).isZero();
+
+        var detalle = json.createObjectNode();
+        detalle.putObject("anterior").put("lineaId", linea.toString());
+        detalle.putObject("nuevo").put("lineaId", destino.toString());
+        jdbc.update("""
+                INSERT INTO eventos_orden (id, orden_id, tipo, detalle, ocurrido_en)
+                VALUES (?, ?, 'ORDEN_REPROGRAMADA', cast(? AS jsonb), cast(? AS timestamptz))
+                """, UUID.randomUUID(), orden, detalle.toString(), "2025-04-01T12:00:00Z");
+        jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", destino, orden);
+
+        assertThat(consultar(linea, DESDE, HASTA, supervisor).path("paradas")).isEqualTo(original);
+        assertThat(consultar(destino, DESDE, HASTA, supervisor).path("paradas")).isEqualTo(destinoOriginal);
+
+        jdbc.update("UPDATE maquinas SET linea_id = ? WHERE id = ?", destino, maquina);
+        assertThat(consultar(linea, DESDE, HASTA, supervisor).path("paradas")).isEqualTo(original);
+        assertThat(consultar(destino, DESDE, HASTA, supervisor).path("paradas")).isEqualTo(destinoOriginal);
+    }
+
+    @Test
     void recortaParadasAcumulaSimultaneasYReconstruyeLaCausaAlCorte() throws Exception {
         UUID anterior = causa("Anterior"), nueva = causa("Confirmada"), abierta = causa("Abierta"), borde = causa("Cero");
         UUID primera = parada(linea, null, nueva, "2025-04-01T09:50:00Z", "2025-04-01T10:20:00Z");
