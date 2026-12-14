@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { post, resources, useRequest, withOrderProgress } from './api.js';
-import { amount, byId, completedOrder, formatNumber, formatPercent, orderMetrics, showDate, totalsByUnit } from './metrics.js';
+import { amount, byId, completedOrder, formatNumber, formatPercent, orderMetrics, totalsByUnit } from './metrics.js';
+import { OrderDetail } from './order-detail.jsx';
 import { productionResources } from './summary.jsx';
-import { Badge, Dialog, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
+import { Badge, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
 
 const loadProduction = async signal => withOrderProgress(await resources(['ordenes-produccion'],
   ['lineas', 'areas', ...productionResources.filter(key => key !== 'ordenes-produccion')], signal),
@@ -28,7 +29,11 @@ function NewOrder({ data, close, saved }) {
   </FormDialog>;
 }
 
-export function Production({ id, session, navigate }) {
+export function Production({ id, session }) {
+  return id ? <OrderDetail key={id} id={id} /> : <ProductionList session={session} />;
+}
+
+function ProductionList({ session }) {
   const request = useRequest(loadProduction);
   const [create, setCreate] = useState(false);
   const [message, setMessage] = useState('');
@@ -36,7 +41,6 @@ export function Production({ id, session, navigate }) {
   const orders = data ? orderMetrics(data).sort((a, b) => (a.codigo ?? '').localeCompare(b.codigo ?? '', 'es', { numeric: true })) : [];
   const totals = totalsByUnit(orders);
   const lines = byId(data?.lineas);
-  const detail = orders.find(order => order.id === id);
   return <>
     <Heading title="Órdenes de producción" description="Cantidades programadas y avance aceptado por orden."
       action={session?.roles.includes('SUPERVISION_PRODUCCION') && data &&
@@ -79,19 +83,5 @@ export function Production({ id, session, navigate }) {
     {create && data && <NewOrder data={data} close={() => setCreate(false)} saved={order => {
       setCreate(false); setMessage(`Se creó la orden ${order.codigo}.`); request.refresh();
     }} />}
-    {id && <Dialog title={detail?.codigo || 'Detalle de orden'} close={() => navigate('produccion')}>
-      <Query request={request}>{() => detail ? <>
-        <Badge state={detail.estado} />
-        <dl className="facts">
-          <div><dt>Producto</dt><dd>{detail.product?.nombre || 'Sin producto asociado'}</dd></div>
-          <div><dt>Línea</dt><dd>{detail.lineaNombre || lines.get(detail.lineaId)?.nombre || 'Sin línea asignada'}</dd></div>
-          <div><dt>Meta</dt><dd>{formatNumber(detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
-          <div><dt>Producción aceptada</dt><dd>{formatNumber(detail.accepted)} {detail.product?.unidad}</dd></div>
-          <div><dt>Fecha objetivo</dt><dd>{detail.fechaObjetivo || 'Sin fecha'}</dd></div>
-          <div><dt>Creada</dt><dd>{showDate(detail.creadoEn)}</dd></div>
-        </dl><Progress value={detail.progress} label={detail.codigo || 'Orden'} />
-        <p className="decision"><a className="button" href={`/ordenes-produccion/${detail.id}`}>Gestionar orden</a></p>
-      </> : <Empty>Esta orden no está disponible en tus áreas.</Empty>}</Query>
-    </Dialog>}
   </>;
 }

@@ -64,7 +64,7 @@ function App() {
   const [logoutError, setLogoutError] = useState(null);
   const session = useRequest(loadSession);
   const main = useRef(null);
-  const previousSection = useRef(route.section);
+  const previousRoute = useRef(route);
   const { label, View } = sections[route.section];
   useEffect(() => {
     const onHash = () => { setRoute(readLocation()); setMenu(false); };
@@ -73,11 +73,14 @@ function App() {
   }, []);
   useEffect(() => {
     document.title = `${label} · Optifactory`;
-    if (previousSection.current !== route.section && !route.id) {
+    const previous = previousRoute.current;
+    const changedSection = previous.section !== route.section;
+    const changedProductionView = route.section === 'produccion' && previous.id !== route.id;
+    if ((changedSection && !route.id) || changedProductionView) {
       main.current?.querySelector('h1')?.focus();
       window.scrollTo(0, 0);
     }
-    previousSection.current = route.section;
+    previousRoute.current = route;
   }, [label, route.section, route.id]);
   const closeSearch = useCallback(() => setTerm(''), []);
 
