@@ -6,10 +6,34 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 public interface ParadaRepository extends JpaRepository<Parada, UUID>, JpaSpecificationExecutor<Parada> {
+
+    default List<Parada> paraIndicadores(UUID lineaId, UUID areaId, Instant desde, Instant corte) {
+        return findAll(visibles(Set.of(areaId)).and((raiz, consulta, criterios) -> {
+            raiz.fetch("linea", JoinType.LEFT);
+            raiz.fetch("maquina", JoinType.LEFT).fetch("linea", JoinType.LEFT);
+            raiz.fetch("orden", JoinType.LEFT).fetch("linea", JoinType.LEFT);
+            raiz.fetch("causa", JoinType.LEFT);
+            var maquina = raiz.join("maquina", JoinType.LEFT);
+            var orden = raiz.join("orden", JoinType.LEFT);
+            var inicio = raiz.<Instant>get("inicio");
+            var fin = raiz.<Instant>get("fin");
+            return criterios.and(
+                    criterios.or(criterios.equal(raiz.get("linea").get("id"), lineaId),
+                            criterios.equal(maquina.get("linea").get("id"), lineaId),
+                            criterios.equal(orden.get("linea").get("id"), lineaId)),
+                    criterios.or(criterios.and(
+                                    criterios.or(inicio.isNull(), criterios.lessThanOrEqualTo(inicio, corte)),
+                                    criterios.or(fin.isNull(), criterios.greaterThanOrEqualTo(fin, desde))),
+                            criterios.and(criterios.lessThan(fin, inicio),
+                                    criterios.lessThanOrEqualTo(fin, corte), criterios.greaterThanOrEqualTo(inicio, desde))));
+        }));
+    }
 
     static Specification<Parada> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
