@@ -28,8 +28,8 @@ public class WebSecurityConfig {
     @Bean
     SecurityFilterChain seguridadHttp(HttpSecurity http, PermisosService permisos) throws Exception {
         return http.authorizeHttpRequests(autorizacion -> autorizacion
-                        .requestMatchers(HttpMethod.GET, "/acceso/index.html", "/acceso/app.js", "/acceso/app.css",
-                                "/login/csrf").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/login", "/login/csrf", "/acceso/index.html",
+                                "/acceso/app.js", "/acceso/app.css").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(login -> login.loginPage("/login").defaultSuccessUrl("/monitoreo/").permitAll())
                 .httpBasic(withDefaults())

@@ -2,6 +2,8 @@ package edu.upb.optifacotry;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -98,6 +100,28 @@ class MonitoreoLineaTests {
         mvc.perform(post("/logout").session(authenticated)).andExpect(status().isForbidden());
         mvc.perform(post("/logout").session(authenticated).with(csrf())).andExpect(status().isNoContent());
         assertThat(authenticated.isInvalid()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"logout", "expired"})
+    void avisoDeSesionPermiteReingresarAlPanel(String aviso) throws Exception {
+        var navegador = new MockHttpSession();
+        mvc.perform(get("/login?" + aviso).session(navegador))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("/acceso/index.html"));
+
+        var csrfResult = mvc.perform(get("/login/csrf").session(navegador))
+                .andExpect(status().isOk()).andReturn();
+        var token = json.readTree(csrfResult.getResponse().getContentAsByteArray());
+        var ingreso = mvc.perform(post("/login").session(navegador)
+                        .param(token.path("parameterName").asText(), token.path("token").asText())
+                        .param("username", "supervisor-hu01").param("password", "login-test-local"))
+                .andExpect(redirectedUrl("/monitoreo/")).andReturn();
+
+        var sesion = (MockHttpSession) ingreso.getRequest().getSession(false);
+        mvc.perform(get("/monitoreo/").session(sesion))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("/monitoreo/index.html"));
     }
 
     @Test
