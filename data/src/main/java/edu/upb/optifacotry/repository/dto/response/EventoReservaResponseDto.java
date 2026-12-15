@@ -9,8 +9,12 @@ public record EventoReservaResponseDto(
     UUID reservaId,
     String accion,
     BigDecimal cantidad,
+    String cantidadNoFinita,
     String motivo,
     UUID responsableId,
-    Instant ocurridoEn
+    Instant ocurridoEn,
+    UUID ordenId,
+    UUID articuloId,
+    String responsableNombre
 ) {
 }
