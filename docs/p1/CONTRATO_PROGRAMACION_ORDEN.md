@@ -35,6 +35,8 @@ En el selector definitivo, una orden sin líneas compatibles debe mostrar la cau
 
 La consulta informa los hallazgos. La asignación de personas, las reservas de stock y la confirmación de la orden corresponden a sus respectivos flujos.
 
+Una reserva cuenta como cobertura solo por la cantidad utilizable para consumo de producción. Si el único inventario registrado y visible corresponde a lotes que vencen antes de la fecha requerida, el saldo utilizable es cero. La ausencia de registros de saldo se informa como `NO_VERIFICADO`.
+
 Al validar la selección, la pantalla consulta disponibilidad y conflictos en paralelo. Muestra los materiales requeridos y las operaciones sin receta verificada. Para personal muestra la dotación mínima y los disponibles y faltantes confirmados por tramo, también para cada capacitación requerida. Un faltante desconocido queda sin cifra. Si falla una consulta, el resultado de la otra sigue visible. Al cambiar la selección, se descartan ambos resultados.
 
 ## Consulta de conflictos
