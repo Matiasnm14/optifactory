@@ -10,6 +10,8 @@ export const completedOrder = new Set(['FINALIZADA', 'CERRADA', 'COMPLETADA']);
 export const formatNumber = value => value == null ? '—' : new Intl.NumberFormat('es-BO', {
   maximumFractionDigits: 3,
 }).format(value);
+const plannedQuantity = new Intl.NumberFormat('es-BO', { maximumSignificantDigits: 15 });
+export const formatPlannedQuantity = value => value == null ? '—' : plannedQuantity.format(value);
 export const formatPercent = value => value == null ? '—' : `${formatNumber(Math.round(value * 10) / 10)} %`;
 export const dateTime = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeStyle: 'short' });
 export const shortDate = new Intl.DateTimeFormat('es-BO', { month: 'short', day: 'numeric' });

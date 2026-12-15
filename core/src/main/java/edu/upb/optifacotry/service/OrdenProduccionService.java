@@ -366,8 +366,11 @@ public class OrdenProduccionService {
     public OrdenProduccionResponseDto create(CrearOrdenProduccionRequestDto request) {
         var actor = permisos.actorActual();
         verificarArea(actor.areas(), request.areaId());
-        var area = areas.findById(request.areaId())
+        var area = areas.findLockedById(request.areaId())
                 .orElseThrow(() -> new ResourceNotFoundException(request.areaId()));
+        if (!Boolean.TRUE.equals(area.getActivo())) {
+            throw new InvalidRequestException("El área de producción debe estar activa.");
+        }
         var version = versionActiva(request.versionId());
 
         OrdenProduccion entidad = new OrdenProduccion();

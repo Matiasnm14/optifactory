@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { resources, useRequest, withOrderProgress } from './api.js';
-import { amount, byId, completedOrder, formatNumber, formatPercent, orderMetrics, showDate, totalsByUnit } from './metrics.js';
+import { amount, byId, completedOrder, formatNumber, formatPercent, formatPlannedQuantity, orderMetrics, showDate, totalsByUnit } from './metrics.js';
 import { NewOrder } from './order-create.jsx';
 import { productionResources } from './summary.jsx';
 import { Badge, Dialog, Empty, Heading, Icon, PageCount, Panel, Progress, Query, Stats, Table } from './ui.jsx';
@@ -29,14 +29,14 @@ export function Production({ id, session, navigate }) {
     <Query request={request}>{() => <>
       <Stats entries={[
         { label: 'Órdenes', value: formatNumber(orders.length), note: `${orders.filter(order => completedOrder.has(order.estado)).length} completadas` },
-        { label: 'Cantidad programada', value: totals.length === 1 ? formatNumber(totals[0].target) : '—', note: totals.length === 1 ? totals[0].unit : totals.length > 1 ? 'Consulta el desglose por unidad' : 'Sin metas registradas' },
+        { label: 'Cantidad programada', value: totals.length === 1 ? formatPlannedQuantity(totals[0].target) : '—', note: totals.length === 1 ? totals[0].unit : totals.length > 1 ? 'Consulta el desglose por unidad' : 'Sin metas registradas' },
         { label: 'Avance medido', value: totals.length === 1 ? formatPercent(totals[0].progress) : '—',
           note: totals[0]?.progress != null && totals.length === 1
             ? `${formatNumber(totals[0].accepted)} aceptadas${totals[0].complete ? '' : ' · cobertura parcial'}` : 'Órdenes con meta y producción registrada' },
       ]} />
       <Panel title="Avance sobre el total programado">
         {totals.length ? totals.map(total => <div className="production-chart" key={total.unit}>
-          <div className="chart-caption"><strong>{total.unit}</strong><span>{formatNumber(total.target)} programadas</span></div>
+          <div className="chart-caption"><strong>{total.unit}</strong><span>{formatPlannedQuantity(total.target)} programadas</span></div>
           <div className="production-bars">{orders.filter(order => (order.product?.unidad ?? 'Sin unidad registrada') === total.unit
             && amount(order.cantidadObjetivo) > 0).map(order => <a key={order.id} href={`#produccion/${order.id}`}
               style={{ flexGrow: order.cantidadObjetivo }} className="production-segment">
@@ -52,7 +52,7 @@ export function Production({ id, session, navigate }) {
         row={order => <tr key={order.id}>
           <td><a className="code" href={`#produccion/${order.id}`}>{order.codigo || 'Sin código'}</a></td>
           <td>{order.product?.nombre || 'Sin producto asociado'}</td>
-          <td>{formatNumber(order.cantidadObjetivo)} {order.product?.unidad}</td>
+          <td>{formatPlannedQuantity(order.cantidadObjetivo)} {order.product?.unidad}</td>
           <td><div className="cell-progress"><Progress value={order.progress} label={order.codigo || 'Orden'} />
             {order.progress != null && <span>{formatNumber(order.accepted)} · {formatPercent(order.progress)}</span>}</div></td>
           <td>{order.lineaNombre || lines.get(order.lineaId)?.nombre || 'Sin línea asignada'}</td><td><Badge state={order.estado} /></td>
@@ -71,7 +71,7 @@ export function Production({ id, session, navigate }) {
         <dl className="facts">
           <div><dt>Producto</dt><dd>{detail.product?.nombre || 'Sin producto asociado'}</dd></div>
           <div><dt>Línea</dt><dd>{detail.lineaNombre || lines.get(detail.lineaId)?.nombre || 'Sin línea asignada'}</dd></div>
-          <div><dt>Meta</dt><dd>{formatNumber(detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
+          <div><dt>Meta</dt><dd>{formatPlannedQuantity(detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
           <div><dt>Producción aceptada</dt><dd>{formatNumber(detail.accepted)} {detail.product?.unidad}</dd></div>
           <div><dt>Fecha objetivo</dt><dd>{detail.fechaObjetivo || 'Sin fecha'}</dd></div>
           <div><dt>Creada</dt><dd>{showDate(detail.creadoEn)}</dd></div>

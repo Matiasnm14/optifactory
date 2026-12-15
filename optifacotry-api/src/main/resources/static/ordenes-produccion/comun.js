@@ -1,7 +1,7 @@
 export const rutaListado = '/ordenes-produccion/';
 
 const filtros = ['identificador', 'estado', 'productoId', 'lineaId', 'prioridad', 'fechaObjetivoDesde', 'fechaObjetivoHasta'];
-const numero = new Intl.NumberFormat('es-BO', {maximumFractionDigits: 20});
+const numero = new Intl.NumberFormat('es-BO', {maximumSignificantDigits: 17});
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function esUuid(valor) {

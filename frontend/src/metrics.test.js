@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completedOrder, normalize, orderMetrics, totalsByUnit } from './metrics.js';
+import { completedOrder, formatPlannedQuantity, normalize, orderMetrics, totalsByUnit } from './metrics.js';
+
+test('conserva las metas fraccionarias pequeñas y sus totales visibles', () => {
+  assert.equal(formatPlannedQuantity(0.00012345), '0,00012345');
+  assert.equal(formatPlannedQuantity(0.000000000000000000001), '0,000000000000000000001');
+  assert.equal(formatPlannedQuantity(0.1 + 0.2), '0,3');
+  assert.equal(formatPlannedQuantity(0), '0');
+  assert.equal(formatPlannedQuantity(null), '—');
+});
 
 test('does not substitute operation records for an unavailable consolidated report', () => {
   const data = {

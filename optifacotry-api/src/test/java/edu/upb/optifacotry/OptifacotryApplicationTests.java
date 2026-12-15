@@ -4179,6 +4179,9 @@ class OptifacotryApplicationTests {
 		UUID id = UUID.fromString(guardada.path("id").asText());
 		assertThat(jdbc.queryForObject("SELECT cantidad_objetivo FROM ordenes_produccion WHERE id = ?", BigDecimal.class, id))
 				.isEqualByComparingTo(cantidad);
+		jdbc.update("UPDATE areas SET activo = false WHERE id = ?", UUID.fromString(area));
+		enviarAlta("ordenes-produccion", datos, supervisor).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("El área de producción debe estar activa."));
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE area_id = ?",
 				Long.class, UUID.fromString(area))).isEqualTo(1L);
 		mvc.perform(get("/ordenes-produccion/{id}", id).with(supervisor))
