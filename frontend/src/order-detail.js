@@ -13,29 +13,48 @@ async function catalogEntry(resource, id, signal) {
   }
 }
 
-export async function loadOrderDetail(id, signal) {
+const orderUrl = id => `/api/v1/ordenes-produccion/${encodeURIComponent(id)}`;
+
+export async function loadOrder(id, signal) {
   if (!uuid.test(id)) {
     throw Object.assign(new Error('No se encontró la orden.'), { status: 404 });
   }
-  const url = `/api/v1/ordenes-produccion/${id}`;
-  const order = await api(url, { signal });
-  const [progress, version, area, shift, zone] = await Promise.all([
-    api(`${url}/avance`, { signal }),
-    catalogEntry('versiones-producto', order.versionId, signal),
-    catalogEntry('areas', order.areaId, signal),
-    catalogEntry('turnos', order.turnoId, signal),
-    api('/api/v1/ordenes-produccion/programacion/zona-horaria', { signal }),
+  return api(orderUrl(id), { signal });
+}
+
+export async function loadOrderCatalogs(versionId, areaId, signal) {
+  const [version, area] = await Promise.all([
+    catalogEntry('versiones-producto', versionId, signal),
+    catalogEntry('areas', areaId, signal),
   ]);
   const product = await catalogEntry('productos', version?.productoId, signal);
-  return { order, progress, version, area, shift, product, timeZone: zone?.zonaHoraria ?? 'UTC' };
+  return { version, area, product };
+}
+
+export function loadOrderShift(id, signal) {
+  return catalogEntry('turnos', id, signal);
+}
+
+export function loadOrderTimeZone(signal) {
+  return api('/api/v1/ordenes-produccion/programacion/zona-horaria', { signal });
+}
+
+export function loadOrderProgress(id, signal) {
+  return api(`${orderUrl(id)}/avance`, { signal });
 }
 
 export function formatOrderQuantity(value, unit) {
-  if (value == null) return 'Sin datos';
+  if ((typeof value !== 'number' && typeof value !== 'string')
+      || (typeof value === 'string' && value.trim() === '') || !Number.isFinite(Number(value))) return 'Sin datos';
   return unit ? `${formatNumber(value)} ${unit}` : formatNumber(value);
+}
+
+export function formatOrderDate(value, formatter) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? formatter.format(time) : 'Sin fecha';
 }
 
 export function loadOrderResourcePage(id, resource, page, signal) {
   const query = new URLSearchParams({ page, size: 20 });
-  return api(`/api/v1/ordenes-produccion/${encodeURIComponent(id)}/${resource}?${query}`, { signal });
+  return api(`${orderUrl(id)}/${resource}?${query}`, { signal });
 }

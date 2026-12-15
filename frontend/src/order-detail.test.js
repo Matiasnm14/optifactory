@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatOrderQuantity, loadOrderDetail, loadOrderResourcePage } from './order-detail.js';
+import {
+  formatOrderDate, formatOrderQuantity, loadOrder, loadOrderCatalogs, loadOrderProgress, loadOrderResourcePage,
+  loadOrderShift, loadOrderTimeZone,
+} from './order-detail.js';
 
 const id = '00000000-0000-0000-0000-000000000197';
 const orderUrl = `/api/v1/ordenes-produccion/${id}`;
@@ -24,12 +27,20 @@ test('abre el detalle por UUID sin consultar el listado y conserva el desglose o
     return Response.json(routes.get(path));
   });
 
-  const detail = await loadOrderDetail(id, signal);
+  const base = await loadOrder(id, signal);
+  assert.deepEqual(base, order);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [catalogs, officialProgress, shift, zone] = await Promise.all([
+    loadOrderCatalogs(base.versionId, base.areaId, signal),
+    loadOrderProgress(id, signal),
+    loadOrderShift(base.turnoId, signal),
+    loadOrderTimeZone(signal),
+  ]);
   assert.equal(fetch.mock.callCount(), routes.size);
-  assert.equal(detail.shift.nombre, 'Turno de prueba');
-  assert.equal(detail.product.unidad, 'kg');
-  assert.equal(detail.timeZone, 'America/La_Paz');
-  assert.deepEqual(detail.progress, progress);
+  assert.equal(shift.nombre, 'Turno de prueba');
+  assert.equal(catalogs.product.unidad, 'kg');
+  assert.equal(zone.zonaHoraria, 'America/La_Paz');
+  assert.deepEqual(officialProgress, progress);
 });
 
 test('una orden fuera de alcance no consulta avances ni catálogos', async t => {
@@ -37,26 +48,63 @@ test('una orden fuera de alcance no consulta avances ni catálogos', async t => 
     assert.equal(path, orderUrl);
     return Response.json({}, { status: 404 });
   });
-  await assert.rejects(loadOrderDetail(id), { status: 404 });
+  await assert.rejects(loadOrder(id), { status: 404 });
   assert.equal(fetch.mock.callCount(), 1);
-  await assert.rejects(loadOrderDetail('uuid-invalido'), { status: 404 });
+  await assert.rejects(loadOrder('uuid-invalido'), { status: 404 });
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('un catálogo no visible conserva el detalle y los datos ausentes se distinguen del cero', async t => {
+test('los datos faltantes no se convierten en cero', () => {
+  for (const value of [null, undefined, '', ' ', NaN, false]) {
+    assert.equal(formatOrderQuantity(value, 'kg'), 'Sin datos');
+  }
+  assert.equal(formatOrderQuantity(0, 'kg'), '0 kg');
+  assert.equal(formatOrderQuantity('0', 'kg'), '0 kg');
+  assert.equal(formatOrderQuantity(0), '0');
+  const formatter = new Intl.DateTimeFormat('es-BO', { timeZone: 'UTC' });
+  assert.equal(formatOrderDate(null, formatter), 'Sin fecha');
+  assert.equal(formatOrderDate('fecha inválida', formatter), 'Sin fecha');
+});
+
+test('un catálogo no visible conserva el detalle y el estado del avance', async t => {
   t.mock.method(globalThis, 'fetch', async path => {
     if (path === orderUrl) return Response.json({ id, areaId: 'a1' });
     if (path === `${orderUrl}/avance`) return Response.json({ estado: 'SIN_REPORTES', aceptadas: null });
-    if (path === '/api/v1/ordenes-produccion/programacion/zona-horaria') return Response.json({ zonaHoraria: 'America/La_Paz' });
     assert.equal(path, '/api/v1/areas/a1');
     return Response.json({}, { status: 403 });
   });
 
-  const detail = await loadOrderDetail(id);
-  assert.equal(detail.area, null);
-  assert.equal(detail.progress.estado, 'SIN_REPORTES');
-  assert.equal(formatOrderQuantity(detail.progress.aceptadas, 'kg'), 'Sin datos');
-  assert.equal(formatOrderQuantity(0, 'kg'), '0 kg');
+  const order = await loadOrder(id);
+  const catalogs = await loadOrderCatalogs(order.versionId, order.areaId);
+  assert.equal(catalogs.area, null);
+  const progress = await loadOrderProgress(order.id);
+  assert.equal(progress.estado, 'SIN_REPORTES');
+  assert.equal(formatOrderQuantity(progress.aceptadas, 'kg'), 'Sin datos');
+});
+
+test('un error de avance puede reintentarse sin consultar de nuevo la orden', async t => {
+  let attempt = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async path => {
+    if (path === orderUrl) return Response.json({ id, cantidadObjetivo: 100 });
+    assert.equal(path, `${orderUrl}/avance`);
+    if (++attempt === 1) return Response.json({}, { status: 503 });
+    return Response.json({ estado: 'PARCIAL', rechazadas: 0 });
+  });
+  const order = await loadOrder(id);
+  await assert.rejects(loadOrderProgress(order.id), { status: 503 });
+  assert.equal(order.cantidadObjetivo, 100);
+  assert.equal((await loadOrderProgress(order.id)).rechazadas, 0);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('los recursos restringidos no se resuelven como una página vacía', async t => {
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path.includes('/reservas?')) return Response.json({}, { status: 403 });
+    assert.equal(path, `${orderUrl}/paradas?page=0&size=20`);
+    return Response.json({ content: [], page: { totalElements: 0 } });
+  });
+  await assert.rejects(loadOrderResourcePage(id, 'reservas', 0), { status: 403 });
+  assert.deepEqual((await loadOrderResourcePage(id, 'paradas', 0)).content, []);
 });
 
 test('carga una sola página de recursos acotada a la orden', async t => {

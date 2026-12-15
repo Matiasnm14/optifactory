@@ -1,5 +1,5 @@
 import { formatNumber } from './metrics.js';
-import { formatOrderQuantity } from './order-detail.js';
+import { formatOrderDate, formatOrderQuantity } from './order-detail.js';
 import { OrderPagedTable } from './order-paged-table.jsx';
 import { Badge } from './ui.jsx';
 
@@ -21,7 +21,7 @@ function durationLabel(seconds) {
 
 export function OrderResources({ orderId, timeZone }) {
   const formatter = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeStyle: 'short', timeZone });
-  const date = value => value ? formatter.format(new Date(value)) : 'Sin fecha';
+  const date = value => formatOrderDate(value, formatter);
   const now = Date.now();
   return <>
     <OrderPagedTable orderId={orderId} resource="asignaciones" title="Asignaciones de personal"
@@ -38,7 +38,8 @@ export function OrderResources({ orderId, timeZone }) {
         <td>{item.material || item.codigoMaterial || 'Sin datos'}</td>
         <td>{formatOrderQuantity(item.cantidad, item.unidad)}</td><td>{item.almacen || 'Sin datos'}</td>
         <td>{item.conLote ? item.lote || 'Sin código' : 'Sin lote'}</td>
-        <td><Badge state={item.estado} tone={item.estado?.trim().toUpperCase() === 'ACTIVA' ? 'green' : 'neutral'} /></td>
+        <td>{item.estado ? <Badge state={item.estado} tone={item.estado.trim().toUpperCase() === 'ACTIVA' ? 'green' : 'neutral'} />
+          : 'Sin datos'}</td>
       </>} />
     <OrderPagedTable orderId={orderId} resource="paradas" title="Paradas vinculadas"
       empty="No hay paradas vinculadas a esta orden."

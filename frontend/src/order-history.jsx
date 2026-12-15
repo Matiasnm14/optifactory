@@ -1,5 +1,5 @@
 import { stateLabel } from './metrics.js';
-import { formatOrderQuantity } from './order-detail.js';
+import { formatOrderDate, formatOrderQuantity } from './order-detail.js';
 import { OrderPagedTable } from './order-paged-table.jsx';
 
 const eventLabels = {
@@ -59,7 +59,7 @@ function EventDetail({ event, date, unit }) {
 
 export function OrderHistory({ orderId, timeZone, unit }) {
   const formatter = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeStyle: 'short', timeZone });
-  const date = value => Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) : 'Sin fecha';
+  const date = value => formatOrderDate(value, formatter);
   return <OrderPagedTable orderId={orderId} resource="historial" title="Historial de la orden"
     empty="No hay eventos registrados para esta orden."
     headers={['Fecha', 'Evento', 'Responsable', 'Motivo', 'Detalle']}

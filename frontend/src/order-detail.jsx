@@ -1,7 +1,9 @@
 import { useCallback } from 'react';
 import { useRequest } from './api.js';
-import { showDate, stateLabel } from './metrics.js';
-import { formatOrderQuantity, loadOrderDetail } from './order-detail.js';
+import { stateLabel } from './metrics.js';
+import {
+  formatOrderDate, formatOrderQuantity, loadOrder, loadOrderCatalogs, loadOrderProgress, loadOrderShift, loadOrderTimeZone,
+} from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
@@ -13,6 +15,7 @@ const resultStatus = {
   CONFIRMADO: 'Resultado confirmado',
 };
 const calendarDate = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeZone: 'UTC' });
+const timestamp = { dateStyle: 'medium', timeStyle: 'short' };
 
 function Facts({ entries }) {
   return <dl className="facts">
@@ -20,67 +23,84 @@ function Facts({ entries }) {
   </dl>;
 }
 
-function OrderFacts({ order, area, product, version }) {
+function OrderFacts({ order, catalogs, timeZone }) {
+  const { area, product, version } = catalogs.data ?? {};
   return <Panel title="Datos generales" className="order-detail-panel">
+    {catalogs.error && <Notice error={catalogs.error} retry={catalogs.refresh} />}
     <Facts entries={[
-      ['Estado', <Badge state={order.estado} />],
+      ['Estado', order.estado ? <Badge state={order.estado} /> : 'Sin datos'],
       ['Producto', product?.nombre || order.productoNombre || 'Sin datos'],
       ['Versión', version?.version ?? 'Sin datos'],
       ['Área', area?.nombre || 'Sin datos'],
       ['Prioridad', order.prioridad ? stateLabel(order.prioridad) : 'Sin prioridad'],
-      ['Fecha objetivo', order.fechaObjetivo
-        ? calendarDate.format(new Date(`${order.fechaObjetivo}T00:00:00Z`)) : 'Sin fecha'],
-      ['Creada', showDate(order.creadoEn)],
+      ['Fecha objetivo', formatOrderDate(`${order.fechaObjetivo}T00:00:00Z`, calendarDate)],
+      ['Creada', formatOrderDate(order.creadoEn, new Intl.DateTimeFormat('es-BO', { ...timestamp, timeZone }))],
     ]} />
   </Panel>;
 }
 
-function Schedule({ order, shift, timeZone }) {
+function Schedule({ order, timeZone, zone, shift }) {
   const hasSchedule = Boolean(order.inicioProgramado || order.finProgramado);
-  const dateTime = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeStyle: 'short', timeZone });
+  const dateTime = new Intl.DateTimeFormat('es-BO', { ...timestamp, timeZone });
   return <Panel title="Programación vigente" meta={hasSchedule ? timeZone : undefined} className="order-detail-panel">
+    {zone.error && <Notice retry={zone.refresh} tone="amber">
+      No se pudo consultar la zona horaria de planta. Las fechas se muestran en UTC.
+    </Notice>}
+    {shift.error && <Notice error={shift.error} retry={shift.refresh} />}
     {!hasSchedule && <Empty>Sin programar</Empty>}
     <Facts entries={[
       ['Línea', order.lineaNombre || (order.lineaId ? 'Sin datos' : 'Sin línea asignada')],
-      ['Turno', shift?.nombre || (order.turnoId ? 'Sin datos' : 'Sin turno asignado')],
-      ['Inicio programado', order.inicioProgramado ? dateTime.format(new Date(order.inicioProgramado)) : 'Sin fecha'],
-      ['Fin programado', order.finProgramado ? dateTime.format(new Date(order.finProgramado)) : 'Sin fecha'],
+      ['Turno', shift.data?.nombre || (order.turnoId ? 'Sin datos' : 'Sin turno asignado')],
+      ['Inicio programado', formatOrderDate(order.inicioProgramado, dateTime)],
+      ['Fin programado', formatOrderDate(order.finProgramado, dateTime)],
     ]} />
   </Panel>;
 }
 
-function ProductionResult({ order, progress, unit }) {
+function ProductionResult({ order, progressRequest, unit }) {
+  const progress = progressRequest.data;
   return <Panel title="Resultados de producción" className="order-detail-panel"
-    meta={<Badge tone={progress.estado === 'CONFIRMADO' ? 'green' : progress.estado === 'PARCIAL' ? 'amber' : 'neutral'}>
+    meta={progress && <Badge tone={progress.estado === 'CONFIRMADO' ? 'green' : progress.estado === 'PARCIAL' ? 'amber' : 'neutral'}>
       {resultStatus[progress.estado] ?? 'Sin datos'}
     </Badge>}>
-    <Facts entries={[
-      ['Meta de unidades aceptadas', formatOrderQuantity(progress.cantidadObjetivo ?? order.cantidadObjetivo, unit)],
+    <Facts entries={[[ 'Meta de unidades aceptadas', formatOrderQuantity(progress?.cantidadObjetivo ?? order.cantidadObjetivo, unit) ]]} />
+    <Query request={progressRequest} forbiddenMessage="Sin acceso a esta sección.">{progress => <Facts entries={[
       ['Procesadas', formatOrderQuantity(progress.procesadas, unit)],
       ['Aceptadas', formatOrderQuantity(progress.aceptadas, unit)],
       ['Rechazadas', formatOrderQuantity(progress.rechazadas, unit)],
       ['Pendientes de revisión', formatOrderQuantity(progress.pendientes, unit)],
       ['Aceptadas que faltan para la meta', formatOrderQuantity(progress.aceptadasFaltantes, unit)],
-    ]} />
+    ]} />}</Query>
   </Panel>;
 }
 
+function AuthorizedOrderDetail({ order }) {
+  const { id, versionId, areaId, turnoId } = order;
+  const catalogs = useRequest(useCallback(signal => loadOrderCatalogs(versionId, areaId, signal), [versionId, areaId]));
+  const shift = useRequest(useCallback(signal => loadOrderShift(turnoId, signal), [turnoId]));
+  const progress = useRequest(useCallback(signal => loadOrderProgress(id, signal), [id]));
+  const zone = useRequest(loadOrderTimeZone);
+  const timeZone = zone.data?.zonaHoraria ?? 'UTC';
+  const unit = catalogs.data?.product?.unidad;
+  return <>
+    <div className="order-detail-grid">
+      <OrderFacts order={order} catalogs={catalogs} timeZone={timeZone} />
+      <Schedule order={order} shift={shift} zone={zone} timeZone={timeZone} />
+      <ProductionResult order={order} progressRequest={progress} unit={unit} />
+    </div>
+    <OrderResources orderId={id} timeZone={timeZone} />
+    <OrderHistory orderId={id} timeZone={timeZone} unit={unit} />
+  </>;
+}
+
 export function OrderDetail({ id }) {
-  const load = useCallback(signal => loadOrderDetail(id, signal), [id]);
+  const load = useCallback(signal => loadOrder(id, signal), [id]);
   const request = useRequest(load);
   const order = request.data?.order;
   return <>
     <Heading title={order?.codigo ? `Orden ${order.codigo}` : 'Detalle de orden'} description="Datos, programación y resultados"
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
-      <Query request={request}>{data => <>
-        <div className="order-detail-grid">
-          <OrderFacts {...data} />
-          <Schedule {...data} />
-          <ProductionResult order={data.order} progress={data.progress} unit={data.product?.unidad} />
-        </div>
-        <OrderResources orderId={data.order.id} timeZone={data.timeZone} />
-        <OrderHistory orderId={data.order.id} timeZone={data.timeZone} unit={data.product?.unidad} />
-      </>}</Query>}
+      <Query request={request}>{order => <AuthorizedOrderDetail key={order.id} order={order} />}</Query>}
   </>;
 }

@@ -5420,6 +5420,48 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void detalleSoloConsultaYConservaLaDiferenciaEntreCantidadesAusentesYCero() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID id = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", id);
+		var operario = usuarioDeArea("operario-detalle-cantidades", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-detalle-cantidades", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("externo-detalle-cantidades", altaArea("Área externa de detalle"), "SUPERVISION_PRODUCCION");
+		var personal = usuarioDeArea("personal-detalle-cantidades", areaPruebas, "PERSONAL");
+		String ruta = "/api/v1/ordenes-produccion/{id}";
+
+		mvc.perform(get(ruta + "/avance", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("SIN_REPORTES"))
+				.andExpect(jsonPath("$.cantidadObjetivo").value(100))
+				.andExpect(jsonPath("$.procesadas").value(nullValue()))
+				.andExpect(jsonPath("$.aceptadas").value(nullValue()))
+				.andExpect(jsonPath("$.rechazadas").value(nullValue()))
+				.andExpect(jsonPath("$.pendientes").value(nullValue()))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(nullValue()));
+		enviarReporteAvance(orden, datosReporteAvance(turnoParaCorreccion(), 0, 100, 100, 0, false).toString(),
+				user("operador")).andExpect(status().isCreated());
+
+		String instantanea = "SELECT to_jsonb(o)::text FROM ordenes_produccion o WHERE id = ?";
+		String antes = jdbc.queryForObject(instantanea, String.class, id);
+		for (String seccion : List.of("", "/avance", "/asignaciones", "/reservas", "/paradas", "/historial")) {
+			mvc.perform(get(ruta + seccion, orden).with(supervisor)).andExpect(status().isOk());
+			mvc.perform(get(ruta + seccion, orden).with(ajeno)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + seccion, orden).with(personal)).andExpect(status().isForbidden());
+		}
+		mvc.perform(get(ruta + "/avance", orden)).andExpect(status().isUnauthorized());
+		mvc.perform(get(ruta + "/avance", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PARCIAL"))
+				.andExpect(jsonPath("$.rechazadas").value(0)).andExpect(jsonPath("$.pendientes").value(0))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(0));
+		mvc.perform(get(ruta + "/reservas", orden).with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "/asignaciones", orden).with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "/paradas", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta + "/historial", orden).with(operario)).andExpect(status().isOk());
+		assertThat(jdbc.queryForObject(instantanea, String.class, id)).isEqualTo(antes);
+	}
+
+	@Test
 	void historialCompletoOrdenaYPaginaLasFuentesConEmpatesYFechasAusentes() throws Exception {
 		String orden = ordenParaCorreccion();
 		UUID ordenId = UUID.fromString(orden);
