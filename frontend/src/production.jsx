@@ -53,7 +53,7 @@ export function Production({ id, session, navigate }) {
         row={order => <tr key={order.id}>
           <td><a className="code" href={`#produccion/${order.id}`}>{order.codigo || 'Sin código'}</a></td>
           <td>{order.product?.nombre || 'Sin producto asociado'}</td>
-          <td>{formatPlannedQuantity(order.cantidadObjetivo)} {order.product?.unidad}</td>
+          <td>{formatPlannedQuantity(order.cantidadObjetivoExacta ?? order.cantidadObjetivo)} {order.product?.unidad}</td>
           <td><div className="cell-progress"><Progress value={order.progress} label={order.codigo || 'Orden'} />
             {order.progress != null && <span>{formatNumber(order.accepted)} · {formatPercent(order.progress)}</span>}</div></td>
           <td>{order.lineaNombre || lines.get(order.lineaId)?.nombre || 'Sin línea asignada'}</td><td><Badge state={order.estado} /></td>
@@ -72,7 +72,7 @@ export function Production({ id, session, navigate }) {
         <dl className="facts">
           <div><dt>Producto</dt><dd>{detail.product?.nombre || 'Sin producto asociado'}</dd></div>
           <div><dt>Línea</dt><dd>{detail.lineaNombre || lines.get(detail.lineaId)?.nombre || 'Sin línea asignada'}</dd></div>
-          <div><dt>Meta</dt><dd>{formatPlannedQuantity(detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
+          <div><dt>Meta</dt><dd>{formatPlannedQuantity(detail.cantidadObjetivoExacta ?? detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
           <div><dt>Producción aceptada</dt><dd>{formatNumber(detail.accepted)} {detail.product?.unidad}</dd></div>
           <div><dt>Fecha objetivo</dt><dd>{detail.fechaObjetivo || 'Sin fecha'}</dd></div>
           <div><dt>Creada</dt><dd>{showDate(detail.creadoEn)}</dd></div>

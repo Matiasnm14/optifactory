@@ -4168,7 +4168,7 @@ class OptifacotryApplicationTests {
 		var supervisor = usuarioDeArea("supervisor-alta-react", area, "SUPERVISION_PRODUCCION");
 		var operario = usuarioDeArea("operario-alta-react", area, "OPERACION");
 		var ajeno = usuarioDeArea("supervisor-ajeno-alta-react", otraArea, "SUPERVISION_PRODUCCION");
-		String cantidad = "0.0001234567890123456789";
+		String cantidad = "1234567890123456.0001234567890123456789";
 		String datos = """
 				{"areaId":"%s","versionId":"%s","cantidadObjetivo":"%s","fechaObjetivo":"2026-12-15"}
 				""".formatted(area, altaVersionParaOrden(true), cantidad);
@@ -4177,6 +4177,7 @@ class OptifacotryApplicationTests {
 		enviarAlta("ordenes-produccion", datos, ajeno).andExpect(status().isForbidden());
 		var guardada = altaComo("ordenes-produccion", datos, supervisor);
 		UUID id = UUID.fromString(guardada.path("id").asText());
+		assertThat(guardada.path("cantidadObjetivoExacta").asText()).isEqualTo(cantidad);
 		assertThat(jdbc.queryForObject("SELECT cantidad_objetivo FROM ordenes_produccion WHERE id = ?", BigDecimal.class, id))
 				.isEqualByComparingTo(cantidad);
 		jdbc.update("UPDATE areas SET activo = false WHERE id = ?", UUID.fromString(area));
@@ -4189,7 +4190,44 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/ordenes-produccion/{id}", id).with(supervisor))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.codigo").value(guardada.path("codigo").asText()))
+				.andExpect(jsonPath("$.cantidadObjetivoExacta").value(cantidad))
 				.andExpect(jsonPath("$.estado").value("BORRADOR"));
+		mvc.perform(get("/api/v1/ordenes-produccion").with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].cantidadObjetivoExacta").value(cantidad));
+	}
+
+	@Test
+	void altaDeOrdenRevalidaElRolRetiradoMientrasEsperaElArea() throws Exception {
+		String area = altaArea("Área bloqueada durante el alta de orden");
+		String usuario = altaUsuario("supervisor-revocado-alta-orden", area, true);
+		String asignacion = asignarRol(usuario, "SUPERVISION_PRODUCCION").path("id").asText();
+		var supervisor = user("supervisor-revocado-alta-orden");
+		String datos = datosAltaOrden(area, altaVersionParaOrden(true));
+		try (var ejecutor = Executors.newSingleThreadExecutor(); var conexion = jdbc.getDataSource().getConnection()) {
+			conexion.setAutoCommit(false);
+			int bloqueador;
+			try (var sentencia = conexion.prepareStatement("SELECT pg_backend_pid() FROM areas WHERE id = ? FOR UPDATE")) {
+				sentencia.setObject(1, UUID.fromString(area));
+				try (var filas = sentencia.executeQuery()) {
+					assertThat(filas.next()).isTrue();
+					bloqueador = filas.getInt(1);
+				}
+			}
+			try {
+				var alta = ejecutor.submit(() -> enviarAlta("ordenes-produccion", datos, supervisor)
+						.andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(bloqueador, "areas");
+				mvc.perform(post("/api/v1/usuario-roles/{id}/retiro", asignacion)
+						.with(user("administrador")).with(csrf())).andExpect(status().isOk());
+				conexion.rollback();
+				assertThat(alta.get(10, TimeUnit.SECONDS)).isEqualTo(403);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		enviarAlta("ordenes-produccion", datos, supervisor).andExpect(status().isForbidden());
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE area_id = ?",
+				Long.class, UUID.fromString(area))).isZero();
 	}
 
 	@Test

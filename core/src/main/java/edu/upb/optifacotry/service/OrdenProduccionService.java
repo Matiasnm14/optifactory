@@ -364,14 +364,18 @@ public class OrdenProduccionService {
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional
     public OrdenProduccionResponseDto create(CrearOrdenProduccionRequestDto request) {
-        var actor = permisos.actorActual();
-        verificarArea(actor.areas(), request.areaId());
+        verificarArea(permisos.actorActual().areas(), request.areaId());
         var area = areas.findLockedById(request.areaId())
                 .orElseThrow(() -> new ResourceNotFoundException(request.areaId()));
         if (!Boolean.TRUE.equals(area.getActivo())) {
             throw new InvalidRequestException("El área de producción debe estar activa.");
         }
         var version = versionActiva(request.versionId());
+        var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("SUPERVISION_PRODUCCION")) {
+            throw new ForbiddenOperationException("Se requiere Supervisión de Producción para crear una orden.");
+        }
+        verificarArea(actor.areas(), request.areaId());
 
         OrdenProduccion entidad = new OrdenProduccion();
         entidad.setArea(area);

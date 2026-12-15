@@ -5,12 +5,16 @@ import { orderCreationOptions, saveNewOrder } from './order-create.js';
 test('selecciona versiones de productos activos y áreas activas del catálogo', () => {
   const options = orderCreationOptions({
     productos: [
-      { id: 'activo', nombre: 'Producto de prueba', activo: true, unidad: 'kg' },
+      { id: 'activo', codigo: 'P-01', nombre: 'Producto de prueba', activo: true, unidad: 'kg' },
+      { id: 'homonimo', codigo: 'P-02', nombre: 'Producto de prueba', activo: true, unidad: 'kg' },
+      { id: 'sin-codigo', nombre: 'Producto de prueba', activo: true, unidad: 'kg' },
       { id: 'inactivo', nombre: 'Producto inactivo', activo: false },
       { id: 'sin-estado', nombre: 'Producto sin estado' },
     ],
     'versiones-producto': [
       { id: 'visible', productoId: 'activo', version: 2 },
+      { id: 'otra', productoId: 'homonimo', version: 2 },
+      { id: 'historica', productoId: 'sin-codigo', version: 2 },
       { id: 'obsoleta', productoId: 'inactivo' },
       { id: 'desconocida', productoId: 'sin-estado' },
       { id: 'ausente', productoId: 'otro' },
@@ -18,7 +22,11 @@ test('selecciona versiones de productos activos y áreas activas del catálogo',
     areas: [{ id: 'a1', nombre: 'Área activa', activo: true }, { id: 'a2', activo: false }, { id: 'a3' }],
   });
   assert.deepEqual(options, {
-    versions: [{ id: 'visible', label: 'Producto de prueba · v2', unit: 'kg' }],
+    versions: [
+      { id: 'visible', label: 'Producto de prueba · P-01 · v2', unit: 'kg' },
+      { id: 'otra', label: 'Producto de prueba · P-02 · v2', unit: 'kg' },
+      { id: 'historica', label: 'Producto de prueba · sin-codigo · v2', unit: 'kg' },
+    ],
     areas: [['a1', 'Área activa']],
     catalogAvailable: true,
   });

@@ -8,7 +8,7 @@ export function orderCreationOptions({ productos, 'versiones-producto': versions
       const product = activeProducts.get(version.productoId);
       return {
         id: version.id,
-        label: `${product.nombre || product.codigo || 'Producto'} · v${version.version ?? '—'}`,
+        label: `${product.nombre?.trim() || 'Producto'} · ${product.codigo?.trim() || product.id} · v${version.version ?? '—'}`,
         unit: product.unidad,
       };
     }),
