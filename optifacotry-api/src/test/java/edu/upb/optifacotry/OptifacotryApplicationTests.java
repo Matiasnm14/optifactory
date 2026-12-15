@@ -5462,6 +5462,59 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void eventosDeOrdenProtegenLasJustificacionesEnListadoDetalleEHistorial() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", ordenId);
+		var actor = user("operador");
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		enviarReporteAvance(orden, datosReporteAvance(turnoParaCorreccion(), 0, 100, 95, 5, true).toString(), actor)
+				.andExpect(status().isCreated());
+		var operario = usuarioDeArea("operario-eventos-justificacion", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-eventos-justificacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var externo = usuarioDeArea("supervisor-externo-eventos-justificacion", altaArea("Área externa de eventos"),
+				"SUPERVISION_PRODUCCION");
+		String eventos = "/api/v1/eventos-orden";
+		var listadoInicial = deserializar(mvc.perform(get(eventos).with(operario).param("size", "1"))
+				.andExpect(status().isOk()));
+		int totalOperario = listadoInicial.path("page").path("totalElements").asInt();
+		String motivo = "Justificación reservada para el cierre";
+		justificarResultado(orden, "{\"revisionEsperada\":1,\"motivo\":\"%s\"}".formatted(motivo), supervisor)
+				.andExpect(status().isOk());
+		UUID justificacion = jdbc.queryForObject(
+				"SELECT id FROM eventos_orden WHERE orden_id = ? AND tipo = 'JUSTIFICAR_RESULTADO_FINAL'", UUID.class, ordenId);
+		UUID finalizacion = jdbc.queryForObject(
+				"SELECT id FROM eventos_orden WHERE orden_id = ? AND tipo = 'FINALIZAR'", UUID.class, ordenId);
+
+		mvc.perform(get(eventos).with(operario).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(totalOperario));
+		mvc.perform(get(eventos).with(operario).param("size", "2000"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.hasItem(finalizacion.toString())))
+				.andExpect(jsonPath("$.content[*].tipo", org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.hasItem("JUSTIFICAR_RESULTADO_FINAL"))));
+		mvc.perform(get(eventos).with(supervisor).param("size", "2000"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.hasItem(justificacion.toString())));
+		mvc.perform(get(eventos).with(externo))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(eventos + "/{id}", finalizacion).with(operario)).andExpect(status().isOk());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.motivo").value(motivo));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/historial", orden).with(operario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].tipo", org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.hasItem("JUSTIFICAR_RESULTADO_FINAL"))));
+
+		// El área de una orden histórica sigue identificando su ámbito aunque no tenga línea asociada.
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", ordenId);
+		mvc.perform(get(eventos + "/{id}", justificacion).with(supervisor)).andExpect(status().isOk());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(externo)).andExpect(status().isNotFound());
+	}
+
+	@Test
 	void historialCompletoOrdenaYPaginaLasFuentesConEmpatesYFechasAusentes() throws Exception {
 		String orden = ordenParaCorreccion();
 		UUID ordenId = UUID.fromString(orden);

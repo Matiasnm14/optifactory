@@ -1,7 +1,6 @@
 package edu.upb.optifacotry.repository.repos;
 
 import edu.upb.optifacotry.repository.entity.EventoOrden;
-import jakarta.persistence.criteria.JoinType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -43,10 +42,7 @@ public interface EventoOrdenRepository extends JpaRepository<EventoOrden, UUID>,
             if (areas.isEmpty()) {
                 return criterios.disjunction();
             }
-            var orden = raiz.join("orden", JoinType.LEFT);
-            var lineaOrden = orden.join("linea", JoinType.LEFT);
-            var areaLineaOrden = lineaOrden.join("area", JoinType.LEFT);
-            return areaLineaOrden.get("id").in(areas);
+            return raiz.get("orden").get("area").get("id").in(areas);
         };
     }
 }

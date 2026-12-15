@@ -52,14 +52,13 @@ public class EventoOrdenService {
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public Page<EventoOrdenResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                EventoOrdenRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+        return repository.findAll(filtroEventoVisible(), pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public EventoOrdenResponseDto findById(UUID id) {
-        var filtro = EventoOrdenRepository.visibles(permisos.actorActual().areas());
+        var filtro = filtroEventoVisible();
         return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException(id));
@@ -84,7 +83,7 @@ public class EventoOrdenService {
     public Page<HistorialOrdenEventoResponseDto> historialCompleto(UUID ordenId, Pageable solicitud) {
         var orden = ordenes.findOne(filtroOrdenVisible(ordenId))
                 .orElseThrow(() -> new ResourceNotFoundException(ordenId));
-        boolean supervisor = permisos.actorActual().roles().contains("SUPERVISION_PRODUCCION");
+        boolean supervisor = puedeConsultarJustificaciones(permisos.actorActual());
         var pagina = PageRequest.of(solicitud.getPageNumber(), Math.min(solicitud.getPageSize(), 100));
         return historialOrden.consultar(ordenId, entidades.id(orden.getArea()), ProgramacionOrdenService.TIPOS_EVENTO,
                 EVENTOS_HISTORIAL, FinalizacionOrdenService.JUSTIFICAR, supervisor, pagina);
@@ -123,6 +122,22 @@ public class EventoOrdenService {
         if (!ordenes.exists(filtroOrdenVisible(ordenId))) {
             throw new ResourceNotFoundException(ordenId);
         }
+    }
+
+    private Specification<EventoOrden> filtroEventoVisible() {
+        var actor = permisos.actorActual();
+        var filtro = EventoOrdenRepository.visibles(actor.areas());
+        if (puedeConsultarJustificaciones(actor)) {
+            return filtro;
+        }
+        return filtro.and((raiz, consulta, criterios) -> {
+            var tipo = raiz.get("tipo");
+            return criterios.or(tipo.isNull(), criterios.notEqual(tipo, FinalizacionOrdenService.JUSTIFICAR));
+        });
+    }
+
+    private static boolean puedeConsultarJustificaciones(PermisosService.Actor actor) {
+        return actor.roles().contains("SUPERVISION_PRODUCCION");
     }
 
     private Specification<OrdenProduccion> filtroOrdenVisible(UUID ordenId) {
