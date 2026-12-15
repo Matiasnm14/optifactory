@@ -10,6 +10,8 @@ const eventLabels = {
   PAUSAR: 'Pausa de producción',
   REANUDAR: 'Reanudación de producción',
   FINALIZAR: 'Finalización de producción',
+  CERRAR: 'Cierre de orden',
+  CANCELAR: 'Cancelación de orden',
   REPORTE_PARCIAL: 'Reporte parcial',
   RESULTADO_FINAL: 'Resultado final confirmado',
   JUSTIFICAR_RESULTADO_FINAL: 'Justificación del resultado final',
@@ -52,6 +54,18 @@ function EventDetail({ event, date, unit }) {
   }
   if (tipo === 'JUSTIFICAR_RESULTADO_FINAL') {
     return <div>Meta {formatOrderQuantity(detalle?.cantidadObjetivo, unit)} · Aceptadas {formatOrderQuantity(detalle?.aceptadas, unit)}</div>;
+  }
+  if (tipo === 'CERRAR') {
+    return <>
+      <div>{stateLabel(estadoAnterior)} → {stateLabel(estadoNuevo)}</div>
+      <div>Meta {formatOrderQuantity(detalle?.cantidadObjetivo, detalle?.unidad)} · <QuantitySummary value={detalle} unit={detalle?.unidad} /></div>
+    </>;
+  }
+  if (tipo === 'CANCELAR') {
+    return <>
+      <div>{stateLabel(estadoAnterior)} → {stateLabel(estadoNuevo)}</div>
+      {detalle?.reservasPendientesIds?.length > 0 && <div>Reservas de tus áreas pendientes al cancelar {detalle.reservasPendientesIds.length}</div>}
+    </>;
   }
   if (estadoAnterior && estadoNuevo) return `${stateLabel(estadoAnterior)} → ${stateLabel(estadoNuevo)}`;
   return estadoNuevo ? stateLabel(estadoNuevo) : '—';

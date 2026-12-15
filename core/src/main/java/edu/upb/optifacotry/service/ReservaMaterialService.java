@@ -17,6 +17,7 @@ import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,13 +74,13 @@ public class ReservaMaterialService {
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional
     public ReservaMaterialResponseDto create(ReservaMaterialRequestDto request) {
-        var actor = autorizarEscritura();
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
         if (request.ordenId() == null || request.articuloId() == null || request.almacenId() == null
                 || (request.estado() != null && !"ACTIVA".equalsIgnoreCase(request.estado().strip()))) {
             throw new InvalidRequestException("Se requiere orden, artículo y almacén para una reserva activa.");
         }
         var orden = entidades.bloquear(OrdenProduccion.class, request.ordenId());
+        var actor = autorizarEscritura();
         if (orden.getArea() == null || !actor.areas().contains(entidades.id(orden.getArea()))) {
             throw new ResourceNotFoundException(request.ordenId());
         }
@@ -159,10 +160,16 @@ public class ReservaMaterialService {
     }
 
     private ReservaMaterial bloquearVisible(UUID id) {
-        var actor = autorizarEscritura();
+        Specification<ReservaMaterial> porId = (r, q, b) -> b.equal(r.get("id"), id);
+        if (!repository.exists(porId.and(ReservaMaterialRepository.visibles(permisos.actorActual().areas())))) {
+            throw new ResourceNotFoundException(id);
+        }
+        // Comparte el bloqueo de orden con el alta y con la captura de reservas al cancelar.
+        repository.ordenDeReserva(id).ifPresent(ordenId -> entidades.bloquear(OrdenProduccion.class, ordenId));
         var reserva = entidades.bloquear(ReservaMaterial.class, id);
+        var actor = autorizarEscritura();
         var filtro = ReservaMaterialRepository.visibles(actor.areas());
-        if (!repository.exists(filtro.and((r, q, b) -> b.equal(r.get("id"), id)))) {
+        if (!repository.exists(filtro.and(porId))) {
             throw new ResourceNotFoundException(id);
         }
         return reserva;

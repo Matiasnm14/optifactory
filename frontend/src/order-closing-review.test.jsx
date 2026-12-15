@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { formatOrderQuantity } from './order-detail.js';
-import { ClosingReviewSummary } from './order-closing-review.jsx';
+import { CancelOrderAction, ClosingReviewSummary } from './order-closing-review.jsx';
 
 test('muestra las reservas pendientes y enlaza con el flujo de liberación', () => {
   const html = render(<ClosingReviewSummary review={{
@@ -37,4 +37,13 @@ test('usa la diferencia decimal exacta en la revisión', () => {
     controlCierre: { reservasPendientesVisibles: 0, bloqueos: ['JUSTIFICACION_REQUERIDA'] },
   }} />);
   assert.ok(html.includes(formatOrderQuantity(difference, 'kg')));
+});
+
+test('la ficha ofrece cancelar solo desde los cuatro estados permitidos', () => {
+  for (const estado of ['BORRADOR', 'PROGRAMADA', 'EN_PRODUCCION', 'PAUSADA']) {
+    assert.match(render(<CancelOrderAction order={{ estado }} />), /Cancelar orden/);
+  }
+  for (const estado of ['FINALIZADA', 'CERRADA', 'CANCELADA']) {
+    assert.equal(render(<CancelOrderAction order={{ estado }} />), '');
+  }
 });

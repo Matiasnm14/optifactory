@@ -1,5 +1,7 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.dto.request.CancelarOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CerrarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.JustificarResultadoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
@@ -9,6 +11,7 @@ import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto
 import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto.Estado;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
+import edu.upb.optifacotry.repository.entity.ReservaMaterial;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
@@ -17,6 +20,8 @@ import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -30,6 +35,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -37,7 +43,10 @@ import java.util.UUID;
 public class FinalizacionOrdenService {
     private static final String FINALIZADA = "FINALIZADA";
     static final String FINALIZAR = "FINALIZAR";
+    static final String CERRAR = "CERRAR";
+    static final String CANCELAR = "CANCELAR";
     static final String JUSTIFICAR = "JUSTIFICAR_RESULTADO_FINAL";
+    private static final Set<String> CANCELABLES = Set.of("BORRADOR", "PROGRAMADA", "EN_PRODUCCION", "PAUSADA");
 
     private final OrdenProduccionRepository ordenes;
     private final EventoOrdenRepository eventos;
@@ -67,7 +76,7 @@ public class FinalizacionOrdenService {
         }
         var orden = bloquearOrden(ordenId);
         var actor = verificarSupervisor(orden);
-        long revisionActual = eventos.countByOrden_IdAndTipoIn(ordenId, EjecucionOrdenService.TIPOS_EVENTO);
+        long revisionActual = revisionEjecucion(ordenId);
         if (revisionEsperada != revisionActual) {
             throw new ConflictException("La ejecución de la orden cambió. Consultá el estado actual antes de finalizar.");
         }
@@ -88,6 +97,69 @@ public class FinalizacionOrdenService {
         var orden = consultas.ordenVisible(ordenId);
         var avance = consultas.obtenerAvance(orden);
         return revisar(orden, avance, justificacionVigente(ordenId, avance));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrdenProduccionResponseDto cerrar(UUID ordenId, CerrarOrdenRequestDto request) {
+        var orden = bloquearOrden(ordenId);
+        var actor = verificarSupervisor(orden);
+        if (!FINALIZADA.equals(orden.getEstado())) {
+            throw new ConflictException("Solo se puede cerrar una orden finalizada.");
+        }
+        var avance = consultas.obtenerAvance(orden);
+        var justificacion = justificacionVigente(ordenId, avance);
+        var diferencia = diferencia(avance);
+        var control = controlCierre(orden, avance, estado(avance, diferencia, justificacion), actor.areas());
+        if (!control.bloqueos().isEmpty()) {
+            throw new ConflictException("La revisión de cierre tiene controles pendientes. Volvé a consultarla.");
+        }
+        if (avance.revision() != request.revisionEsperada()
+                || !Objects.equals(avance.ultimaCorreccionId(), request.ultimaCorreccionIdEsperada())
+                || !Objects.equals(entidades.id(justificacion), request.justificacionIdEsperada())) {
+            throw new ConflictException("El resultado o la justificación cambiaron. Volvé a revisar antes de cerrar.");
+        }
+
+        orden.setEstado("CERRADA");
+        var evento = evento(orden, CERRAR, FINALIZADA, null, actor);
+        var detalle = JsonNodeFactory.instance.objectNode()
+                .put("revision", avance.revision())
+                .put("unidad", unidad(orden))
+                .put("cantidadObjetivo", avance.cantidadObjetivo().toPlainString())
+                .put("procesadas", avance.procesadas().toPlainString())
+                .put("aceptadas", avance.aceptadas().toPlainString())
+                .put("rechazadas", avance.rechazadas().toPlainString())
+                .put("pendientes", avance.pendientes().toPlainString())
+                .put("diferenciaAceptadas", diferencia.toPlainString());
+        if (avance.ultimaCorreccionId() != null) detalle.put("ultimaCorreccionId", avance.ultimaCorreccionId().toString());
+        if (justificacion != null) detalle.put("justificacionId", justificacion.getId().toString());
+        evento.setDetalle(detalle);
+        eventos.save(evento);
+        return consultas.toResponse(orden);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrdenProduccionResponseDto cancelar(UUID ordenId, CancelarOrdenRequestDto request) {
+        String motivo = motivoVisible(request.motivo());
+        var orden = bloquearOrden(ordenId);
+        var actor = verificarSupervisor(orden);
+        String anterior = orden.getEstado();
+        if (anterior == null || !CANCELABLES.contains(anterior)) {
+            throw new ConflictException("El estado actual de la orden no permite cancelarla.");
+        }
+        if (!anterior.equals(request.estadoEsperado()) || revisionEjecucion(ordenId) != request.revisionEjecucionEsperada()
+                || revisionProgramacion(ordenId) != request.revisionProgramacionEsperada()) {
+            throw new ConflictException("La orden cambió. Consultá el estado actual antes de cancelarla.");
+        }
+
+        orden.setEstado("CANCELADA");
+        var evento = evento(orden, CANCELAR, anterior, motivo, actor);
+        var detalle = JsonNodeFactory.instance.objectNode();
+        var ids = detalle.putArray("reservasPendientesIds");
+        reservas.findAll(pendientes(ordenId), Sort.by("id")).stream().map(ReservaMaterial::getId)
+                .map(UUID::toString).forEach(ids::add);
+        evento.setDetalle(detalle);
+        eventos.save(evento);
+        return consultas.toResponse(orden);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -136,15 +208,29 @@ public class FinalizacionOrdenService {
         var finalizacion = eventos.findFirstByOrden_IdAndTipoOrderByOcurridoEnDescIdDesc(orden.getId(), FINALIZAR)
                 .map(historial::toResponse).orElse(null);
         var diferencia = diferencia(avance);
-        var version = orden.getVersion();
-        var producto = version == null ? null : version.getProducto();
         var estado = estado(avance, diferencia, justificacion);
         return new RevisionFinalOrdenResponseDto(orden.getEstado(), finalizacion, avance,
-                producto == null ? null : producto.getUnidad(), diferencia, estado,
-                justificacion == null ? null : historial.toResponse(justificacion), controlCierre(orden, avance, estado));
+                unidad(orden), diferencia, estado, justificacion == null ? null : historial.toResponse(justificacion),
+                controlCierre(orden, avance, estado, permisos.actorActual().areas()),
+                revisionEjecucion(orden.getId()), revisionProgramacion(orden.getId()));
     }
 
-    private ControlCierre controlCierre(OrdenProduccion orden, AvanceOrdenResponseDto avance, Estado estado) {
+    private static String unidad(OrdenProduccion orden) {
+        var version = orden.getVersion();
+        var producto = version == null ? null : version.getProducto();
+        return producto == null ? null : producto.getUnidad();
+    }
+
+    private long revisionEjecucion(UUID ordenId) {
+        return eventos.countByOrden_IdAndTipoIn(ordenId, EjecucionOrdenService.TIPOS_EVENTO);
+    }
+
+    private long revisionProgramacion(UUID ordenId) {
+        return eventos.countByOrden_IdAndTipoIn(ordenId, ProgramacionOrdenService.TIPOS_EVENTO);
+    }
+
+    private ControlCierre controlCierre(OrdenProduccion orden, AvanceOrdenResponseDto avance, Estado estado,
+                                       Set<UUID> areas) {
         var bloqueos = new ArrayList<BloqueoCierre>();
         if (!FINALIZADA.equals(orden.getEstado())) bloqueos.add(BloqueoCierre.ESTADO_NO_FINALIZADO);
         switch (estado) {
@@ -156,8 +242,8 @@ public class FinalizacionOrdenService {
         if (avance.pendientes() != null && avance.pendientes().signum() > 0) {
             bloqueos.add(BloqueoCierre.UNIDADES_PENDIENTES);
         }
-        var pendientes = ReservaMaterialRepository.pendientesDeOrden(orden.getId(), ContextoCalidadLote.RESERVAS_CERRADAS);
-        var alcance = ReservaMaterialRepository.visibles(permisos.actorActual().areas());
+        var pendientes = pendientes(orden.getId());
+        var alcance = ReservaMaterialRepository.visibles(areas);
         long visibles = reservas.count(pendientes.and(alcance));
         if (visibles > 0) bloqueos.add(BloqueoCierre.RESERVAS_PENDIENTES);
         if (reservas.exists(pendientes.and((raiz, consulta, criterios) ->
@@ -165,6 +251,10 @@ public class FinalizacionOrdenService {
             bloqueos.add(BloqueoCierre.RESERVAS_FUERA_DE_ALCANCE);
         }
         return new ControlCierre(visibles, List.copyOf(bloqueos));
+    }
+
+    private static Specification<ReservaMaterial> pendientes(UUID ordenId) {
+        return ReservaMaterialRepository.pendientesDeOrden(ordenId, ContextoCalidadLote.RESERVAS_CERRADAS);
     }
 
     private EventoOrden justificacionVigente(UUID ordenId, AvanceOrdenResponseDto avance) {
@@ -210,7 +300,7 @@ public class FinalizacionOrdenService {
         evento.setOrden(orden);
         evento.setTipo(tipo);
         evento.setEstadoAnterior(anterior);
-        evento.setEstadoNuevo(FINALIZADA);
+        evento.setEstadoNuevo(orden.getEstado());
         evento.setMotivo(motivo);
         evento.setResponsable(entidades.referencia(Usuario.class, actor.usuarioId()));
         evento.setOcurridoEn(Instant.now().truncatedTo(ChronoUnit.MICROS));

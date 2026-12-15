@@ -6,7 +6,7 @@ import {
 } from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
-import { OrderClosingReview } from './order-closing-review.jsx';
+import { CancelOrderAction, OrderClosingReview } from './order-closing-review.jsx';
 import { OrderMaterials } from './orderMaterials.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
@@ -77,7 +77,7 @@ function ProductionResult({ order, progressRequest, unit }) {
   </Panel>;
 }
 
-function AuthorizedOrderDetail({ order, canManageMaterials }) {
+function AuthorizedOrderDetail({ order, canManageMaterials, onChanged }) {
   const { id, versionId, areaId, turnoId } = order;
   const catalogs = useRequest(useCallback(signal => loadOrderCatalogs(versionId, areaId, signal), [versionId, areaId]));
   const shift = useRequest(useCallback(signal => loadOrderShift(turnoId, signal), [turnoId]));
@@ -93,8 +93,9 @@ function AuthorizedOrderDetail({ order, canManageMaterials }) {
       <Schedule order={order} shift={shift} zone={zone} timeZone={timeZone} />
       <ProductionResult order={order} progressRequest={progress} unit={unit} />
     </div>
+    {canManageMaterials && <CancelOrderAction order={order} onChanged={onChanged} />}
     {canManageMaterials && order.estado === 'FINALIZADA' && <OrderClosingReview key={reservationsVersion} orderId={id}
-      onReviewReservations={() => materials.current?.focus()} />}
+      onChanged={onChanged} onReviewReservations={() => materials.current?.focus()} />}
     <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
     {canManageMaterials && <div ref={materials} tabIndex={-1}>
       <Panel title="Gestión de materiales y reservas">
@@ -109,13 +110,19 @@ function AuthorizedOrderDetail({ order, canManageMaterials }) {
 export function OrderDetail({ id, session }) {
   const load = useCallback(signal => loadOrder(id, signal), [id]);
   const request = useRequest(load);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const refreshDetail = () => {
+    request.refresh();
+    setDetailVersion(version => version + 1);
+  };
   const order = request.data;
   const identifier = order?.codigo || order?.id;
   return <>
     <Heading title={identifier ? `Orden ${identifier}` : 'Detalle de orden'} description="Datos, programación y resultados"
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
-      <Query request={request}>{order => <AuthorizedOrderDetail key={order.id} order={order}
+      <Query request={request}>{order => <AuthorizedOrderDetail key={`${order.id}:${order.estado}:${detailVersion}`} order={order}
+        onChanged={refreshDetail}
         canManageMaterials={session?.roles.includes('SUPERVISION_PRODUCCION')} />}</Query>}
   </>;
 }

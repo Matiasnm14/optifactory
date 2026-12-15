@@ -13,7 +13,9 @@ public record RevisionFinalOrdenResponseDto(
         BigDecimal diferenciaAceptadas,
         Estado estado,
         EventoOrdenResponseDto justificacionVigente,
-        ControlCierre controlCierre
+        ControlCierre controlCierre,
+        long revisionEjecucion,
+        long revisionProgramacion
 ) {
     @JsonProperty("diferenciaAceptadasExacta")
     public String diferenciaAceptadasExacta() {
