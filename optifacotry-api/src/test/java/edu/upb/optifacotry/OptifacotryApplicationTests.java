@@ -10824,4 +10824,67 @@ class OptifacotryApplicationTests {
 		mvc.perform(get("/api/v1/ordenes-produccion/{id}/materiales", c.orden()).with(c.inventario()))
 				.andExpect(status().isOk()).andExpect(jsonPath("$[0].reservada").value(2));
 	}
+
+	@Test
+	void reservasHu13ReprogramarExigeLiberarYReemplazarSoloLaCoberturaVencida() throws Exception {
+		var c = prepararCalidadLote("hu13-reprogramada", false, 10);
+		jdbc.update("UPDATE lotes SET vencimiento=current_date+2 WHERE id=?", c.lote());
+		UUID reemplazo = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO lotes (id, articulo_id, area_id)
+				SELECT ?, articulo_id, area_id FROM lotes WHERE id=?
+				""", reemplazo, c.lote());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", c.articulo(), c.almacen(), reemplazo, 10,
+				UUID.randomUUID()), c.inventario());
+		jdbc.update("""
+				UPDATE ordenes_produccion SET cantidad_objetivo=10,
+				fin_programado=(current_date+3)::timestamp AT TIME ZONE 'America/La_Paz' WHERE id=?
+				""", c.orden());
+		var original = altaComo("reservas-materiales", datosReservaCalidad(c, 10), c.inventario()).path("id").asText();
+		String ruta = "/api/v1/ordenes-produccion/{id}/materiales";
+		mvc.perform(get(ruta, c.orden()).with(c.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].pendiente").value(0)).andExpect(jsonPath("$[0].coberturaUtilizable").value(10));
+
+		jdbc.update("UPDATE ordenes_produccion SET fin_programado=fin_programado+interval '1 second' WHERE id=?", c.orden());
+		mvc.perform(get(ruta, c.orden()).with(c.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].reservada").value(10)).andExpect(jsonPath("$[0].coberturaUtilizable").value(0))
+				.andExpect(jsonPath("$[0].pendiente").value(10)).andExpect(jsonPath("$[0].porLiberar").value(10))
+				.andExpect(jsonPath("$[0].disponible").value(10)).andExpect(jsonPath("$[0].faltante").value(0))
+				.andExpect(jsonPath("$[0].opciones[0].loteId").value(reemplazo.toString()));
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", original).with(c.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("ACTIVA")).andExpect(jsonPath("$.loteVencimiento").isNotEmpty());
+		String nueva = datosReservaCalidad(c, 10).replace(c.lote().toString(), reemplazo.toString());
+		enviarAlta("reservas-materiales", nueva, c.inventario()).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("liberar")));
+		enviarAlta("reservas-materiales/" + original + "/liberacion", "{\"motivo\":\"Reprogramación\"}", c.inventario())
+				.andExpect(status().isOk());
+		altaComo("reservas-materiales", nueva, c.inventario());
+		mvc.perform(get(ruta, c.orden()).with(c.inventario())).andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].reservada").value(10)).andExpect(jsonPath("$[0].coberturaUtilizable").value(10))
+				.andExpect(jsonPath("$[0].pendiente").value(0)).andExpect(jsonPath("$[0].porLiberar").value(0));
+	}
+
+	@Test
+	void reservasHu13CoberturaParcialMantieneElLimiteRegistrado() throws Exception {
+		var c = prepararCalidadLote("hu13-mixta", false, 10);
+		UUID segundo = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO lotes (id, articulo_id, area_id)
+				SELECT ?, articulo_id, area_id FROM lotes WHERE id=?
+				""", segundo, c.lote());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", c.articulo(), c.almacen(), segundo, 10,
+				UUID.randomUUID()), c.inventario());
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo=12 WHERE id=?", c.orden());
+		altaComo("reservas-materiales", datosReservaCalidad(c, 4), c.inventario());
+		altaComo("reservas-materiales", datosReservaCalidad(c, 5).replace(c.lote().toString(), segundo.toString()), c.inventario());
+		jdbc.update("UPDATE lotes SET vencimiento=current_date-2 WHERE id=?", c.lote());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/materiales", c.orden()).with(c.inventario()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$[0].reservada").value(9))
+				.andExpect(jsonPath("$[0].coberturaUtilizable").value(5)).andExpect(jsonPath("$[0].porLiberar").value(4))
+				.andExpect(jsonPath("$[0].pendiente").value(7)).andExpect(jsonPath("$[0].disponible").value(5))
+				.andExpect(jsonPath("$[0].faltante").value(2));
+		enviarAlta("reservas-materiales", datosReservaCalidad(c, 4).replace(c.lote().toString(), segundo.toString()),
+				c.inventario()).andExpect(status().isConflict());
+		altaComo("reservas-materiales", datosReservaCalidad(c, 3).replace(c.lote().toString(), segundo.toString()), c.inventario());
+	}
 }

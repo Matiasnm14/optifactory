@@ -1,6 +1,7 @@
 package edu.upb.optifacotry.repository.dto.response;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public record ReservaMaterialResponseDto(
@@ -13,6 +14,7 @@ public record ReservaMaterialResponseDto(
     String cantidadNoFinita,
     String estado,
     String almacenNombre,
-    String loteCodigo
+    String loteCodigo,
+    LocalDate loteVencimiento
 ) {
 }

@@ -103,11 +103,14 @@ public class ReservaMaterialService {
                 request.loteId(), lote == null, null)) > 0) {
             throw new ConflictException("La reserva supera la cantidad utilizable verificable.");
         }
-        var demanda = materiales.demandas(orden.getId()).stream()
+        var demanda = materiales.demandas(orden.getId(), orden.getFinProgramado()).stream()
                 .filter(d -> request.articuloId().equals(d.articulo())).findFirst()
                 .orElseThrow(() -> new ConflictException("La orden no requiere ese material."));
         if (demanda.pendiente() == null || request.cantidad().compareTo(demanda.pendiente()) > 0) {
             throw new ConflictException("La cantidad supera la necesidad pendiente verificable de la orden.");
+        }
+        if (demanda.reservada().add(request.cantidad()).compareTo(demanda.requerida()) > 0) {
+            throw new ConflictException("Debe liberar la reserva del lote que vence antes de la fecha requerida para poder reemplazarla.");
         }
         var visible = materiales.saldos(demanda, actor.areas()).disponible(request.almacenId(), request.loteId());
         if (request.cantidad().compareTo(visible) > 0) {
@@ -201,7 +204,8 @@ public class ReservaMaterialService {
             entity.getCantidadNoFinita(),
             entity.getEstado(),
             entity.getAlmacen() == null ? null : entity.getAlmacen().getNombre(),
-            entity.getLote() == null ? null : entity.getLote().getCodigo()
+            entity.getLote() == null ? null : entity.getLote().getCodigo(),
+            entity.getLote() == null ? null : entity.getLote().getVencimiento()
         );
     }
 }

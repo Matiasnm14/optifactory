@@ -7,7 +7,9 @@ En **Producción**, abrir la orden y consultar **Materiales de la orden** con el
 `GET /api/v1/ordenes-produccion/{id}/materiales` agrupa por artículo las cantidades por unidad de las operaciones de la versión y las multiplica por la meta de la orden. Para una orden histórica sin versión usa las operaciones de producto vinculadas a la orden, sin repetirlas.
 
 - **Reservada** suma las reservas vigentes de esa orden. Se excluyen las liberadas, canceladas y consumidas.
-- **Por reservar** indica la cantidad requerida que todavía no tiene reserva, con mínimo cero.
+- **Cobertura por fecha** (`coberturaUtilizable`) descuenta de la cantidad registrada las reservas cuyos lotes vencen antes de `vigenciaRequerida`. Esas unidades figuran en `porLiberar`. Las reservas sin vencimiento mantienen su cobertura por fecha. Calidad y disponibilidad física siguen sujetas a sus validaciones propias.
+- **Por reservar** indica la cantidad requerida menos la cobertura por fecha, con mínimo cero. Una reprogramación puede dejar unidades pendientes aunque la cantidad registrada alcance la meta.
+- La reserva afectada sigue comprometiendo su lote hasta que se libera con motivo. Para evitar duplicar el compromiso, el alta solo admite la diferencia entre la meta y lo ya registrado. Al liberar, la vista actualiza los saldos y ofrece los lotes de reemplazo vigentes.
 - **Disponible** usa el saldo para el uso RESERVA por lote y almacén, incluidas las restricciones de recepción, Calidad y los cruces confirmados. Cada opción es un máximo individual. La suma por almacén se limita al saldo global para descontar una sola vez las reservas sin lote.
 - **Falta en stock** indica cuánto quedaría descubierto después de aplicar lo disponible a lo que falta reservar.
 - Si la meta, la receta o la reserva vigente no permiten calcular lo pendiente, se muestra sin verificar y se impiden nuevas reservas de ese material. Los importes históricos no finitos conservan su representación en `cantidadNoFinita`.

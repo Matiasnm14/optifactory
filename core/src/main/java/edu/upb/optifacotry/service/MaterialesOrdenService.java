@@ -9,7 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.*;
 
 import static java.math.BigDecimal.ZERO;
@@ -28,12 +29,17 @@ public class MaterialesOrdenService {
 
     public record Opcion(UUID almacenId, String almacen, UUID loteId, String lote, BigDecimal disponible) {}
     public record Material(UUID articuloId, String codigo, String nombre, String unidad, BigDecimal requerida,
-                           BigDecimal reservada, BigDecimal pendiente, BigDecimal disponible, BigDecimal faltante,
+                           BigDecimal reservada, BigDecimal coberturaUtilizable, BigDecimal porLiberar,
+                           LocalDate vigenciaRequerida, BigDecimal pendiente, BigDecimal disponible, BigDecimal faltante,
                            List<Opcion> opciones) {}
     record Demanda(UUID articulo, String codigo, String nombre, String unidad, BigDecimal requerida, BigDecimal reservada,
-                   LocalDate vigencia) {
+                   BigDecimal porLiberar, LocalDate vigencia) {
+        BigDecimal coberturaUtilizable() {
+            return reservada == null ? null : reservada.subtract(porLiberar);
+        }
+
         BigDecimal pendiente() {
-            return requerida == null || reservada == null ? null : requerida.subtract(reservada).max(ZERO);
+            return requerida == null || reservada == null ? null : requerida.subtract(coberturaUtilizable()).max(ZERO);
         }
     }
 
@@ -41,18 +47,20 @@ public class MaterialesOrdenService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Material> consultar(UUID orden) {
         var areas = permisos.actorActual().areas();
-        if (areas.isEmpty() || !Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT FROM ordenes_produccion WHERE id=:orden AND area_id IN (:areas))
-                """, Map.of("orden", orden, "areas", areas), Boolean.class))) {
-            throw new ResourceNotFoundException(orden);
-        }
-        return demandas(orden).stream().map(d -> calcular(d, areas)).toList();
+        if (areas.isEmpty()) throw new ResourceNotFoundException(orden);
+        var fines = jdbc.query("""
+                SELECT fin_programado FROM ordenes_produccion WHERE id=:orden AND area_id IN (:areas)
+                """, Map.of("orden", orden, "areas", areas), (r, i) -> r.getObject(1, OffsetDateTime.class));
+        if (fines.isEmpty()) throw new ResourceNotFoundException(orden);
+        var fin = fines.getFirst();
+        return demandas(orden, fin == null ? null : fin.toInstant()).stream().map(d -> calcular(d, areas)).toList();
     }
 
-    List<Demanda> demandas(UUID orden) {
+    List<Demanda> demandas(UUID orden, Instant fin) {
+        var vigencia = horario.vigenciaParaReserva(fin);
         return jdbc.query("""
                 WITH requeridos AS (
-                    SELECT m.articulo_id, o.fin_programado,
+                    SELECT m.articulo_id,
                            CASE WHEN bool_and(coalesce(m.cantidad_por_unidad > 0 AND m.cantidad_por_unidad < 'Infinity'
                                   AND o.cantidad_objetivo > 0 AND o.cantidad_objetivo < 'Infinity', false))
                                 THEN sum(m.cantidad_por_unidad * o.cantidad_objetivo) END requerida
@@ -60,29 +68,33 @@ public class MaterialesOrdenService {
                     JOIN operaciones_producto p ON p.version_id=o.version_id OR (o.version_id IS NULL AND EXISTS (
                         SELECT FROM operaciones_orden oo WHERE oo.orden_id=o.id AND oo.operacion_producto_id=p.id))
                     JOIN materiales_requeridos m ON m.operacion_id=p.id
-                    WHERE o.id=:orden GROUP BY m.articulo_id, o.fin_programado
+                    WHERE o.id=:orden GROUP BY m.articulo_id
                 ), vigentes AS (
-                    SELECT articulo_id, CASE WHEN bool_and(coalesce(cantidad > 0 AND cantidad < 'Infinity', false))
-                                             THEN sum(cantidad) END reservada
-                    FROM reservas_materiales WHERE orden_id=:orden
-                      AND upper(btrim(coalesce(estado,''))) NOT IN ('LIBERADA','CANCELADA','CONSUMIDA')
-                    GROUP BY articulo_id
+                    SELECT rm.articulo_id,
+                           CASE WHEN bool_and(coalesce(rm.cantidad > 0 AND rm.cantidad < 'Infinity', false))
+                                THEN sum(rm.cantidad) END reservada,
+                           coalesce(sum(rm.cantidad) FILTER (WHERE l.vencimiento < :vigencia), 0) por_liberar
+                    FROM reservas_materiales rm LEFT JOIN lotes l ON l.id=rm.lote_id
+                    WHERE rm.orden_id=:orden
+                      AND upper(btrim(coalesce(rm.estado,''))) NOT IN ('LIBERADA','CANCELADA','CONSUMIDA')
+                    GROUP BY rm.articulo_id
                 )
                 SELECT a.id, a.codigo, a.nombre, a.unidad, r.requerida,
-                       CASE WHEN v.articulo_id IS NULL THEN 0 ELSE v.reservada END reservada, r.fin_programado
+                       CASE WHEN v.articulo_id IS NULL THEN 0 ELSE v.reservada END reservada,
+                       CASE WHEN v.articulo_id IS NULL THEN 0 WHEN v.reservada IS NOT NULL THEN v.por_liberar END por_liberar
                 FROM requeridos r JOIN articulos a ON a.id=r.articulo_id
                 LEFT JOIN vigentes v ON v.articulo_id=a.id ORDER BY a.nombre, a.id
-                """, Map.of("orden", orden), (r, i) -> new Demanda(r.getObject(1, UUID.class), r.getString(2),
-                r.getString(3), r.getString(4), r.getBigDecimal(5), r.getBigDecimal(6),
-                horario.vigenciaParaReserva(Optional.ofNullable(r.getTimestamp("fin_programado")).map(Timestamp::toInstant).orElse(null))));
+                """, Map.of("orden", orden, "vigencia", vigencia), (r, i) -> new Demanda(r.getObject(1, UUID.class),
+                r.getString(2), r.getString(3), r.getString(4), r.getBigDecimal(5), r.getBigDecimal(6),
+                r.getBigDecimal(7), vigencia));
     }
 
     private Material calcular(Demanda d, Set<UUID> areas) {
         var saldos = saldos(d, areas);
         var disponible = saldos.verificado ? saldos.porAlmacen.values().stream().reduce(ZERO, BigDecimal::add) : null;
         var faltante = d.pendiente() == null || disponible == null ? null : d.pendiente().subtract(disponible).max(ZERO);
-        return new Material(d.articulo, d.codigo, d.nombre, d.unidad, d.requerida, d.reservada, d.pendiente(),
-                disponible, faltante, saldos.opciones);
+        return new Material(d.articulo, d.codigo, d.nombre, d.unidad, d.requerida, d.reservada, d.coberturaUtilizable(),
+                d.porLiberar, d.vigencia, d.pendiente(), disponible, faltante, saldos.opciones);
     }
 
     record Saldos(boolean verificado, Map<UUID, BigDecimal> porAlmacen, List<Opcion> opciones) {
