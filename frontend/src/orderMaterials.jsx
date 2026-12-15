@@ -108,7 +108,7 @@ export function NeedsTable({ rows, selected, open, pending, select }) {
         <td>{m.nombre || m.codigo || m.articuloId}</td><td>{m.unidad}</td>
         <td>{quantity(m.requerida)}</td><td>{quantity(m.reservada)}</td><td>{quantity(m.pendiente)}</td>
         <td>{quantity(m.disponible)}</td><td>{quantity(m.faltante)}</td>
-        <td>{open && m.pendiente > 0 && m.disponible > 0 &&
+        <td>{open && m.pendiente > 0 && (m.disponible > 0 || (m.disponible == null && m.opciones?.length > 0)) &&
           <button disabled={pending} onClick={() => select(selected === m ? null : m)}>
             {selected === m ? 'Cancelar' : 'Reservar'}
           </button>}</td>

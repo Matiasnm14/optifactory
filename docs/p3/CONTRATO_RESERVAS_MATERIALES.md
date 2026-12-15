@@ -21,3 +21,10 @@ En **Producción**, abrir la orden y consultar **Materiales de la orden** con el
 ## Historial
 
 `GET /api/v1/reservas-materiales?ordenId={id}` lista las reservas de la orden. `GET /api/v1/eventos-reserva?reservaId={id}&sort=ocurridoEn,desc` lista sus cambios. Cada alta o liberación guarda en la misma transacción un evento con cantidad, cuenta autenticada, fecha y motivo de liberación cuando corresponde. La reserva conserva la referencia a la orden y al artículo. Los eventos no se editan desde la API. No se reconstruyen actores ni fechas de altas históricas que carezcan de evento.
+
+## Vigencia, incertidumbre y concurrencia
+
+- El lote debe estar vigente hoy en la zona horaria de la planta y hasta el último día incluido en el intervalo programado. Si la producción termina a medianoche se considera el día anterior. El día de vencimiento sí se admite y un lote sin vencimiento no se excluye por fecha.
+- La consulta y el alta utilizan el mismo conjunto de lotes elegibles. Las reservas sin lote se descuentan una vez del conjunto elegible por almacén. El saldo físico global sigue siendo un límite adicional.
+- Un saldo no verificable devuelve nulos en `disponible` y `faltante`. Se conservan las opciones verificadas de los otros almacenes. Cuando se conoce que no hay unidades elegibles, la disponibilidad es cero.
+- Tanto Reservas como Reposición bloquean primero la orden vinculada y después el artículo. Las altas y liberaciones de reservas vuelven a exigir INVENTARIO o SUPERVISION_PRODUCCION con los roles leídos tras bloquear la cuenta.

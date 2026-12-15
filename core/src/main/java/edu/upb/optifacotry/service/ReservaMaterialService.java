@@ -13,6 +13,7 @@ import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
 import edu.upb.optifacotry.repository.repos.EventoReservaRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
+import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -20,7 +21,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
@@ -73,7 +73,7 @@ public class ReservaMaterialService {
     @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional
     public ReservaMaterialResponseDto create(ReservaMaterialRequestDto request) {
-        var actor = permisos.actorActualParaEscritura();
+        var actor = autorizarEscritura();
         SaldoInventarioCalidad.validarCantidad(request.cantidad());
         if (request.ordenId() == null || request.articuloId() == null || request.almacenId() == null
                 || (request.estado() != null && !"ACTIVA".equalsIgnoreCase(request.estado().strip()))) {
@@ -109,9 +109,7 @@ public class ReservaMaterialService {
         if (demanda.pendiente() == null || request.cantidad().compareTo(demanda.pendiente()) > 0) {
             throw new ConflictException("La cantidad supera la necesidad pendiente verificable de la orden.");
         }
-        var visible = materiales.calcular(demanda, actor.areas()).opciones().stream()
-                .filter(o -> o.almacenId().equals(request.almacenId()) && (lote == null || o.loteId().equals(request.loteId())))
-                .map(MaterialesOrdenService.Opcion::disponible).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var visible = materiales.saldos(demanda, actor.areas()).disponible(request.almacenId(), request.loteId());
         if (request.cantidad().compareTo(visible) > 0) {
             throw new ConflictException("La reserva supera el saldo disponible en las ubicaciones autorizadas.");
         }
@@ -149,8 +147,16 @@ public class ReservaMaterialService {
         return liberar(bloquearVisible(id), motivo);
     }
 
-    private ReservaMaterial bloquearVisible(UUID id) {
+    private PermisosService.Actor autorizarEscritura() {
         var actor = permisos.actorActualParaEscritura();
+        if (!actor.roles().contains("INVENTARIO") && !actor.roles().contains("SUPERVISION_PRODUCCION")) {
+            throw new ForbiddenOperationException("La cuenta no tiene permiso para gestionar reservas.");
+        }
+        return actor;
+    }
+
+    private ReservaMaterial bloquearVisible(UUID id) {
+        var actor = autorizarEscritura();
         var reserva = entidades.bloquear(ReservaMaterial.class, id);
         var filtro = ReservaMaterialRepository.visibles(actor.areas());
         if (!repository.exists(filtro.and((r, q, b) -> b.equal(r.get("id"), id)))) {
