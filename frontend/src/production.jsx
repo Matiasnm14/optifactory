@@ -1,16 +1,20 @@
-import { OrderMaterials } from './orderMaterials.jsx';
 import { useState } from 'react';
 import { resources, useRequest, withOrderProgress } from './api.js';
-import { amount, byId, completedOrder, formatNumber, formatPercent, formatPlannedQuantity, orderMetrics, showDate, totalsByUnit } from './metrics.js';
+import { amount, byId, completedOrder, formatNumber, formatPercent, formatPlannedQuantity, orderMetrics, totalsByUnit } from './metrics.js';
 import { NewOrder } from './order-create.jsx';
+import { OrderDetail } from './order-detail.jsx';
 import { productionResources } from './summary.jsx';
-import { Badge, Dialog, Empty, Heading, Icon, PageCount, Panel, Progress, Query, Stats, Table } from './ui.jsx';
+import { Badge, Empty, Heading, Icon, PageCount, Panel, Progress, Query, Stats, Table } from './ui.jsx';
 
 const loadProduction = async signal => withOrderProgress(await resources(['ordenes-produccion'],
   ['lineas', 'areas', ...productionResources.filter(key => key !== 'ordenes-produccion')], signal),
   signal, order => order.estado !== 'BORRADOR');
 
-export function Production({ id, session, navigate }) {
+export function Production({ id, session }) {
+  return id ? <OrderDetail key={id} id={id} session={session} /> : <ProductionList session={session} />;
+}
+
+function ProductionList({ session }) {
   const request = useRequest(loadProduction);
   const [create, setCreate] = useState(false);
   const [createdOrder, setCreatedOrder] = useState(null);
@@ -18,7 +22,6 @@ export function Production({ id, session, navigate }) {
   const orders = data ? orderMetrics(data).sort((a, b) => (a.codigo ?? '').localeCompare(b.codigo ?? '', 'es', { numeric: true })) : [];
   const totals = totalsByUnit(orders);
   const lines = byId(data?.lineas);
-  const detail = orders.find(order => order.id === id);
   return <>
     <Heading title="Órdenes de producción" description="Cantidades programadas y avance aceptado por orden."
       action={session?.roles.includes('SUPERVISION_PRODUCCION') && data &&
@@ -66,20 +69,5 @@ export function Production({ id, session, navigate }) {
       setCreatedOrder(order);
       request.refresh();
     }} />}
-    {id && <Dialog title={detail?.codigo || 'Detalle de orden'} close={() => navigate('produccion')}>
-      <Query request={request}>{() => detail ? <>
-        <Badge state={detail.estado} />
-        <dl className="facts">
-          <div><dt>Producto</dt><dd>{detail.product?.nombre || 'Sin producto asociado'}</dd></div>
-          <div><dt>Línea</dt><dd>{detail.lineaNombre || lines.get(detail.lineaId)?.nombre || 'Sin línea asignada'}</dd></div>
-          <div><dt>Meta</dt><dd>{formatPlannedQuantity(detail.cantidadObjetivoExacta ?? detail.cantidadObjetivo)} {detail.product?.unidad}</dd></div>
-          <div><dt>Producción aceptada</dt><dd>{formatNumber(detail.accepted)} {detail.product?.unidad}</dd></div>
-          <div><dt>Fecha objetivo</dt><dd>{detail.fechaObjetivo || 'Sin fecha'}</dd></div>
-          <div><dt>Creada</dt><dd>{showDate(detail.creadoEn)}</dd></div>
-        </dl><Progress value={detail.progress} label={detail.codigo || 'Orden'} />
-        {session?.roles.includes('SUPERVISION_PRODUCCION') && <OrderMaterials key={id} orderId={id} state={detail.estado} />}
-        <p className="decision"><a className="button" href={`/ordenes-produccion/${detail.id}`}>Gestionar orden</a></p>
-      </> : <Empty>Esta orden no está disponible en tus áreas.</Empty>}</Query>
-    </Dialog>}
   </>;
 }

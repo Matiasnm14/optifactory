@@ -68,7 +68,10 @@ export function Notice({ error, retry, children, tone = 'red' }) {
   </div>;
 }
 
-export function Query({ request, children }) {
+export function Query({ request, forbiddenMessage, children }) {
+  if (request.error?.status === 403 && forbiddenMessage) {
+    return <p className="empty" role="status">{forbiddenMessage}</p>;
+  }
   if (request.error) return <Notice error={request.error} retry={request.refresh} />;
   if (!request.data) return <p className="empty" role="status">Cargando datos…</p>;
   return children(request.data);

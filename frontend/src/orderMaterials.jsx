@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react';
 import { api, collection, post, useRequest } from './api.js';
-import { completedOrder, formatNumber, lotLabel, showDate } from './metrics.js';
+import { completedOrder, formatPlannedQuantity, lotLabel, showDate } from './metrics.js';
 import { Query, Select, Table } from './ui.jsx';
 
-const quantity = value => value == null ? 'Sin verificar' : formatNumber(value);
+const quantity = value => value == null ? 'Sin verificar' : formatPlannedQuantity(value);
 const capacity = material => Math.max(0, material.requerida - material.reservada);
 const closed = reservation => ['LIBERADA', 'CANCELADA', 'CONSUMIDA'].includes(reservation.estado?.trim().toUpperCase());
 
@@ -134,7 +134,7 @@ export function NeedsTable({ rows, selected, open, pending, select, reservations
       </tr>} />;
 }
 
-export function OrderMaterials({ orderId, state }) {
+export function OrderMaterials({ orderId, state, onReservationsChanged }) {
   const [selectedId, setSelectedId] = useState(null);
   const select = material => setSelectedId(material?.articuloId ?? null);
   const [message, setMessage] = useState('');
@@ -154,7 +154,7 @@ export function OrderMaterials({ orderId, state }) {
     <Query request={request}>{({ rows, reservations }) => <><NeedsTable rows={rows} selected={selected} open={open}
         reservations={reservations} pending={request.pending} select={item => { select(item); setMessage(''); }} />
       {open && !request.pending && selected?.pendiente > 0 && capacity(selected) > 0 && selected.opciones.length > 0 && <Reserve key={selected.articuloId} orderId={orderId} material={selected}
-        saved={() => { select(null); setMessage('Reserva registrada.'); request.refresh(); }} />}
+        saved={() => { select(null); setMessage('Reserva registrada.'); request.refresh(); onReservationsChanged?.(); }} />}
       <h4>Reservas de la orden</h4>
       <Table caption="Reservas de la orden" rows={reservations} empty="Esta orden aún no tiene reservas."
         headers={['Material', 'Almacén y lote', 'Cantidad', 'Estado', 'Acciones']}
@@ -172,6 +172,7 @@ export function OrderMaterials({ orderId, state }) {
               select(replace ? material : null);
               setMessage(replace ? 'Reserva liberada. Revisa las opciones vigentes para el reemplazo.' : 'Reserva liberada.');
               request.refresh();
+              onReservationsChanged?.();
             }} /></td>
           </tr>;
         }} />

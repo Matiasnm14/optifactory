@@ -15,8 +15,10 @@ import edu.upb.optifacotry.repository.dto.response.ConflictosProgramacionRespons
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.HistorialOrdenEventoResponseDto;
 import edu.upb.optifacotry.repository.dto.response.LineasCompatiblesResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RecursosOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.ReporteAvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto;
 import edu.upb.optifacotry.service.ConflictosProgramacionService;
@@ -26,6 +28,7 @@ import edu.upb.optifacotry.service.EventoOrdenService;
 import edu.upb.optifacotry.service.FinalizacionOrdenService;
 import edu.upb.optifacotry.service.OrdenProduccionService;
 import edu.upb.optifacotry.service.ProgramacionOrdenService;
+import edu.upb.optifacotry.service.RecursosOrdenService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -69,11 +72,12 @@ public class OrdenProduccionController {
     private final EventoOrdenService eventos;
     private final EjecucionOrdenService ejecucion;
     private final FinalizacionOrdenService finalizacion;
+    private final RecursosOrdenService recursos;
 
     public OrdenProduccionController(OrdenProduccionService service, DisponibilidadProgramacionService disponibilidad,
                                      ConflictosProgramacionService conflictos, ProgramacionOrdenService programacion,
                                      EventoOrdenService eventos, EjecucionOrdenService ejecucion,
-                                     FinalizacionOrdenService finalizacion) {
+                                     FinalizacionOrdenService finalizacion, RecursosOrdenService recursos) {
         this.service = service;
         this.disponibilidad = disponibilidad;
         this.conflictos = conflictos;
@@ -81,6 +85,7 @@ public class OrdenProduccionController {
         this.eventos = eventos;
         this.ejecucion = ejecucion;
         this.finalizacion = finalizacion;
+        this.recursos = recursos;
     }
 
     @GetMapping
@@ -92,6 +97,30 @@ public class OrdenProduccionController {
     @GetMapping("/{id}")
     public OrdenProduccionResponseDto findById(@PathVariable UUID id) {
         return service.findById(id);
+    }
+
+    @GetMapping("/{id}/historial")
+    public PagedModel<HistorialOrdenEventoResponseDto> historialCompleto(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(eventos.historialCompleto(id, pageable));
+    }
+
+    @GetMapping("/{id}/asignaciones")
+    public PagedModel<RecursosOrdenResponseDto.Asignacion> asignaciones(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(recursos.asignaciones(id, pageable));
+    }
+
+    @GetMapping("/{id}/reservas")
+    public PagedModel<RecursosOrdenResponseDto.Reserva> reservas(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(recursos.reservas(id, pageable));
+    }
+
+    @GetMapping("/{id}/paradas")
+    public PagedModel<RecursosOrdenResponseDto.Parada> paradas(@PathVariable UUID id,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return new PagedModel<>(recursos.paradas(id, pageable));
     }
 
     @GetMapping("/{id}/lineas-compatibles")

@@ -4,9 +4,11 @@ import edu.upb.optifacotry.repository.dto.request.EventoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.response.EventoOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.FechasEjecucionOrdenResponseDto.Pausa;
+import edu.upb.optifacotry.repository.dto.response.HistorialOrdenEventoResponseDto;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
+import edu.upb.optifacotry.repository.repos.HistorialOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
@@ -25,34 +27,38 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class EventoOrdenService {
+    private static final List<String> EVENTOS_HISTORIAL = Stream.of(ProgramacionOrdenService.TIPOS_EVENTO,
+            EjecucionOrdenService.TIPOS_EVENTO, List.of(FinalizacionOrdenService.FINALIZAR)).flatMap(List::stream).toList();
 
     private final EventoOrdenRepository repository;
     private final OrdenProduccionRepository ordenes;
     private final PermisosService permisos;
     private final EntidadesJpa entidades;
+    private final HistorialOrdenRepository historialOrden;
 
     public EventoOrdenService(EventoOrdenRepository repository, OrdenProduccionRepository ordenes,
-                              PermisosService permisos, EntidadesJpa entidades) {
+                              PermisosService permisos, EntidadesJpa entidades, HistorialOrdenRepository historialOrden) {
         this.repository = repository;
         this.ordenes = ordenes;
         this.permisos = permisos;
         this.entidades = entidades;
+        this.historialOrden = historialOrden;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public Page<EventoOrdenResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                EventoOrdenRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+        return repository.findAll(filtroEventoVisible(), pageable).map(this::toResponse);
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public EventoOrdenResponseDto findById(UUID id) {
-        var filtro = EventoOrdenRepository.visibles(permisos.actorActual().areas());
+        var filtro = filtroEventoVisible();
         return repository.findOne(filtro.and((raiz, consulta, criterios) -> criterios.equal(raiz.get("id"), id)))
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException(id));
@@ -70,6 +76,17 @@ public class EventoOrdenService {
     public Page<EventoOrdenResponseDto> historialEjecucion(UUID ordenId, Pageable pageable) {
         return historial(ordenId, EjecucionOrdenService.TIPOS_EVENTO, pageable,
                 Sort.by(Sort.Order.desc("ocurridoEn").nullsLast(), Sort.Order.desc("id")));
+    }
+
+    @PreAuthorize("@permisosService.tieneAlgunRol('OPERACION', 'SUPERVISION_PRODUCCION')")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<HistorialOrdenEventoResponseDto> historialCompleto(UUID ordenId, Pageable solicitud) {
+        var orden = ordenes.findOne(filtroOrdenVisible(ordenId))
+                .orElseThrow(() -> new ResourceNotFoundException(ordenId));
+        boolean supervisor = puedeConsultarJustificaciones(permisos.actorActual());
+        var pagina = PageRequest.of(solicitud.getPageNumber(), Math.min(solicitud.getPageSize(), 100));
+        return historialOrden.consultar(ordenId, entidades.id(orden.getArea()), ProgramacionOrdenService.TIPOS_EVENTO,
+                EVENTOS_HISTORIAL, FinalizacionOrdenService.JUSTIFICAR, supervisor, pagina);
     }
 
     private Page<EventoOrdenResponseDto> historial(UUID ordenId, List<String> tipos, Pageable pageable, Sort orden) {
@@ -105,6 +122,22 @@ public class EventoOrdenService {
         if (!ordenes.exists(filtroOrdenVisible(ordenId))) {
             throw new ResourceNotFoundException(ordenId);
         }
+    }
+
+    private Specification<EventoOrden> filtroEventoVisible() {
+        var actor = permisos.actorActual();
+        var filtro = EventoOrdenRepository.visibles(actor.areas());
+        if (puedeConsultarJustificaciones(actor)) {
+            return filtro;
+        }
+        return filtro.and((raiz, consulta, criterios) -> {
+            var tipo = raiz.get("tipo");
+            return criterios.or(tipo.isNull(), criterios.notEqual(tipo, FinalizacionOrdenService.JUSTIFICAR));
+        });
+    }
+
+    private static boolean puedeConsultarJustificaciones(PermisosService.Actor actor) {
+        return actor.roles().contains("SUPERVISION_PRODUCCION");
     }
 
     private Specification<OrdenProduccion> filtroOrdenVisible(UUID ordenId) {

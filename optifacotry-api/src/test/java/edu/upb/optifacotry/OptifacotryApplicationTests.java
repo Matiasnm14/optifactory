@@ -57,6 +57,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.nullValue;
@@ -5395,6 +5396,296 @@ class OptifacotryApplicationTests {
 	private ResultActions justificarResultado(String orden, String cuerpo, RequestPostProcessor actor) throws Exception {
 		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/revision-final/justificacion", orden)
 				.with(actor).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+	}
+
+	@Test
+	void recursosOrdenPaginanSoloLosVinculosDirectosYConservanLaLineaRegistrada() throws Exception {
+		UUID linea = UUID.fromString(altaLineaPersonal("Línea registrada de recursos"));
+		UUID destino = UUID.fromString(altaLineaPersonal("Línea posterior de recursos"));
+		UUID orden = UUID.fromString(guardarOrdenConLinea(linea.toString(), "PROGRAMADA"));
+		UUID otraOrden = UUID.fromString(guardarOrdenConLinea(linea.toString(), "PROGRAMADA"));
+		UUID tarea = UUID.randomUUID(), otraTarea = UUID.randomUUID();
+		UUID persona = UUID.fromString(altaPersona("CI-RECURSOS-ORDEN", "Ana Recursos", true));
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO operaciones_orden (id, orden_id, secuencia) VALUES (?, ?, 1), (?, ?, 1)",
+				tarea, orden, otraTarea, otraOrden);
+		jdbc.update("""
+				INSERT INTO asignaciones_personal (id, linea_id, persona_id, operacion_orden_id, inicio, fin)
+				VALUES (?, ?, ?, ?, '2026-12-14 10:00Z', '2026-12-14 11:00Z'),
+				       (?, ?, ?, ?, '2026-12-14 12:00Z', '2026-12-14 13:00Z'),
+				       (?, ?, ?, ?, '2026-12-14 14:00Z', '2026-12-14 15:00Z'),
+				       (?, ?, ?, NULL, '2026-12-14 16:00Z', '2026-12-14 17:00Z')
+				""", UUID.randomUUID(), linea, persona, tarea, UUID.randomUUID(), linea, persona, tarea,
+				UUID.randomUUID(), linea, persona, otraTarea, UUID.randomUUID(), linea, persona);
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad) VALUES (?, 'Insumo de la orden', 'kg')", articulo);
+		jdbc.update("INSERT INTO almacenes (id, nombre) VALUES (?, 'Almacén de la orden')", almacen);
+		UUID reservaActiva = UUID.randomUUID(), reservaConsumida = UUID.randomUUID();
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, almacen_id, cantidad, estado)
+				VALUES (?, ?, ?, ?, 2.5, 'ACTIVA'), (?, ?, ?, ?, 1, 'CONSUMIDA'), (?, ?, ?, ?, 99, 'ACTIVA')
+				""", reservaActiva, orden, articulo, almacen, reservaConsumida, orden, articulo, almacen,
+				UUID.randomUUID(), otraOrden, articulo, almacen);
+		jdbc.update("""
+				INSERT INTO paradas (id, orden_id, linea_id, inicio, fin, descripcion) VALUES
+				(?, ?, ?, '2026-12-14 10:00Z', '2026-12-14 10:08Z', 'Parada cerrada'),
+				(?, ?, ?, '2026-12-14 11:00Z', NULL, 'Parada en curso'),
+				(?, ?, ?, '2026-12-14 12:00Z', NULL, 'Parada de otra orden'),
+				(?, NULL, ?, '2026-12-14 13:00Z', NULL, 'Parada de línea no vinculada')
+				""", UUID.randomUUID(), orden, linea, UUID.randomUUID(), orden, linea, UUID.randomUUID(), otraOrden,
+				linea, UUID.randomUUID(), linea);
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = ? WHERE id = ?", destino, orden);
+		var supervisor = usuarioDeArea("supervisor-recursos-orden", areaPruebas, "SUPERVISION_PRODUCCION");
+		String ruta = "/api/v1/ordenes-produccion/{id}/";
+		for (String recurso : List.of("asignaciones", "reservas", "paradas")) {
+			mvc.perform(get(ruta + recurso, orden).with(supervisor).param("page", "1").param("size", "1"))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+					.andExpect(jsonPath("$.page.totalPages").value(2)).andExpect(jsonPath("$.content.length()").value(1));
+		}
+		mvc.perform(get(ruta + "asignaciones", orden).with(supervisor).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].persona").value("Ana Recursos"))
+				.andExpect(jsonPath("$.content[0].linea").value("Línea registrada de recursos"))
+				.andExpect(jsonPath("$.content[0].inicio").value("2026-12-14T12:00:00Z"));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("size", "1").param("sort", "campoInterno"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(reservaActiva.toString()))
+				.andExpect(jsonPath("$.content[0].cantidad").value(2.5)).andExpect(jsonPath("$.content[0].unidad").value("kg"));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("page", "1").param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(reservaConsumida.toString()));
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor).param("page", "2147483647").param("size", "1000"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.size").value(100))
+				.andExpect(jsonPath("$.page.totalElements").value(2)).andExpect(jsonPath("$.content").isEmpty());
+		mvc.perform(get(ruta + "paradas", orden).with(supervisor).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].descripcion").value("Parada en curso"))
+				.andExpect(jsonPath("$.content[0].activa").value(true));
+		mvc.perform(get(ruta + "paradas", orden).with(supervisor).param("page", "1").param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[0].duracionSegundos").value(480))
+				.andExpect(jsonPath("$.content[0].linea").value("Línea registrada de recursos"));
+	}
+
+	@Test
+	void recursosOrdenYReservasGeneralesMantienenSusLimitesPorAreaYRol() throws Exception {
+		String orden = guardarOrdenConLinea(altaLineaPersonal("Línea de permiso de recursos"), "PROGRAMADA");
+		String areaAjena = altaArea("Área ajena de recursos");
+		var supervisor = usuarioDeArea("supervisor-permiso-recursos", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-ajeno-recursos", areaAjena, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operacion-permiso-recursos", areaPruebas, "OPERACION");
+		UUID reservaAjena = UUID.randomUUID(), reservaVisible = UUID.randomUUID();
+		UUID loteAjeno = UUID.randomUUID(), articulo = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre) VALUES (?, 'Material de otro ámbito')", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?::uuid)", loteAjeno, articulo, areaAjena);
+		jdbc.update("INSERT INTO reservas_materiales (id, orden_id, articulo_id, lote_id, cantidad, estado) VALUES (?, ?::uuid, ?, ?, 5, 'ACTIVA')",
+				reservaAjena, orden, articulo, loteAjeno);
+		String ruta = "/api/v1/ordenes-produccion/{id}/";
+		for (String recurso : List.of("asignaciones", "reservas", "paradas")) {
+			mvc.perform(get(ruta + recurso, orden).with(ajeno)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + recurso, UUID.randomUUID()).with(supervisor)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + recurso, orden).with(supervisor)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.page.totalElements").value(0));
+		}
+		mvc.perform(get(ruta + "asignaciones", orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "reservas", orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "paradas", orden).with(operador)).andExpect(status().isOk());
+		jdbc.update("INSERT INTO reservas_materiales (id, orden_id, articulo_id, cantidad, estado) VALUES (?, ?::uuid, ?, 2, 'ACTIVA')",
+				reservaVisible, orden, articulo);
+		mvc.perform(get(ruta + "reservas", orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(reservaVisible.toString()));
+		mvc.perform(get("/api/v1/reservas-materiales").with(supervisor).param("ordenId", orden))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(1))
+				.andExpect(jsonPath("$.content[0].id").value(reservaVisible.toString()));
+		mvc.perform(get("/api/v1/reservas-materiales").with(ajeno).param("ordenId", orden))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get("/api/v1/reservas-materiales").with(operador).param("ordenId", orden))
+				.andExpect(status().isForbidden());
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", reservaVisible).with(supervisor)).andExpect(status().isOk());
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", reservaVisible).with(ajeno)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", reservaAjena).with(supervisor)).andExpect(status().isNotFound());
+		mvc.perform(get("/api/v1/reservas-materiales/{id}", reservaVisible).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(delete("/api/v1/reservas-materiales/{id}", reservaAjena).with(supervisor).with(csrf()))
+				.andExpect(status().isMethodNotAllowed());
+	}
+
+	@Test
+	void detalleSoloConsultaYConservaLaDiferenciaEntreCantidadesAusentesYCero() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID id = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", id);
+		var operario = usuarioDeArea("operario-detalle-cantidades", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-detalle-cantidades", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("externo-detalle-cantidades", altaArea("Área externa de detalle"), "SUPERVISION_PRODUCCION");
+		var personal = usuarioDeArea("personal-detalle-cantidades", areaPruebas, "PERSONAL");
+		String ruta = "/api/v1/ordenes-produccion/{id}";
+
+		mvc.perform(get(ruta + "/avance", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("SIN_REPORTES"))
+				.andExpect(jsonPath("$.cantidadObjetivo").value(100))
+				.andExpect(jsonPath("$.procesadas").value(nullValue()))
+				.andExpect(jsonPath("$.aceptadas").value(nullValue()))
+				.andExpect(jsonPath("$.rechazadas").value(nullValue()))
+				.andExpect(jsonPath("$.pendientes").value(nullValue()))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(nullValue()));
+		enviarReporteAvance(orden, datosReporteAvance(turnoParaCorreccion(), 0, 100, 100, 0, false).toString(),
+				user("operador")).andExpect(status().isCreated());
+
+		String instantanea = "SELECT to_jsonb(o)::text FROM ordenes_produccion o WHERE id = ?";
+		String antes = jdbc.queryForObject(instantanea, String.class, id);
+		for (String seccion : List.of("", "/avance", "/asignaciones", "/reservas", "/paradas", "/historial")) {
+			mvc.perform(get(ruta + seccion, orden).with(supervisor)).andExpect(status().isOk());
+			mvc.perform(get(ruta + seccion, orden).with(ajeno)).andExpect(status().isNotFound());
+			mvc.perform(get(ruta + seccion, orden).with(personal)).andExpect(status().isForbidden());
+		}
+		mvc.perform(get(ruta + "/avance", orden)).andExpect(status().isUnauthorized());
+		mvc.perform(get(ruta + "/avance", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("PARCIAL"))
+				.andExpect(jsonPath("$.rechazadas").value(0)).andExpect(jsonPath("$.pendientes").value(0))
+				.andExpect(jsonPath("$.aceptadasFaltantes").value(0));
+		mvc.perform(get(ruta + "/reservas", orden).with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "/asignaciones", orden).with(operario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta + "/paradas", orden).with(operario))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(ruta + "/historial", orden).with(operario)).andExpect(status().isOk());
+		assertThat(jdbc.queryForObject(instantanea, String.class, id)).isEqualTo(antes);
+	}
+
+	@Test
+	void eventosDeOrdenProtegenLasJustificacionesEnListadoDetalleEHistorial() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100 WHERE id = ?", ordenId);
+		var actor = user("operador");
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		enviarReporteAvance(orden, datosReporteAvance(turnoParaCorreccion(), 0, 100, 95, 5, true).toString(), actor)
+				.andExpect(status().isCreated());
+		var operario = usuarioDeArea("operario-eventos-justificacion", areaPruebas, "OPERACION");
+		var supervisor = usuarioDeArea("supervisor-eventos-justificacion", areaPruebas, "SUPERVISION_PRODUCCION");
+		var externo = usuarioDeArea("supervisor-externo-eventos-justificacion", altaArea("Área externa de eventos"),
+				"SUPERVISION_PRODUCCION");
+		String eventos = "/api/v1/eventos-orden";
+		var listadoInicial = deserializar(mvc.perform(get(eventos).with(operario).param("size", "1"))
+				.andExpect(status().isOk()));
+		int totalOperario = listadoInicial.path("page").path("totalElements").asInt();
+		String motivo = "Justificación reservada para el cierre";
+		justificarResultado(orden, "{\"revisionEsperada\":1,\"motivo\":\"%s\"}".formatted(motivo), supervisor)
+				.andExpect(status().isOk());
+		UUID justificacion = jdbc.queryForObject(
+				"SELECT id FROM eventos_orden WHERE orden_id = ? AND tipo = 'JUSTIFICAR_RESULTADO_FINAL'", UUID.class, ordenId);
+		UUID finalizacion = jdbc.queryForObject(
+				"SELECT id FROM eventos_orden WHERE orden_id = ? AND tipo = 'FINALIZAR'", UUID.class, ordenId);
+
+		mvc.perform(get(eventos).with(operario).param("size", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(totalOperario));
+		mvc.perform(get(eventos).with(operario).param("size", "2000"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.hasItem(finalizacion.toString())))
+				.andExpect(jsonPath("$.content[*].tipo", org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.hasItem("JUSTIFICAR_RESULTADO_FINAL"))));
+		mvc.perform(get(eventos).with(supervisor).param("size", "2000"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.hasItem(justificacion.toString())));
+		mvc.perform(get(eventos).with(externo))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0));
+		mvc.perform(get(eventos + "/{id}", finalizacion).with(operario)).andExpect(status().isOk());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(operario)).andExpect(status().isNotFound());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(supervisor))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.motivo").value(motivo));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/historial", orden).with(operario))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[*].tipo", org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.hasItem("JUSTIFICAR_RESULTADO_FINAL"))));
+
+		// El área de una orden histórica sigue identificando su ámbito aunque no tenga línea asociada.
+		jdbc.update("UPDATE ordenes_produccion SET linea_id = NULL WHERE id = ?", ordenId);
+		mvc.perform(get(eventos + "/{id}", justificacion).with(supervisor)).andExpect(status().isOk());
+		mvc.perform(get(eventos + "/{id}", justificacion).with(externo)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void historialCompletoOrdenaYPaginaLasFuentesConEmpatesYFechasAusentes() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 100, creado_en = '2026-12-14 09:40Z' WHERE id = ?", ordenId);
+		String turno = turnoParaCorreccion();
+		var actor = user("operador");
+		var parcial = deserializar(enviarReporteAvance(orden,
+				datosReporteAvance(turno, 0, 50, 50, 0, false).toString(), actor).andExpect(status().isCreated()));
+		UUID parcialId = UUID.fromString(parcial.path("id").asText());
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		var finalizado = deserializar(enviarReporteAvance(orden,
+				datosReporteAvance(turno, 1, 100, 95, 5, true).toString(), actor).andExpect(status().isCreated()));
+		String motivo = "Diferencia reservada a Supervisión";
+		justificarResultado(orden, "{\"revisionEsperada\":2,\"motivo\":\"%s\"}".formatted(motivo), actor)
+				.andExpect(status().isOk());
+		var correccion = datosCorreccion("REPORTE_GLOBAL", finalizado.path("id").asText());
+		correccion.putObject("cantidades").put("procesadas", 100).put("aceptadas", 96)
+				.put("rechazadas", 4).put("pendientes", 0);
+		altaComo("correcciones-produccion", correccion.toString(), actor);
+		jdbc.update("""
+				UPDATE eventos_orden SET ocurrido_en = CASE tipo WHEN 'FINALIZAR' THEN '2026-12-14 10:20Z'::timestamptz
+				    ELSE '2026-12-14 10:22Z'::timestamptz END
+				WHERE orden_id = ? AND tipo IN ('FINALIZAR', 'JUSTIFICAR_RESULTADO_FINAL')
+				""", ordenId);
+		jdbc.update("""
+				UPDATE reportes_avance_orden SET registrado_en = CASE WHEN resultado_final THEN '2026-12-14 10:21Z'::timestamptz
+				    ELSE '2026-12-14 10:15Z'::timestamptz END WHERE orden_id = ?
+				""", ordenId);
+		jdbc.update("UPDATE correcciones_produccion SET corregido_en = '2026-12-14 10:23Z' WHERE reporte_id = ?",
+				UUID.fromString(finalizado.path("id").asText()));
+
+		UUID responsable = usuarios.findTop2ByReferenciaAutenticacion("operador").getFirst().getId();
+		UUID linea = jdbc.queryForObject("SELECT linea_id FROM ordenes_produccion WHERE id = ?", UUID.class, ordenId);
+		UUID ajena = UUID.randomUUID();
+		String otraArea = altaArea("Área ajena del historial completo");
+		jdbc.update("INSERT INTO lineas (id, area_id, nombre, activo) VALUES (?, ?::uuid, 'Línea privada', true)", ajena, otraArea);
+		String programacion = """
+				{"anterior":{"lineaId":"%s"},"nuevo":{"lineaId":"%s","turnoId":"%s"},"interno":"No exponer"}
+				""".formatted(ajena, linea, turno);
+		jdbc.update("""
+				INSERT INTO eventos_orden (id, orden_id, tipo, ocurrido_en, responsable_id, motivo, detalle) VALUES
+				(?, ?, 'INICIAR', '2026-12-14 10:01Z', ?, NULL, NULL),
+				(?, ?, 'PAUSAR', '2026-12-14 10:15Z', ?, 'Parada breve', NULL),
+				('ffffffff-ffff-ffff-ffff-ffffffffffff', ?, 'REANUDAR', '2026-12-14 10:15Z', ?, NULL, NULL),
+				(?, ?, 'ORDEN_REPROGRAMADA', NULL, NULL, NULL, NULL),
+				(?, ?, 'PROGRAMACION_CONFIRMADA', '2026-12-14 10:00Z', ?, NULL, ?::jsonb)
+				""", UUID.randomUUID(), ordenId, responsable, parcialId, ordenId, responsable, ordenId, responsable,
+				UUID.randomUUID(), ordenId, UUID.randomUUID(), ordenId, responsable, programacion);
+
+		String ruta = "/api/v1/ordenes-produccion/{id}/historial";
+		mvc.perform(get(ruta, orden).with(actor).param("size", "3").param("sort", "ocurridoEn,asc"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(11))
+				.andExpect(jsonPath("$.content[*].tipo", contains("CORREGIR_RESULTADO", "JUSTIFICAR_RESULTADO_FINAL", "RESULTADO_FINAL")))
+				.andExpect(jsonPath("$.content[0].detalle.anterior.aceptadas").value(95))
+				.andExpect(jsonPath("$.content[0].detalle.nuevo.aceptadas").value(96))
+				.andExpect(jsonPath("$.content[1].motivo").value(motivo));
+		mvc.perform(get(ruta, orden).with(actor).param("size", "3").param("page", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[*].tipo", contains("FINALIZAR", "REANUDAR", "PAUSAR")))
+				.andExpect(jsonPath("$.content[2].responsableNombre").isNotEmpty())
+				.andExpect(jsonPath("$.content[2].id").value(parcialId.toString()));
+		mvc.perform(get(ruta, orden).with(actor).param("size", "3").param("page", "2"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[*].tipo", contains("REPORTE_PARCIAL", "INICIAR", "PROGRAMACION_CONFIRMADA")))
+				.andExpect(jsonPath("$.content[0].id").value(parcialId.toString()))
+				.andExpect(jsonPath("$.content[2].detalle.nuevo.linea").isNotEmpty())
+				.andExpect(jsonPath("$.content[2].detalle.anterior.linea").isEmpty())
+				.andExpect(jsonPath("$.content[2].detalle.interno").doesNotExist());
+		mvc.perform(get(ruta, orden).with(actor).param("size", "3").param("page", "3"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.content[*].tipo", contains("CREAR", "ORDEN_REPROGRAMADA")))
+				.andExpect(jsonPath("$.content[1].ocurridoEn").isEmpty());
+
+		var operador = usuarioDeArea("solo-operacion-historial-orden", areaPruebas, "OPERACION");
+		mvc.perform(get(ruta, orden).with(operador).param("size", "1000"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.size").value(100))
+				.andExpect(jsonPath("$.page.totalElements").value(9)).andExpect(jsonPath("$.content.length()").value(9))
+				.andExpect(jsonPath("$.content[0].tipo").value("RESULTADO_FINAL"));
+		mvc.perform(get(ruta, orden).with(operador).param("page", "2147483647"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(9)).andExpect(jsonPath("$.content").isEmpty());
+		var externo = usuarioDeArea("supervisor-ajeno-historial-orden", otraArea, "SUPERVISION_PRODUCCION");
+		var inventario = usuarioDeArea("inventario-historial-orden", areaPruebas, "INVENTARIO");
+		mvc.perform(get(ruta, orden).with(externo)).andExpect(status().isNotFound());
+		mvc.perform(get(ruta, orden).with(inventario)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta, UUID.randomUUID()).with(operador)).andExpect(status().isNotFound());
+		String vacia = guardarOrdenConLinea(linea.toString(), "BORRADOR");
+		jdbc.update("UPDATE ordenes_produccion SET creado_en = NULL, creado_por = NULL WHERE id = ?::uuid", vacia);
+		mvc.perform(get(ruta, vacia).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.page.totalElements").value(0)).andExpect(jsonPath("$.content").isEmpty());
 	}
 
 	private ResultActions moverEjecucion(String orden, String accion, RequestPostProcessor actor) throws Exception {
