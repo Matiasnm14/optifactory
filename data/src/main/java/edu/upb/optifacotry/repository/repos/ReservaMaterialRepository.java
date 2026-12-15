@@ -16,6 +16,13 @@ public interface ReservaMaterialRepository extends JpaRepository<ReservaMaterial
 
     java.util.List<ReservaMaterial> findByOrden_IdAndEstadoIgnoreCaseOrderByIdAsc(UUID ordenId, String estado);
 
+    static Specification<ReservaMaterial> pendientesDeOrden(UUID ordenId, Set<String> estadosCerrados) {
+        return (raiz, consulta, criterios) -> criterios.and(
+                criterios.equal(raiz.get("orden").get("id"), ordenId),
+                criterios.upper(criterios.trim(criterios.coalesce(raiz.<String>get("estado"), "")))
+                        .in(estadosCerrados).not());
+    }
+
     static Specification<ReservaMaterial> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

@@ -29,6 +29,12 @@ Las tres rutas requieren Supervisión de Producción en el área de la orden. El
 - `GET /api/v1/ordenes-produccion/{id}/revision-final` devuelve el evento de finalización cuando existe, el acumulado oficial con su unidad y la justificación vigente. La diferencia es `aceptadas − cantidadObjetivo` cuando el resultado está confirmado y el objetivo consta. Un resultado pendiente o un objetivo desconocido se distinguen de una diferencia de cero.
 - `PUT /api/v1/ordenes-produccion/{id}/revision-final/justificacion` recibe `revisionEsperada`, `ultimaCorreccionIdEsperada`, `justificacionAnteriorId` y `motivo`. El ID de corrección y el de justificación previa se envían como `null` cuando no existen. Requiere una orden `FINALIZADA` con resultado confirmado y diferencia. Una corrección posterior invalida la justificación para la revisión vigente y conserva el evento anterior. Un reenvío del mismo motivo por el mismo supervisor para el resultado vigente devuelve la justificación existente. Guardar el motivo conserva el estado `FINALIZADA`.
 
+### Revisión de pendientes antes del cierre (#132)
+
+La revisión final incluye `controlCierre`. La lista `bloqueos` está vacía cuando la orden está `FINALIZADA`, el resultado está confirmado, no quedan unidades pendientes, el objetivo consta, cualquier diferencia está justificada y no quedan reservas vigentes. Refleja los datos al momento de la consulta. La transición de cierre de la #134 debe volver a aplicar estos controles bajo el bloqueo de la orden.
+
+La ficha muestra cuántas reservas vigentes puede consultar Supervisión en `reservasPendientesVisibles` y lleva a la gestión de materiales para resolverlas con la liberación existente. Las reservas liberadas, canceladas y consumidas están resueltas. Una reserva histórica sin estado requiere atención. Si una reserva de la orden pertenece a un lote fuera del alcance del supervisor, `RESERVAS_FUERA_DE_ALCANCE` impide el cierre y permite coordinar con quien tiene acceso. La respuesta omite el número y los datos de esas reservas. Al cancelar, el contrato permite dejar identificadas las reservas que deban revisarse o liberarse después.
+
 ## Casos para verificar
 
 | Caso | Resultado esperado |

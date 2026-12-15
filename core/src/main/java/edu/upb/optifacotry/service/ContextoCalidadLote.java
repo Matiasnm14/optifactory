@@ -22,7 +22,7 @@ import java.util.UUID;
 
 @Component
 class ContextoCalidadLote {
-    private static final Set<String> RESERVAS_CERRADAS = Set.of("LIBERADA", "CANCELADA", "CONSUMIDA");
+    static final Set<String> RESERVAS_CERRADAS = Set.of("LIBERADA", "CANCELADA", "CONSUMIDA");
 
     private final EntidadesJpa entidades;
     private final LoteRepository lotes;

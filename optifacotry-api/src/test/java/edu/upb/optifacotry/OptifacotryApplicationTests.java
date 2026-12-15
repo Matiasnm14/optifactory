@@ -5368,7 +5368,9 @@ class OptifacotryApplicationTests {
 		var revision = deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk())
 				.andExpect(jsonPath("$.estado").value("JUSTIFICADA"))
 				.andExpect(jsonPath("$.estadoOrden").value("FINALIZADA"))
+				.andExpect(jsonPath("$.controlCierre.bloqueos").isEmpty())
 				.andExpect(jsonPath("$.diferenciaAceptadas").value(-5))
+				.andExpect(jsonPath("$.diferenciaAceptadasExacta").value("-5"))
 				.andExpect(jsonPath("$.avance.rechazadas").value(5)));
 		assertThat(deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk()))).isEqualTo(revision);
 		justificarResultado(orden, motivo.replace("Cinco unidades descartadas", "Motivo distinto"), actor)
@@ -5380,6 +5382,7 @@ class OptifacotryApplicationTests {
 		var correccion = altaComo("correcciones-produccion", datos.toString(), actor);
 		mvc.perform(get("/api/v1/ordenes-produccion/{id}/revision-final", orden).with(actor))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("REQUIERE_JUSTIFICACION"))
+				.andExpect(jsonPath("$.controlCierre.bloqueos[0]").value("JUSTIFICACION_REQUERIDA"))
 				.andExpect(jsonPath("$.diferenciaAceptadas").value(-4))
 				.andExpect(jsonPath("$.justificacionVigente").isEmpty());
 		justificarResultado(orden, motivo, actor).andExpect(status().isConflict());
@@ -5396,6 +5399,70 @@ class OptifacotryApplicationTests {
 	private ResultActions justificarResultado(String orden, String cuerpo, RequestPostProcessor actor) throws Exception {
 		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/revision-final/justificacion", orden)
 				.with(actor).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+	}
+
+	@Test
+	void revisionDeCierreReflejaPendientesYLaLiberacionDeReservasDeLaOrden() throws Exception {
+		String orden = ordenParaCorreccion();
+		String otraOrden = ordenParaCorreccion();
+		UUID articulo = UUID.randomUUID(), vigente = UUID.randomUUID(), historica = UUID.randomUUID();
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 10 WHERE id = ?::uuid", orden);
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad) VALUES (?, 'Material revisión final', 'kg')", articulo);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, cantidad, estado) VALUES
+				(?, ?::uuid, ?, 5, 'ACTIVA'), (?, ?::uuid, ?, 1, NULL),
+				(?, ?::uuid, ?, 3, ' liberada '), (?, ?::uuid, ?, 1, 'CONSUMIDA'),
+				(?, ?::uuid, ?, 2, 'CANCELADA'), (?, ?::uuid, ?, 9, 'ACTIVA')
+				""", vigente, orden, articulo, historica, orden, articulo,
+				UUID.randomUUID(), orden, articulo, UUID.randomUUID(), orden, articulo,
+				UUID.randomUUID(), orden, articulo, UUID.randomUUID(), otraOrden, articulo);
+		var actor = user("operador");
+		String turno = turnoParaCorreccion();
+		String ruta = "/api/v1/ordenes-produccion/{id}/revision-final";
+		var parcial = datosReporteAvance(turno, 0, 12, 10, 0, false).put("pendientes", 2);
+		enviarReporteAvance(orden, parcial.toString(), actor).andExpect(status().isCreated());
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("ESTADO_NO_FINALIZADO",
+						"RESULTADO_NO_CONFIRMADO", "UNIDADES_PENDIENTES", "RESERVAS_PENDIENTES")));
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		enviarReporteAvance(orden, datosReporteAvance(turno, 1, 12, 10, 2, true).toString(), actor)
+				.andExpect(status().isCreated());
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(2))
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("RESERVAS_PENDIENTES")));
+		for (var reserva : List.of(vigente, historica)) {
+			mvc.perform(post("/api/v1/reservas-materiales/{id}/liberacion", reserva).with(actor).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"Devolución al cierre\"}"))
+					.andExpect(status().isOk());
+		}
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrden").value("FINALIZADA"))
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(0))
+				.andExpect(jsonPath("$.controlCierre.bloqueos").isEmpty());
+	}
+
+	@Test
+	void revisionDeCierreProtegeLaOrdenYLasReservasFueraDelArea() throws Exception {
+		String orden = ordenParaCorreccion();
+		String areaAjena = altaArea("Área ajena de revisión final");
+		var supervisor = usuarioDeArea("supervisor-revision-final", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-ajeno-revision-final", areaAjena, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-revision-final", areaPruebas, "OPERACION");
+		UUID articulo = UUID.randomUUID(), lote = UUID.randomUUID(), reserva = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre) VALUES (?, 'Material fuera de alcance')", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?::uuid)", lote, articulo, areaAjena);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, lote_id, cantidad, estado)
+				VALUES (?, ?::uuid, ?, ?, 5, 'ACTIVA')
+				""", reserva, orden, articulo, lote);
+		String ruta = "/api/v1/ordenes-produccion/{id}/revision-final";
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta, orden).with(ajeno)).andExpect(status().isNotFound());
+		var respuesta = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(0))
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("ESTADO_NO_FINALIZADO",
+						"RESULTADO_NO_CONFIRMADO", "RESERVAS_FUERA_DE_ALCANCE"))));
+		assertThat(respuesta.toString()).doesNotContain(reserva.toString(), lote.toString(), articulo.toString());
 	}
 
 	@Test

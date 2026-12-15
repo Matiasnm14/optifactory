@@ -4,12 +4,15 @@ import edu.upb.optifacotry.repository.dto.request.JustificarResultadoOrdenReques
 import edu.upb.optifacotry.repository.dto.response.AvanceOrdenResponseDto;
 import edu.upb.optifacotry.repository.dto.response.OrdenProduccionResponseDto;
 import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto;
+import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto.BloqueoCierre;
+import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto.ControlCierre;
 import edu.upb.optifacotry.repository.dto.response.RevisionFinalOrdenResponseDto.Estado;
 import edu.upb.optifacotry.repository.entity.EventoOrden;
 import edu.upb.optifacotry.repository.entity.OrdenProduccion;
 import edu.upb.optifacotry.repository.entity.Usuario;
 import edu.upb.optifacotry.repository.repos.EventoOrdenRepository;
 import edu.upb.optifacotry.repository.repos.OrdenProduccionRepository;
+import edu.upb.optifacotry.repository.repos.ReservaMaterialRepository;
 import edu.upb.optifacotry.service.exception.ConflictException;
 import edu.upb.optifacotry.service.exception.ForbiddenOperationException;
 import edu.upb.optifacotry.service.exception.InvalidRequestException;
@@ -24,6 +27,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -40,16 +45,19 @@ public class FinalizacionOrdenService {
     private final EntidadesJpa entidades;
     private final OrdenProduccionService consultas;
     private final EventoOrdenService historial;
+    private final ReservaMaterialRepository reservas;
 
     public FinalizacionOrdenService(OrdenProduccionRepository ordenes, EventoOrdenRepository eventos,
                                    PermisosService permisos, EntidadesJpa entidades,
-                                   OrdenProduccionService consultas, EventoOrdenService historial) {
+                                   OrdenProduccionService consultas, EventoOrdenService historial,
+                                   ReservaMaterialRepository reservas) {
         this.ordenes = ordenes;
         this.eventos = eventos;
         this.permisos = permisos;
         this.entidades = entidades;
         this.consultas = consultas;
         this.historial = historial;
+        this.reservas = reservas;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -130,9 +138,33 @@ public class FinalizacionOrdenService {
         var diferencia = diferencia(avance);
         var version = orden.getVersion();
         var producto = version == null ? null : version.getProducto();
+        var estado = estado(avance, diferencia, justificacion);
         return new RevisionFinalOrdenResponseDto(orden.getEstado(), finalizacion, avance,
-                producto == null ? null : producto.getUnidad(), diferencia, estado(avance, diferencia, justificacion),
-                justificacion == null ? null : historial.toResponse(justificacion));
+                producto == null ? null : producto.getUnidad(), diferencia, estado,
+                justificacion == null ? null : historial.toResponse(justificacion), controlCierre(orden, avance, estado));
+    }
+
+    private ControlCierre controlCierre(OrdenProduccion orden, AvanceOrdenResponseDto avance, Estado estado) {
+        var bloqueos = new ArrayList<BloqueoCierre>();
+        if (!FINALIZADA.equals(orden.getEstado())) bloqueos.add(BloqueoCierre.ESTADO_NO_FINALIZADO);
+        switch (estado) {
+            case PENDIENTE_RESULTADO -> bloqueos.add(BloqueoCierre.RESULTADO_NO_CONFIRMADO);
+            case OBJETIVO_NO_DISPONIBLE -> bloqueos.add(BloqueoCierre.OBJETIVO_NO_DISPONIBLE);
+            case REQUIERE_JUSTIFICACION -> bloqueos.add(BloqueoCierre.JUSTIFICACION_REQUERIDA);
+            case SIN_DIFERENCIA, JUSTIFICADA -> { }
+        }
+        if (avance.pendientes() != null && avance.pendientes().signum() > 0) {
+            bloqueos.add(BloqueoCierre.UNIDADES_PENDIENTES);
+        }
+        var pendientes = ReservaMaterialRepository.pendientesDeOrden(orden.getId(), ContextoCalidadLote.RESERVAS_CERRADAS);
+        var alcance = ReservaMaterialRepository.visibles(permisos.actorActual().areas());
+        long visibles = reservas.count(pendientes.and(alcance));
+        if (visibles > 0) bloqueos.add(BloqueoCierre.RESERVAS_PENDIENTES);
+        if (reservas.exists(pendientes.and((raiz, consulta, criterios) ->
+                criterios.not(alcance.toPredicate(raiz, consulta, criterios))))) {
+            bloqueos.add(BloqueoCierre.RESERVAS_FUERA_DE_ALCANCE);
+        }
+        return new ControlCierre(visibles, List.copyOf(bloqueos));
     }
 
     private EventoOrden justificacionVigente(UUID ordenId, AvanceOrdenResponseDto avance) {

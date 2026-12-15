@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useRequest } from './api.js';
 import { stateLabel } from './metrics.js';
 import {
@@ -6,6 +6,7 @@ import {
 } from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
+import { OrderClosingReview } from './order-closing-review.jsx';
 import { OrderMaterials } from './orderMaterials.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
@@ -83,6 +84,7 @@ function AuthorizedOrderDetail({ order, canManageMaterials }) {
   const progress = useRequest(useCallback(signal => loadOrderProgress(id, signal), [id]));
   const zone = useRequest(loadOrderTimeZone);
   const [reservationsVersion, setReservationsVersion] = useState(0);
+  const materials = useRef(null);
   const timeZone = zone.data?.zonaHoraria ?? 'UTC';
   const unit = catalogs.data?.product?.unidad;
   return <>
@@ -91,11 +93,15 @@ function AuthorizedOrderDetail({ order, canManageMaterials }) {
       <Schedule order={order} shift={shift} zone={zone} timeZone={timeZone} />
       <ProductionResult order={order} progressRequest={progress} unit={unit} />
     </div>
+    {canManageMaterials && order.estado === 'FINALIZADA' && <OrderClosingReview key={reservationsVersion} orderId={id}
+      onReviewReservations={() => materials.current?.focus()} />}
     <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
-    {canManageMaterials && <Panel title="Gestión de materiales y reservas">
-      <OrderMaterials orderId={id} state={order.estado}
-        onReservationsChanged={() => setReservationsVersion(version => version + 1)} />
-    </Panel>}
+    {canManageMaterials && <div ref={materials} tabIndex={-1}>
+      <Panel title="Gestión de materiales y reservas">
+        <OrderMaterials orderId={id} state={order.estado}
+          onReservationsChanged={() => setReservationsVersion(version => version + 1)} />
+      </Panel>
+    </div>}
     <OrderHistory orderId={id} timeZone={timeZone} unit={unit} />
   </>;
 }
