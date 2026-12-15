@@ -101,12 +101,15 @@ export function Dialog({ title, close, children, busy = false }) {
   </dialog>;
 }
 
-export function FormDialog({ title, close, onSave, onSaved, children, submitLabel = 'Guardar' }) {
+export function FormDialog({ title, close, onSave, onSaved, children, submitLabel = 'Guardar', submitDisabled = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const submitting = useRef(false);
   async function submit(event) {
     event.preventDefault();
+    if (submitting.current || submitDisabled) return;
     const form = new FormData(event.currentTarget);
+    submitting.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -115,6 +118,7 @@ export function FormDialog({ title, close, onSave, onSaved, children, submitLabe
     } catch (problem) {
       setError(problem);
       setBusy(false);
+      submitting.current = false;
     }
   }
   return <Dialog title={title} close={close} busy={busy}>
@@ -122,7 +126,7 @@ export function FormDialog({ title, close, onSave, onSaved, children, submitLabe
       {error && <Notice error={error} />}
       <fieldset disabled={busy}>{children}</fieldset>
       <div className="form-actions"><button type="button" disabled={busy} onClick={close}>Cancelar</button>
-        <button className="primary" disabled={busy}>{busy ? 'Guardando…' : submitLabel}</button></div>
+        <button className="primary" disabled={busy || submitDisabled}>{busy ? 'Guardando…' : submitLabel}</button></div>
     </form>
   </Dialog>;
 }

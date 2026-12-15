@@ -1,5 +1,7 @@
 package edu.upb.optifacotry.repository.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,4 +27,8 @@ public record OrdenProduccionResponseDto(
     String productoNombre,
     String lineaNombre
 ) {
+    @JsonProperty("cantidadObjetivoExacta")
+    public String cantidadObjetivoExacta() {
+        return cantidadObjetivo == null ? null : cantidadObjetivo.toPlainString();
+    }
 }
