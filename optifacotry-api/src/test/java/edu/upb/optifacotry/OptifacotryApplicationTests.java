@@ -39,6 +39,7 @@ import tools.jackson.databind.node.ObjectNode;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -4158,6 +4159,34 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.page.totalElements").value(1))
 				.andExpect(jsonPath("$.content[0].id").value(id));
 		mvc.perform(get(ruta).with(supervisorAjeno)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void altaDesdeElFormularioConservaElDecimalExactoYRespetaRolYArea() throws Exception {
+		String area = altaArea("Área de alta desde React");
+		String otraArea = altaArea("Área ajena al alta desde React");
+		var supervisor = usuarioDeArea("supervisor-alta-react", area, "SUPERVISION_PRODUCCION");
+		var operario = usuarioDeArea("operario-alta-react", area, "OPERACION");
+		var ajeno = usuarioDeArea("supervisor-ajeno-alta-react", otraArea, "SUPERVISION_PRODUCCION");
+		String cantidad = "0.0001234567890123456789";
+		String datos = """
+				{"areaId":"%s","versionId":"%s","cantidadObjetivo":"%s","fechaObjetivo":"2026-12-15"}
+				""".formatted(area, altaVersionParaOrden(true), cantidad);
+
+		enviarAlta("ordenes-produccion", datos, operario).andExpect(status().isForbidden());
+		enviarAlta("ordenes-produccion", datos, ajeno).andExpect(status().isForbidden());
+		var guardada = altaComo("ordenes-produccion", datos, supervisor);
+		UUID id = UUID.fromString(guardada.path("id").asText());
+		assertThat(jdbc.queryForObject("SELECT cantidad_objetivo FROM ordenes_produccion WHERE id = ?", BigDecimal.class, id))
+				.isEqualByComparingTo(cantidad);
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ordenes_produccion WHERE area_id = ?",
+				Long.class, UUID.fromString(area))).isEqualTo(1L);
+		mvc.perform(get("/ordenes-produccion/{id}", id).with(supervisor))
+				.andExpect(status().isOk()).andExpect(forwardedUrl("/ordenes-produccion/detalle.html"));
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}", id).with(supervisor))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.codigo").value(guardada.path("codigo").asText()))
+				.andExpect(jsonPath("$.estado").value("BORRADOR"));
 	}
 
 	@Test
