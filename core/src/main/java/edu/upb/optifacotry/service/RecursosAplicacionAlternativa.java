@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -80,7 +79,7 @@ class RecursosAplicacionAlternativa {
             requerida.stream().map(r -> r.articuloId()).distinct().sorted()
                     .forEach(id -> entidades.bloquear(Articulo.class, id));
         }
-        LocalDate ultimoDiaIncluido = fin.minusNanos(1).atZone(ZoneId.of(horario.zonaHoraria())).toLocalDate();
+        LocalDate ultimoDiaIncluido = horario.ultimoDiaIncluido(fin);
         var activas = reservas.findByOrden_IdAndEstadoIgnoreCaseOrderByIdAsc(orden.getId(), "ACTIVA");
         var resultado = new ArrayList<Material>();
         for (var material : requerida) {

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useRequest } from './api.js';
 import { stateLabel } from './metrics.js';
 import {
@@ -6,6 +6,7 @@ import {
 } from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
+import { OrderMaterials } from './orderMaterials.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
 const resultStatus = {
@@ -59,11 +60,12 @@ function Schedule({ order, timeZone, zone, shift }) {
 
 function ProductionResult({ order, progressRequest, unit }) {
   const progress = progressRequest.data;
+  const target = order.cantidadObjetivoExacta ?? progress?.cantidadObjetivo ?? order.cantidadObjetivo;
   return <Panel title="Resultados de producción" className="order-detail-panel"
     meta={progress && <Badge tone={progress.estado === 'CONFIRMADO' ? 'green' : progress.estado === 'PARCIAL' ? 'amber' : 'neutral'}>
       {resultStatus[progress.estado] ?? 'Sin datos'}
     </Badge>}>
-    <Facts entries={[[ 'Meta de unidades aceptadas', formatOrderQuantity(progress?.cantidadObjetivo ?? order.cantidadObjetivo, unit) ]]} />
+    <Facts entries={[[ 'Meta de unidades aceptadas', formatOrderQuantity(target, unit) ]]} />
     <Query request={progressRequest} forbiddenMessage="Sin acceso a esta sección.">{progress => <Facts entries={[
       ['Procesadas', formatOrderQuantity(progress.procesadas, unit)],
       ['Aceptadas', formatOrderQuantity(progress.aceptadas, unit)],
@@ -74,12 +76,13 @@ function ProductionResult({ order, progressRequest, unit }) {
   </Panel>;
 }
 
-function AuthorizedOrderDetail({ order }) {
+function AuthorizedOrderDetail({ order, canManageMaterials }) {
   const { id, versionId, areaId, turnoId } = order;
   const catalogs = useRequest(useCallback(signal => loadOrderCatalogs(versionId, areaId, signal), [versionId, areaId]));
   const shift = useRequest(useCallback(signal => loadOrderShift(turnoId, signal), [turnoId]));
   const progress = useRequest(useCallback(signal => loadOrderProgress(id, signal), [id]));
   const zone = useRequest(loadOrderTimeZone);
+  const [reservationsVersion, setReservationsVersion] = useState(0);
   const timeZone = zone.data?.zonaHoraria ?? 'UTC';
   const unit = catalogs.data?.product?.unidad;
   return <>
@@ -88,19 +91,25 @@ function AuthorizedOrderDetail({ order }) {
       <Schedule order={order} shift={shift} zone={zone} timeZone={timeZone} />
       <ProductionResult order={order} progressRequest={progress} unit={unit} />
     </div>
-    <OrderResources orderId={id} timeZone={timeZone} />
+    <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
+    {canManageMaterials && <Panel title="Gestión de materiales y reservas">
+      <OrderMaterials orderId={id} state={order.estado}
+        onReservationsChanged={() => setReservationsVersion(version => version + 1)} />
+    </Panel>}
     <OrderHistory orderId={id} timeZone={timeZone} unit={unit} />
   </>;
 }
 
-export function OrderDetail({ id }) {
+export function OrderDetail({ id, session }) {
   const load = useCallback(signal => loadOrder(id, signal), [id]);
   const request = useRequest(load);
-  const order = request.data?.order;
+  const order = request.data;
+  const identifier = order?.codigo || order?.id;
   return <>
-    <Heading title={order?.codigo ? `Orden ${order.codigo}` : 'Detalle de orden'} description="Datos, programación y resultados"
+    <Heading title={identifier ? `Orden ${identifier}` : 'Detalle de orden'} description="Datos, programación y resultados"
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
-      <Query request={request}>{order => <AuthorizedOrderDetail key={order.id} order={order} />}</Query>}
+      <Query request={request}>{order => <AuthorizedOrderDetail key={order.id} order={order}
+        canManageMaterials={session?.roles.includes('SUPERVISION_PRODUCCION')} />}</Query>}
   </>;
 }

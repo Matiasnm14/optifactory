@@ -59,12 +59,13 @@ public class SolicitudReposicionService {
     public SolicitudReposicionResponseDto create(SolicitudReposicionRequestDto request) {
         var actor = permisos.actorActual();
         SolicitudReposicion entidad = new SolicitudReposicion();
+        // Igual que en reservas, tomar la orden antes del artículo para evitar una espera circular.
+        var orden = request.ordenId() == null ? null : entidades.bloquear(OrdenProduccion.class, request.ordenId());
         var articulo = entidades.bloquear(Articulo.class, request.articuloId());
         if (!Boolean.TRUE.equals(articulo.getActivo())) {
             throw new InvalidRequestException("El artículo debe estar activo.");
         }
-        if (request.ordenId() != null) {
-            var orden = entidades.bloquear(OrdenProduccion.class, request.ordenId());
+        if (orden != null) {
             UUID area = entidades.id(orden.getArea());
             AmbitoAreas.verificar(actor.areas(), () -> AmbitoAreas.presentes(area));
             if (request.areaId() != null && !request.areaId().equals(area)) {

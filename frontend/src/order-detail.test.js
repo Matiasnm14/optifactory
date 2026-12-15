@@ -9,7 +9,7 @@ const id = '00000000-0000-0000-0000-000000000197';
 const orderUrl = `/api/v1/ordenes-produccion/${id}`;
 
 test('abre el detalle por UUID sin consultar el listado y conserva el desglose oficial', async t => {
-  const order = { id, versionId: 'v1', areaId: 'a1', turnoId: 't1', inicioProgramado: '2026-12-14T15:00:00Z' };
+  const order = { id, codigo: 'OP-000197', versionId: 'v1', areaId: 'a1', turnoId: 't1', inicioProgramado: '2026-12-14T15:00:00Z' };
   const progress = { estado: 'CONFIRMADO', cantidadObjetivo: 100, procesadas: 100, aceptadas: 95,
     rechazadas: 5, pendientes: 0, aceptadasFaltantes: 5 };
   const routes = new Map([
@@ -64,6 +64,12 @@ test('los datos faltantes no se convierten en cero', () => {
   const formatter = new Intl.DateTimeFormat('es-BO', { timeZone: 'UTC' });
   assert.equal(formatOrderDate(null, formatter), 'Sin fecha');
   assert.equal(formatOrderDate('fecha inválida', formatter), 'Sin fecha');
+});
+
+test('el detalle usa la precisión del listado para metas y avances pequeños', () => {
+  assert.equal(formatOrderQuantity(0.000123, 'kg'), '0,000123 kg');
+  assert.equal(formatOrderQuantity('1234567890123456.000000000000000000001', 'kg'),
+    '1.234.567.890.123.456,000000000000000000001 kg');
 });
 
 test('un catálogo no visible conserva el detalle y el estado del avance', async t => {

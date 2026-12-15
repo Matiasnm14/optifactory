@@ -1,7 +1,8 @@
 export const rutaListado = '/ordenes-produccion/';
 
 const filtros = ['identificador', 'estado', 'productoId', 'lineaId', 'prioridad', 'fechaObjetivoDesde', 'fechaObjetivoHasta'];
-const numero = new Intl.NumberFormat('es-BO', {maximumFractionDigits: 20});
+const numero = new Intl.NumberFormat('es-BO', {maximumSignificantDigits: 21});
+const numeroEntero = new Intl.NumberFormat('es-BO', {maximumFractionDigits: 0});
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function esUuid(valor) {
@@ -34,10 +35,20 @@ export function codigoDe(orden) {
   return orden.codigo || orden.id;
 }
 
+export function formatearCantidadObjetivo(valor) {
+  if (valor == null) return '—';
+  const decimal = typeof valor === 'string' && /^(-?)([0-9]+)(?:\.([0-9]+))?$/.exec(valor);
+  if (!decimal) return numero.format(valor);
+  const [, signo, entero, fraccion] = decimal;
+  const decimales = fraccion?.replace(/0+$/, '');
+  return signo + numeroEntero.format(BigInt(entero)) + (decimales ? ',' + decimales : '');
+}
+
 export function datosDe(orden) {
+  const cantidad = orden.cantidadObjetivoExacta ?? orden.cantidadObjetivo;
   return [
     ['Producto', orden.productoNombre || 'Sin producto'],
-    ['Cantidad objetivo', orden.cantidadObjetivo == null ? 'Sin cantidad' : numero.format(orden.cantidadObjetivo)],
+    ['Cantidad objetivo', cantidad == null ? 'Sin cantidad' : formatearCantidadObjetivo(cantidad)],
     ['Estado', etiqueta(orden.estado, 'Sin estado')],
     ['Prioridad', etiqueta(orden.prioridad, 'Sin prioridad')],
     ['Línea', orden.lineaNombre || (orden.lineaId ? 'Sin nombre disponible' : 'Sin asignar')],

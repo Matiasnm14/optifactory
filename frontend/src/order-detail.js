@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { formatNumber } from './metrics.js';
+import { formatPlannedQuantity } from './metrics.js';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -44,9 +44,11 @@ export function loadOrderProgress(id, signal) {
 }
 
 export function formatOrderQuantity(value, unit) {
+  const exactDecimal = typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value);
   if ((typeof value !== 'number' && typeof value !== 'string')
-      || (typeof value === 'string' && value.trim() === '') || !Number.isFinite(Number(value))) return 'Sin datos';
-  return unit ? `${formatNumber(value)} ${unit}` : formatNumber(value);
+      || (typeof value === 'string' && value.trim() === '') || (!exactDecimal && !Number.isFinite(Number(value)))) return 'Sin datos';
+  const quantity = formatPlannedQuantity(value);
+  return unit ? `${quantity} ${unit}` : quantity;
 }
 
 export function formatOrderDate(value, formatter) {

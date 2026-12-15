@@ -27,14 +27,17 @@ public class EventoReservaService {
         this.entidades = entidades;
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
-    public Page<EventoReservaResponseDto> findAll(Pageable pageable) {
-        return repository.findAll(
-                EventoReservaRepository.visibles(permisos.actorActual().areas()), pageable).map(this::toResponse);
+    public Page<EventoReservaResponseDto> findAll(UUID reservaId, Pageable pageable) {
+        var filtro = EventoReservaRepository.visibles(permisos.actorActual().areas());
+        if (reservaId != null) {
+            filtro = filtro.and((r, q, b) -> b.equal(r.get("reserva").get("id"), reservaId));
+        }
+        return repository.findAll(filtro, pageable).map(this::toResponse);
     }
 
-    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO')")
+    @PreAuthorize("@permisosService.tieneAlgunRol('INVENTARIO', 'SUPERVISION_PRODUCCION')")
     @Transactional(readOnly = true)
     public EventoReservaResponseDto findById(UUID id) {
         var filtro = EventoReservaRepository.visibles(permisos.actorActual().areas());
@@ -64,9 +67,13 @@ public class EventoReservaService {
             entidades.id(entity.getReserva()),
             entity.getAccion(),
             entity.getCantidad(),
+            entity.getCantidadNoFinita(),
             entity.getMotivo(),
             entidades.id(entity.getResponsable()),
-            entity.getOcurridoEn()
+            entity.getOcurridoEn(),
+            entidades.id(entity.getReserva().getOrden()),
+            entidades.id(entity.getReserva().getArticulo()),
+            entity.getResponsable() == null ? null : entity.getResponsable().getNombre()
         );
     }
 }

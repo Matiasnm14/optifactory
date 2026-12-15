@@ -1,3 +1,5 @@
+export { formatearCantidadObjetivo as formatPlannedQuantity } from '../../optifacotry-api/src/main/resources/static/ordenes-produccion/comun.js';
+
 export const labels = {
   OPERANDO: 'Operando', DISPONIBLE: 'Disponible', DETENIDA: 'Detenida', SIN_DATOS: 'Sin datos',
   EN_PRODUCCION: 'En producción', PAUSADA: 'En pausa', COMPLETADA: 'Completada',
@@ -48,16 +50,28 @@ export function orderMetrics(data) {
 }
 
 export function totalsByUnit(orders) {
-  return [...groupBy(orders.filter(order => amount(order.cantidadObjetivo) > 0)
+  return [...groupBy(orders.filter(order => order.cantidadObjetivoExacta != null
+    ? !order.cantidadObjetivoExacta.startsWith('-') && /[1-9]/.test(order.cantidadObjetivoExacta)
+    : amount(order.cantidadObjetivo) > 0)
     .map(order => ({ ...order, unit: order.product?.unidad ?? 'Sin unidad registrada' })), 'unit')]
     .sort(([a], [b]) => a.localeCompare(b, 'es'))
     .map(([unit, rows]) => {
-      const target = sum(rows, 'cantidadObjetivo');
+      const target = sumPlannedQuantities(rows);
       const measured = rows.filter(row => row.progress != null);
       const accepted = measured.length ? sum(measured, 'accepted') : null;
       return { unit, target, accepted, complete: measured.length === rows.length,
         progress: ratio(accepted, sum(measured, 'cantidadObjetivo')) };
     });
+}
+
+const plainNumber = new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 21 });
+
+function sumPlannedQuantities(rows) {
+  const parts = rows.map(row => (row.cantidadObjetivoExacta ?? plainNumber.format(row.cantidadObjetivo)).split('.'));
+  const scale = parts.reduce((max, [, fraction = '']) => Math.max(max, fraction.length), 0);
+  const sum = parts.reduce((total, [integer, fraction = '']) => total + BigInt(integer + fraction.padEnd(scale, '0')), 0n);
+  const digits = sum.toString().padStart(scale + 1, '0');
+  return scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits;
 }
 
 export function normalize(value) {

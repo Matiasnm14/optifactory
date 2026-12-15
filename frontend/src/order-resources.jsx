@@ -19,7 +19,7 @@ function durationLabel(seconds) {
     .filter(Boolean).join(' ');
 }
 
-export function OrderResources({ orderId, timeZone }) {
+export function OrderResources({ orderId, timeZone, reservationsVersion }) {
   const formatter = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   const date = value => formatOrderDate(value, formatter);
   const now = Date.now();
@@ -32,7 +32,7 @@ export function OrderResources({ orderId, timeZone }) {
         <td>{item.linea || 'Sin datos'}</td><td>{date(item.inicio)}</td><td>{date(item.fin)}</td>
         <td><Badge>{assignmentStatus(item, now)}</Badge></td>
       </>} />
-    <OrderPagedTable orderId={orderId} resource="reservas" title="Reservas de materiales"
+    <OrderPagedTable key={reservationsVersion} orderId={orderId} resource="reservas" title="Reservas de materiales"
       empty="No hay reservas vinculadas a esta orden."
       headers={['Material', 'Cantidad reservada', 'Almacén', 'Lote', 'Estado']} row={item => <>
         <td>{item.material || item.codigoMaterial || 'Sin datos'}</td>
