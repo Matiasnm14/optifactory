@@ -1,37 +1,18 @@
 import { useState } from 'react';
-import { post, resources, useRequest, withOrderProgress } from './api.js';
+import { resources, useRequest, withOrderProgress } from './api.js';
 import { amount, byId, completedOrder, formatNumber, formatPercent, orderMetrics, showDate, totalsByUnit } from './metrics.js';
+import { NewOrder } from './order-create.jsx';
 import { productionResources } from './summary.jsx';
-import { Badge, Dialog, Empty, FormDialog, Heading, Icon, PageCount, Panel, Progress, Query, Select, Stats, Table } from './ui.jsx';
+import { Badge, Dialog, Empty, Heading, Icon, PageCount, Panel, Progress, Query, Stats, Table } from './ui.jsx';
 
 const loadProduction = async signal => withOrderProgress(await resources(['ordenes-produccion'],
   ['lineas', 'areas', ...productionResources.filter(key => key !== 'ordenes-produccion')], signal),
   signal, order => order.estado !== 'BORRADOR');
 
-function NewOrder({ data, close, saved }) {
-  const versions = data['versiones-producto'] ?? [];
-  const products = byId(data.productos);
-  const areas = (data.areas ?? []).filter(area => area.activo !== false);
-  const activeVersions = versions.filter(version => products.get(version.productoId)?.activo !== false);
-  const versionOptions = activeVersions.map(version => [version.id,
-    `${products.get(version.productoId)?.nombre || products.get(version.productoId)?.codigo || 'Producto'} · v${version.version ?? '—'}`]);
-  return <FormDialog title="Nueva orden de producción" close={close} onSaved={saved} submitLabel="Crear orden"
-    onSave={form => post('ordenes-produccion', {
-      versionId: form.get('version'), areaId: form.get('area'),
-      cantidadObjetivo: Number(form.get('quantity')), fechaObjetivo: form.get('date'),
-    })}>
-    <Select name="version" label="Versión del producto" options={versionOptions} required />
-    <Select name="area" label="Área de producción" options={areas.map(area => [area.id, area.nombre])} required />
-    <label>Cantidad objetivo<input name="quantity" type="number" min="0.001" step="0.001" required /></label>
-    <label>Fecha objetivo<input name="date" type="date" required /></label>
-    {(!versionOptions.length || !areas.length) && <p className="muted">Para crear una orden necesitas un área activa y una versión de producto disponible.</p>}
-  </FormDialog>;
-}
-
 export function Production({ id, session, navigate }) {
   const request = useRequest(loadProduction);
   const [create, setCreate] = useState(false);
-  const [message, setMessage] = useState('');
+  const [createdOrder, setCreatedOrder] = useState(null);
   const data = request.data;
   const orders = data ? orderMetrics(data).sort((a, b) => (a.codigo ?? '').localeCompare(b.codigo ?? '', 'es', { numeric: true })) : [];
   const totals = totalsByUnit(orders);
@@ -40,8 +21,11 @@ export function Production({ id, session, navigate }) {
   return <>
     <Heading title="Órdenes de producción" description="Cantidades programadas y avance aceptado por orden."
       action={session?.roles.includes('SUPERVISION_PRODUCCION') && data &&
-        <button className="primary" onClick={() => { setCreate(true); setMessage(''); }}><Icon name="plus" /> Nueva orden</button>} />
-    {message && <p className="success" role="status">{message}</p>}
+        <button className="primary" onClick={() => setCreate(true)}><Icon name="plus" /> Nueva orden</button>} />
+    {createdOrder && <div className="success split">
+      <span role="status">Orden {createdOrder.codigo} creada como borrador.</span>
+      <a href={`/ordenes-produccion/${encodeURIComponent(createdOrder.id)}`}>Ver orden</a>
+    </div>}
     <Query request={request}>{() => <>
       <Stats entries={[
         { label: 'Órdenes', value: formatNumber(orders.length), note: `${orders.filter(order => completedOrder.has(order.estado)).length} completadas` },
@@ -77,7 +61,9 @@ export function Production({ id, session, navigate }) {
       </Panel>
     </>}</Query>
     {create && data && <NewOrder data={data} close={() => setCreate(false)} saved={order => {
-      setCreate(false); setMessage(`Se creó la orden ${order.codigo}.`); request.refresh();
+      setCreate(false);
+      setCreatedOrder(order);
+      request.refresh();
     }} />}
     {id && <Dialog title={detail?.codigo || 'Detalle de orden'} close={() => navigate('produccion')}>
       <Query request={request}>{() => detail ? <>
