@@ -88,6 +88,26 @@ public class ProgramacionOrdenService {
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrdenProduccionResponseDto guardar(UUID ordenId, ProgramarOrdenRequestDto request) {
+        return guardar(ordenId, request, null);
+    }
+
+    OrdenProduccionResponseDto guardarAlternativa(UUID ordenId, ProgramarOrdenRequestDto request, UUID aplicacionId) {
+        return guardar(ordenId, request, Objects.requireNonNull(aplicacionId));
+    }
+
+    boolean admiteAlternativa(String estado) {
+        return PROGRAMADA.equals(estado) || "PAUSADA".equals(estado);
+    }
+
+    void verificarAlternativa(UUID ordenId, UUID areaId, UUID versionId, ProgramarOrdenRequestDto request) {
+        seleccion.lineaCompatible(areaId, versionId, request.lineaId());
+        var turno = entidades.referencia(Turno.class, request.turnoId());
+        verificarTurno(turno, request.inicioProgramado());
+        verificarConflictos(ordenId, areaId, request.lineaId(),
+                new IntervaloConsulta(request.inicioProgramado(), request.finProgramado()));
+    }
+
+    private OrdenProduccionResponseDto guardar(UUID ordenId, ProgramarOrdenRequestDto request, UUID aplicacionId) {
         var alcanceInicial = permisos.actorActual().areas();
         if (alcanceInicial.isEmpty()) {
             throw new ResourceNotFoundException(ordenId);
@@ -96,16 +116,20 @@ public class ProgramacionOrdenService {
                 .orElseThrow(() -> new ResourceNotFoundException(ordenId));
         UUID areaId = entidades.id(orden.getArea());
         String estadoAnterior = orden.getEstado();
-        boolean reprograma = PROGRAMADA.equals(estadoAnterior);
-        if (!reprograma && !BORRADOR.equals(estadoAnterior)) {
-            throw new ConflictException("Solo se puede programar una orden en borrador o reprogramar una orden programada.");
+        boolean aplicaAlternativa = aplicacionId != null;
+        boolean reprograma = PROGRAMADA.equals(estadoAnterior) || aplicaAlternativa;
+        if (aplicaAlternativa ? !admiteAlternativa(estadoAnterior) : !reprograma && !BORRADOR.equals(estadoAnterior)) {
+            throw new ConflictException(aplicaAlternativa
+                    ? "La orden debe estar programada o pausada para aplicar la alternativa."
+                    : "Solo se puede programar una orden en borrador o reprogramar una orden programada.");
         }
         var intervalo = new IntervaloConsulta(request.inicioProgramado().truncatedTo(ChronoUnit.MICROS),
                 request.finProgramado().truncatedTo(ChronoUnit.MICROS));
         var antes = new DatosProgramacion(entidades.id(orden.getLinea()), entidades.id(orden.getTurno()),
                 orden.getInicioProgramado(), orden.getFinProgramado());
         var despues = new DatosProgramacion(request.lineaId(), request.turnoId(), intervalo.desde(), intervalo.hasta());
-        boolean sinCambios = reprograma && antes.equals(despues) && eventos.existsByOrden_IdAndTipoIn(ordenId, TIPOS_EVENTO);
+        boolean sinCambios = !aplicaAlternativa && reprograma && antes.equals(despues)
+                && eventos.existsByOrden_IdAndTipoIn(ordenId, TIPOS_EVENTO);
         Instant marcaAnterior = orden.getProgramadoEn();
         if (!sinCambios && !Objects.equals(marcaAnterior, request.programadoEnEsperado())) {
             throw new ConflictException("La programación cambió. Consulte la orden antes de volver a guardar.");
@@ -147,14 +171,17 @@ public class ProgramacionOrdenService {
         orden.setFinProgramado(intervalo.hasta());
         orden.setProgramadoPor(responsable);
         orden.setProgramadoEn(registradoEn);
-        orden.setEstado(PROGRAMADA);
+        String estadoNuevo = aplicaAlternativa ? estadoAnterior : PROGRAMADA;
+        orden.setEstado(estadoNuevo);
         var evento = new EventoOrden();
         evento.setOrden(orden);
         evento.setTipo(reprograma ? REPROGRAMAR : CONFIRMAR);
         evento.setEstadoAnterior(estadoAnterior);
-        evento.setEstadoNuevo(PROGRAMADA);
+        evento.setEstadoNuevo(estadoNuevo);
         evento.setMotivo(motivo);
-        evento.setDetalle(json.valueToTree(new CambioProgramacion(antes, despues)));
+        var detalle = json.<tools.jackson.databind.node.ObjectNode>valueToTree(new CambioProgramacion(antes, despues));
+        if (aplicaAlternativa) detalle.put("aplicacionAlternativaId", aplicacionId.toString());
+        evento.setDetalle(detalle);
         evento.setResponsable(responsable);
         evento.setOcurridoEn(registradoEn);
         eventos.saveAndFlush(evento);

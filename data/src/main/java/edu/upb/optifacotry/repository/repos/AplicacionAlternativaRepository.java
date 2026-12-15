@@ -12,6 +12,11 @@ import java.util.UUID;
 public interface AplicacionAlternativaRepository extends JpaRepository<AplicacionAlternativa, UUID>,
         JpaSpecificationExecutor<AplicacionAlternativa> {
 
+    java.util.Optional<AplicacionAlternativa> findFirstByEvaluacion_IdOrderByAplicadaEnDescIdDesc(UUID evaluacionId);
+
+    java.util.Optional<AplicacionAlternativa> findFirstByEvaluacion_IdAndEstadoOrderByAplicadaEnDescIdDesc(
+            UUID evaluacionId, String estado);
+
     static Specification<AplicacionAlternativa> visibles(Set<UUID> areas) {
         return (raiz, consulta, criterios) -> {
             if (areas.isEmpty()) {

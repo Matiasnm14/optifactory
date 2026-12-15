@@ -48,6 +48,11 @@ public class PermisosService {
     }
 
     @Transactional(readOnly = true)
+    public boolean puedeConsultarParadas() {
+        return tieneAlgunRol("OPERACION", "SUPERVISION_PRODUCCION", "MANTENIMIENTO", "RESPONSABLE_MANTENIMIENTO");
+    }
+
+    @Transactional(readOnly = true)
     public boolean tieneCuentaActiva() {
         return actorAutorizable().isPresent();
     }
