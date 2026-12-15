@@ -7898,7 +7898,7 @@ class OptifacotryApplicationTests {
 		}
 		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor).path("id").asText();
 		String articulo = alta("articulos", """
-				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg"}
+				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg","activo":true,"requiereLote":false}
 				""".formatted("MAT-DISP-" + UUID.randomUUID())).path("id").asText();
 		String receta = "{\"operacionId\":\"%s\",\"articuloId\":\"%s\",\"cantidadPorUnidad\":%s}";
 		alta("materiales-requeridos", receta.formatted(corte, articulo, "0.5"));
@@ -7925,7 +7925,32 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.estado").value("NO_VERIFICADO"))
 				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
-				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25));
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").isEmpty())
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").isEmpty());
+
+		UUID almacen = UUID.randomUUID();
+		UUID articuloId = UUID.fromString(articulo);
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Almacén de programación', true)", almacen);
+		String entrada = """
+				INSERT INTO movimientos_inventario (id, articulo_id, almacen_id, tipo, cantidad)
+				VALUES (?, ?, ?, 'ENTRADA', ?)
+				""";
+		jdbc.update(entrada, UUID.randomUUID(), articuloId, almacen, 10);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, almacen_id, cantidad, estado)
+				VALUES (?, ?, ?, ?, 5, 'ACTIVA')
+				""", UUID.randomUUID(), ordenId, articuloId, almacen);
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(5))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(5))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(15));
+		jdbc.update(entrada, UUID.randomUUID(), articuloId, almacen, 20);
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
 
 		String datosPersona = """
 				{"identificacion":"%s","nombre":"Operario de programación","areaId":"%s","activo":true}
@@ -7952,7 +7977,14 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.capacitaciones[0].capacitacionNombre").value("Capacitación de prueba"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
-		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));
+		alta("materiales-requeridos", receta.formatted(control, articulo, "0.4"));
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(30))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(25))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
+		jdbc.update("DELETE FROM materiales_requeridos WHERE operacion_id = ?", UUID.fromString(control));
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", ordenId);
 		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.materiales.cantidadObjetivo").isEmpty())
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada.length()").value(1))

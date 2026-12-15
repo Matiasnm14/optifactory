@@ -326,15 +326,19 @@ function mostrarTramoPersonal(fila) {
 }
 
 function mostrarDisponibilidad({ materiales, personal }) {
-  const requisitos = ['Saldo de inventario: ' + cobertura[materiales.estado]];
+  const requisitos = ['Cobertura de materiales: ' + cobertura[materiales.estado]];
   if (materiales.cantidadObjetivo == null) {
     requisitos.push('Falta una cantidad objetivo válida para calcular los materiales.');
   }
   if (materiales.operacionesSinRecetaVerificada.length) {
     requisitos.push('Operaciones sin receta verificada: ' + materiales.operacionesSinRecetaVerificada.length + '.');
   }
-  requisitos.push(...materiales.requeridos.map(fila => (fila.nombre || fila.articuloId) + ' · '
-    + fila.cantidadRequerida + ' ' + fila.unidad + ' requeridos'));
+  requisitos.push(...materiales.requeridos.map(fila => [
+    (fila.nombre || fila.articuloId) + ' · ' + fila.cantidadRequerida + ' ' + fila.unidad + ' requeridos',
+    fila.coberturaReservada != null && 'Reservado utilizable: ' + fila.coberturaReservada + ' ' + fila.unidad,
+    fila.saldoUtilizable == null ? 'Saldo no verificado' : 'Saldo utilizable: ' + fila.saldoUtilizable + ' ' + fila.unidad,
+    fila.faltanteConfirmado == null ? 'Faltante no verificado' : 'Faltante confirmado: ' + fila.faltanteConfirmado + ' ' + fila.unidad,
+  ].filter(Boolean).join(' · ')));
   agregarHallazgos(disponibilidad, 'Materiales', requisitos);
 
   const dotacion = ['Cobertura general: ' + cobertura[personal.estado]];

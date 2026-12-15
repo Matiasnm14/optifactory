@@ -53,7 +53,12 @@ public class MaterialesOrdenService {
                 """, Map.of("orden", orden, "areas", areas), (r, i) -> r.getObject(1, OffsetDateTime.class));
         if (fines.isEmpty()) throw new ResourceNotFoundException(orden);
         var fin = fines.getFirst();
-        return demandas(orden, fin == null ? null : fin.toInstant()).stream().map(d -> calcular(d, areas)).toList();
+        return demandas(orden, fin == null ? null : fin.toInstant()).stream().map(d -> calcular(d, areas, false)).toList();
+    }
+
+    List<Material> paraProgramacion(UUID orden, Instant fin) {
+        var areas = permisos.actorActual().areas();
+        return demandas(orden, fin).stream().map(d -> calcular(d, areas, true)).toList();
     }
 
     List<Demanda> demandas(UUID orden, Instant fin) {
@@ -89,10 +94,13 @@ public class MaterialesOrdenService {
                 r.getBigDecimal(7), vigencia));
     }
 
-    private Material calcular(Demanda d, Set<UUID> areas) {
+    private Material calcular(Demanda d, Set<UUID> areas, boolean exigirSaldoRegistrado) {
         var saldos = saldos(d, areas);
-        var disponible = saldos.verificado ? saldos.porAlmacen.values().stream().reduce(ZERO, BigDecimal::add) : null;
-        var faltante = d.pendiente() == null || disponible == null ? null : d.pendiente().subtract(disponible).max(ZERO);
+        boolean saldoVerificado = saldos.verificado && (!exigirSaldoRegistrado || !saldos.porAlmacen.isEmpty());
+        var disponible = saldoVerificado ? saldos.porAlmacen.values().stream().reduce(ZERO, BigDecimal::add) : null;
+        var pendiente = d.pendiente();
+        var faltante = exigirSaldoRegistrado && pendiente != null && pendiente.signum() == 0 ? ZERO
+                : pendiente == null || disponible == null ? null : pendiente.subtract(disponible).max(ZERO);
         return new Material(d.articulo, d.codigo, d.nombre, d.unidad, d.requerida, d.reservada, d.coberturaUtilizable(),
                 d.porLiberar, d.vigencia, d.pendiente(), disponible, faltante, saldos.opciones);
     }
