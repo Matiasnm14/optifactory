@@ -7,6 +7,8 @@ import jakarta.persistence.ForeignKey;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.ColumnTransformer;
+import org.hibernate.annotations.Formula;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -35,7 +37,11 @@ public class ReservaMaterial extends BaseEntity {
     private Lote lote;
 
     @Column(name = "cantidad", columnDefinition = "numeric")
+    @ColumnTransformer(read = "case when abs(cantidad) < cast('Infinity' as numeric) then cantidad end")
     private BigDecimal cantidad;
+
+    @Formula("case when abs(cantidad) >= cast('Infinity' as numeric) then cast(cantidad as text) end")
+    private String cantidadNoFinita;
 
     @Column(name = "estado", columnDefinition = "text")
     private String estado;

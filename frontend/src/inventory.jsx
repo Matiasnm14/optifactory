@@ -1,3 +1,4 @@
+import { ReservationActions } from './orderMaterials.jsx';
 import { Replenishment } from './replenishment.jsx';
 import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
@@ -81,12 +82,15 @@ export function Inventory({ session }) {
             <td>{data['movimientos-inventario'] ? formatNumber(movements.get(item.id)?.length ?? 0) : '—'}</td>
             <td><Badge tone={item.activo === false ? 'neutral' : 'green'}>{item.activo === false ? 'Inactivo' : 'Activo'}</Badge></td>
           </tr>} /><PageCount count={articles.size} unit="materiales" /></Panel>
-        <Panel title="Reservas"><Table caption="Historial de reservas" headers={['Material', 'Orden', 'Almacén', 'Cantidad', 'Estado']}
+        <Panel title="Reservas"><Table caption="Historial de reservas" headers={['Material', 'Orden', 'Almacén', 'Cantidad', 'Estado', 'Acciones']}
           rows={reservations} empty="Aún no hay reservas registradas." row={item => <tr key={item.id}>
             <td>{articles.get(item.articuloId)?.nombre || 'Material sin nombre'}</td>
-            <td>{orders.has(item.ordenId) ? <a href={`#produccion/${item.ordenId}`}>{orders.get(item.ordenId).codigo || 'Ver orden'}</a> : '—'}</td>
-            <td>{stores.get(item.almacenId)?.nombre || '—'}</td><td>{formatNumber(item.cantidad)}</td>
+            <td>{orders.has(item.ordenId) ? <a href={`#produccion/${item.ordenId}`}>{orders.get(item.ordenId).codigo || 'Ver orden'}</a> : item.ordenId || '—'}</td>
+            <td>{item.almacenNombre || stores.get(item.almacenId)?.nombre || item.almacenId || '—'}
+              {item.loteId && <small className="block">{lotLabel({ id: item.loteId, codigo: item.loteCodigo, duplicado: true })}</small>}
+            </td><td>{item.cantidadNoFinita ? 'Sin verificar' : formatNumber(item.cantidad)}</td>
             <td><Badge tone={open.has(item.estado) ? 'green' : 'neutral'} state={item.estado} /></td>
+            <td><ReservationActions reservation={item} saved={() => { setMessage('Reserva liberada.'); request.refresh(); }} /></td>
           </tr>} /></Panel>
       </>;
     }}</Query>

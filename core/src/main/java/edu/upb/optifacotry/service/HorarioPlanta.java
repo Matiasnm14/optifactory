@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -21,6 +22,16 @@ class HorarioPlanta {
 
     String zonaHoraria() {
         return zona.getId();
+    }
+
+    LocalDate ultimoDiaIncluido(Instant fin) {
+        return fin.minusNanos(1).atZone(zona).toLocalDate();
+    }
+
+    LocalDate vigenciaParaReserva(Instant fin) {
+        var hoy = LocalDate.now(zona);
+        var ultimo = fin == null ? hoy : ultimoDiaIncluido(fin);
+        return ultimo.isAfter(hoy) ? ultimo : hoy;
     }
 
     Instant resolver(LocalDateTime hora) {
