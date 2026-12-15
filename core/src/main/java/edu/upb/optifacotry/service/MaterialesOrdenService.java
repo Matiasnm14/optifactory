@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.service;
 
+import edu.upb.optifacotry.repository.entity.UsoInventario;
 import edu.upb.optifacotry.service.exception.ResourceNotFoundException;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -178,11 +179,12 @@ public class MaterialesOrdenService {
     }
 
     private Saldos saldos(Demanda d, Set<UUID> areas, boolean paraProgramacion) {
+        var uso = paraProgramacion ? UsoInventario.CONSUMO_PRODUCCION : UsoInventario.RESERVA;
         var partidas = jdbc.query("""
                 WITH saldos AS (
                     SELECT s.*, max(s.reservadas) FILTER (WHERE s.lote_id IS NULL)
                         OVER (PARTITION BY s.almacen_id) AS sin_asignar
-                    FROM saldo_inventario_calidad(:articulo, NULL, NULL, 'RESERVA', NULL, NULL, 0) s
+                    FROM saldo_inventario_calidad(:articulo, NULL, NULL, :uso, NULL, NULL, 0) s
                 )
                 SELECT s.*, s.bloqueadas + s.bloqueo_global restringidas, al.nombre almacen, l.codigo lote,
                        CASE WHEN a.requiere_lote THEN coalesce(s.sin_asignar, 0) ELSE 0 END sin_lote,
@@ -199,7 +201,7 @@ public class MaterialesOrdenService {
                        AND (CASE WHEN l.operacion_origen_id IS NULL THEN l.area_id ELSE origen.area_id END) IN (:areas))
                 ORDER BY al.nombre, al.id, l.codigo, l.id
                 """, Map.of("articulo", d.articulo, "areas", areas, "vigencia", d.vigencia,
-                "paraProgramacion", paraProgramacion), (r, i) -> {
+                "paraProgramacion", paraProgramacion, "uso", uso.name()), (r, i) -> {
             if (r.getBoolean("vencido")) {
                 return new Partida(new Opcion(r.getObject("almacen_id", UUID.class), r.getString("almacen"),
                         r.getObject("lote_id", UUID.class), r.getString("lote"), ZERO), ZERO, ZERO, true);

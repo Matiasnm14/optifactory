@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
@@ -7879,8 +7880,58 @@ class OptifacotryApplicationTests {
 	@Test
 	void programacionDescuentaReservasBloqueadasYConfirmaElFaltanteDeLotesVencidos() throws Exception {
 		var caso = prepararCalidadLote("hu03-calidad-vigencia", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-calidad-vigencia");
+		jdbc.update("UPDATE lotes SET vencimiento = current_date + 1 WHERE id = ?", caso.lote());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+
+		jdbc.update("UPDATE lotes SET vencimiento = current_date + 7 WHERE id = ?", caso.lote());
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 10), caso.inventario());
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 15), caso.inventario());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(25));
+
+		String usos = "\"RESERVA\",\"CONSUMO_PRODUCCION\"";
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 5, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(20))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+	}
+
+	@Test
+	void programacionDescuentaElBloqueoExclusivoDeConsumoAntesYDespuesDeReservar() throws Exception {
+		var caso = prepararCalidadLote("hu03-bloqueo-solo-consumo", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-solo-consumo");
+		String usos = "\"CONSUMO_PRODUCCION\"";
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 5, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(20))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 25), caso.inventario());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+	}
+
+	private MockHttpServletRequestBuilder consultaProgramacionConMateriales(LoteCalidadPrueba caso, String usuario) throws Exception {
 		String area = jdbc.queryForObject("SELECT area_id::text FROM ordenes_produccion WHERE id = ?", String.class, caso.orden());
-		var supervisor = usuarioDeArea("supervisor-programacion-calidad-vigencia", area, "SUPERVISION_PRODUCCION");
+		var supervisor = usuarioDeArea(usuario, area, "SUPERVISION_PRODUCCION");
 		String version = altaVersionParaOrden(true);
 		UUID operacion = jdbc.queryForObject("SELECT operacion_producto_id FROM operaciones_orden WHERE id = ?",
 				UUID.class, caso.operacion());
@@ -7891,33 +7942,9 @@ class OptifacotryApplicationTests {
 				linea, area);
 		altaRecursoParaCompatibilidad(operacion.toString(), linea.toString(), null, supervisor);
 		Instant inicio = Instant.now().plus(3, ChronoUnit.DAYS);
-		var consulta = get("/api/v1/ordenes-produccion/{id}/disponibilidad-programacion", caso.orden())
-				.param("lineaId", linea.toString()).param("inicioProgramado", inicio.toString())
+		return get("/api/v1/ordenes-produccion/{id}/disponibilidad-programacion", caso.orden())
+				.with(supervisor).param("lineaId", linea.toString()).param("inicioProgramado", inicio.toString())
 				.param("finProgramado", inicio.plus(2, ChronoUnit.HOURS).toString());
-		jdbc.update("UPDATE lotes SET vencimiento = current_date + 1 WHERE id = ?", caso.lote());
-		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
-				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(0))
-				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
-
-		jdbc.update("UPDATE lotes SET vencimiento = current_date + 7 WHERE id = ?", caso.lote());
-		altaComo("reservas-materiales", datosReservaCalidad(caso, 10), caso.inventario());
-		altaComo("reservas-materiales", datosReservaCalidad(caso, 15), caso.inventario());
-		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
-				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(25));
-
-		String usos = "\"RESERVA\",\"CONSUMO_PRODUCCION\"";
-		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 5, UUID.randomUUID(), usos), caso.calidad());
-		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
-				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(20))
-				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
-		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad());
-		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
-				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
-				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
 	}
 
 	@Test
