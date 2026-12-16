@@ -7948,6 +7948,52 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void programacionReconoceElCruceForzosoYConservaDisponibleElLoteDeReemplazo() throws Exception {
+		var caso = prepararCalidadLote("hu03-cruce-forzoso", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-cruce-forzoso");
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 25, UUID.randomUUID(), "\"CONSUMO_PRODUCCION\""), caso.calidad());
+		String reserva = altaComo("reservas-materiales", datosReservaCalidad(caso, 25), caso.inventario()).path("id").asText();
+		String area = jdbc.queryForObject("SELECT area_id::text FROM ordenes_produccion WHERE id=?", String.class, caso.orden());
+		String datosLote = "{\"articuloId\":\"%s\",\"areaId\":\"%s\",\"codigo\":\"Reemplazo\"}".formatted(caso.articulo(), area);
+		UUID reemplazo = UUID.fromString(altaComo("lotes", datosLote, caso.inventario()).path("id").asText());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", caso.articulo(), caso.almacen(), reemplazo, 25,
+				UUID.randomUUID()), caso.inventario());
+		for (int i = 0; i < 2; i++) {
+			mvc.perform(consulta).andExpect(status().isOk())
+					.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+					.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+					.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(25))
+					.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
+			if (i == 0) {
+				enviarAlta("reservas-materiales/" + reserva + "/liberacion", "{\"motivo\":\"Reemplazo de lote\"}", caso.inventario())
+						.andExpect(status().isOk());
+			}
+		}
+	}
+
+	@Test
+	void programacionDistingueUnCruceInciertoDeUnoConfirmado() throws Exception {
+		for (boolean vinculado : List.of(false, true)) {
+			var caso = prepararCalidadLote("hu03-cruce-parcial-" + vinculado, false, 25);
+			var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-cruce-parcial-" + vinculado);
+			String reserva = altaComo("reservas-materiales", datosReservaCalidad(caso, 10), caso.inventario()).path("id").asText();
+			String bloqueo = datosBloqueoCalidad(caso, 5, UUID.randomUUID(), "\"CONSUMO_PRODUCCION\"");
+			altaComo("bloqueos-lote", vinculado ? agregarCampo(bloqueo, "reservaId", reserva) : bloqueo, caso.calidad());
+			var resultado = mvc.perform(consulta).andExpect(status().isOk());
+			if (vinculado) {
+				resultado.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+						.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(5))
+						.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(15))
+						.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+			} else {
+				resultado.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+						.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").isEmpty())
+						.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").isEmpty());
+			}
+		}
+	}
+
+	@Test
 	void consultaLosMaterialesYLaCoberturaDePersonalEntreDosTurnos() throws Exception {
 		String area = altaArea("Área para disponibilidad de programación");
 		var supervisor = usuarioDeArea("supervisor-disponibilidad-programacion", area, "SUPERVISION_PRODUCCION");

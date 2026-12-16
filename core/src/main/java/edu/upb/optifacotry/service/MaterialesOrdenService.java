@@ -18,6 +18,27 @@ import static java.math.BigDecimal.ZERO;
 
 @Service
 public class MaterialesOrdenService {
+    // Se verifica el cruce por lote antes de acumularlo por almacén. Una reserva sin lote
+    // conserva su descuento al nivel de almacén y no se atribuye a un bloqueo concreto.
+    private static final String SALDOS_CON_CRUCE = """
+            saldos_lote AS (
+                SELECT s.*, s.bloqueadas + s.bloqueo_global AS restringidas,
+                       CASE WHEN NOT :paraProgramacion THEN s.cruce
+                            WHEN s.cruce_recepcion_incierto OR s.existentes IS NULL OR s.existentes < 0
+                                OR s.reservadas IS NULL OR s.bloqueadas + s.bloqueo_global IS NULL THEN NULL
+                            WHEN least(s.reservadas, s.bloqueadas + s.bloqueo_global) = 0 AND s.cruce = 0 THEN 0
+                            WHEN greatest(s.cruce, s.reservadas + s.bloqueadas + s.bloqueo_global - s.existentes)
+                                = least(s.reservadas, s.bloqueadas + s.bloqueo_global)
+                            THEN least(s.reservadas, s.bloqueadas + s.bloqueo_global) END cruce_verificado
+                FROM saldo_inventario_calidad(:articulo, NULL, NULL, :uso, NULL, NULL, 0) s
+            ), saldos AS (
+                SELECT s.*, CASE WHEN count(*) OVER almacen = count(cruce_verificado) OVER almacen
+                                  THEN s.cruce_global + sum(cruce_verificado - cruce) OVER almacen END cruce_verificado_global,
+                       max(s.reservadas) FILTER (WHERE s.lote_id IS NULL) OVER almacen AS sin_asignar
+                FROM saldos_lote s
+                WINDOW almacen AS (PARTITION BY s.almacen_id)
+            )
+            """;
     private final NamedParameterJdbcTemplate jdbc;
     private final PermisosService permisos;
     private final HorarioPlanta horario;
@@ -122,8 +143,8 @@ public class MaterialesOrdenService {
         }
         // Se agrupan las reservas propias antes de recuperar su cobertura. Así un bloqueo
         // parcial se descuenta una sola vez aunque la orden tenga varias reservas en el lote.
-        return jdbc.queryForObject("""
-                WITH propias AS (
+        return jdbc.queryForObject("WITH " + SALDOS_CON_CRUCE + """
+                , propias AS (
                     SELECT r.almacen_id, r.lote_id, sum(r.cantidad) cantidad,
                            sum(coalesce(b.cruce, 0)) cruce
                     FROM reservas_materiales r
@@ -137,20 +158,25 @@ public class MaterialesOrdenService {
                     GROUP BY r.almacen_id, r.lote_id
                 ), partidas AS (
                     SELECT s.almacen_id, s.lote_id, a.requiere_lote,
-                           greatest(coalesce(p.cantidad, 0) - coalesce(p.cruce, 0), 0) propia,
+                           greatest(coalesce(p.cantidad, 0) - coalesce(c.minimo, 0), 0) propia,
                            s.reservadas,
-                           s.existentes - s.reservadas - s.bloqueadas - s.bloqueo_global + s.cruce libre,
-                           s.existentes_global - s.reservadas_global - s.bloqueadas_global + s.cruce_global libre_global,
+                           s.existentes - s.reservadas - s.restringidas + s.cruce_verificado libre,
+                           s.existentes_global - s.reservadas_global - s.bloqueadas_global + s.cruce_verificado_global libre_global,
                            CASE WHEN a.requiere_lote AND s.lote_id IS NULL THEN false
-                                ELSE s.existentes IS NULL OR s.reservadas IS NULL
-                                  OR s.bloqueadas + s.bloqueo_global IS NULL OR s.cruce_recepcion_incierto END incierta
-                    FROM saldo_inventario_calidad(:articulo, NULL, NULL, 'CONSUMO_PRODUCCION', NULL, NULL, 0) s
+                                ELSE s.cruce_verificado IS NULL OR coalesce(c.minimo <> c.maximo, false) END incierta
+                    FROM saldos s
                     JOIN almacenes al ON al.id = s.almacen_id AND al.activo
                     JOIN articulos a ON a.id = s.articulo_id AND a.activo
                     LEFT JOIN lotes l ON l.id = s.lote_id
                     LEFT JOIN operaciones_orden op ON op.id = l.operacion_origen_id
                     LEFT JOIN ordenes_produccion origen ON origen.id = op.orden_id
                     LEFT JOIN propias p ON p.almacen_id = s.almacen_id AND p.lote_id IS NOT DISTINCT FROM s.lote_id
+                    -- El cruce total puede ser exacto aunque no se sepa a qué orden corresponde.
+                    LEFT JOIN LATERAL (
+                        SELECT greatest(p.cruce, s.cruce_verificado - (s.reservadas - p.cantidad)) minimo,
+                               least(p.cantidad, s.cruce_verificado - (s.cruce - p.cruce)) maximo
+                        WHERE p.cantidad IS NOT NULL AND s.cruce_verificado IS NOT NULL
+                    ) c ON true
                     WHERE s.lote_id IS NULL OR (a.requiere_lote AND l.articulo_id = a.id
                       AND (l.vencimiento IS NULL OR l.vencimiento >= :vigencia)
                       AND (CASE WHEN l.operacion_origen_id IS NULL THEN l.area_id ELSE origen.area_id END) IN (:areas))
@@ -168,7 +194,8 @@ public class MaterialesOrdenService {
                 )
                 SELECT CASE WHEN count(*) = count(cobertura) THEN coalesce(sum(cobertura), 0) END
                 FROM almacenes_con_reservas
-                """, Map.of("orden", orden, "articulo", demanda.articulo, "vigencia", demanda.vigencia, "areas", areas),
+                """, Map.of("orden", orden, "articulo", demanda.articulo, "vigencia", demanda.vigencia, "areas", areas,
+                "paraProgramacion", true, "uso", UsoInventario.CONSUMO_PRODUCCION.name()),
                 BigDecimal.class);
     }
 
@@ -180,13 +207,8 @@ public class MaterialesOrdenService {
 
     private Saldos saldos(Demanda d, Set<UUID> areas, boolean paraProgramacion) {
         var uso = paraProgramacion ? UsoInventario.CONSUMO_PRODUCCION : UsoInventario.RESERVA;
-        var partidas = jdbc.query("""
-                WITH saldos AS (
-                    SELECT s.*, max(s.reservadas) FILTER (WHERE s.lote_id IS NULL)
-                        OVER (PARTITION BY s.almacen_id) AS sin_asignar
-                    FROM saldo_inventario_calidad(:articulo, NULL, NULL, :uso, NULL, NULL, 0) s
-                )
-                SELECT s.*, s.bloqueadas + s.bloqueo_global restringidas, al.nombre almacen, l.codigo lote,
+        var partidas = jdbc.query("WITH " + SALDOS_CON_CRUCE + """
+                SELECT s.*, al.nombre almacen, l.codigo lote,
                        CASE WHEN a.requiere_lote THEN coalesce(s.sin_asignar, 0) ELSE 0 END sin_lote,
                        coalesce(l.vencimiento < :vigencia, false) vencido
                 FROM saldos s
@@ -207,9 +229,9 @@ public class MaterialesOrdenService {
                         r.getObject("lote_id", UUID.class), r.getString("lote"), ZERO), ZERO, ZERO, true);
             }
             var local = SaldoInventarioCalidad.calcular(r.getBigDecimal("existentes"), r.getBigDecimal("reservadas"),
-                    r.getBigDecimal("restringidas"), r.getBigDecimal("cruce"));
+                    r.getBigDecimal("restringidas"), r.getBigDecimal("cruce_verificado"));
             var global = SaldoInventarioCalidad.calcular(r.getBigDecimal("existentes_global"), r.getBigDecimal("reservadas_global"),
-                    r.getBigDecimal("bloqueadas_global"), r.getBigDecimal("cruce_global"));
+                    r.getBigDecimal("bloqueadas_global"), r.getBigDecimal("cruce_verificado_global"));
             var opcion = new Opcion(r.getObject("almacen_id", UUID.class), r.getString("almacen"),
                     r.getObject("lote_id", UUID.class), r.getString("lote"), local == null ? null : local.disponibles());
             return new Partida(opcion, global == null ? null : global.disponibles(), r.getBigDecimal("sin_lote"), false);

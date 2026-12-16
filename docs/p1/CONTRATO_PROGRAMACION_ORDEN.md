@@ -37,6 +37,8 @@ La consulta informa los hallazgos. La asignación de personas, las reservas de s
 
 La cobertura de reservas y el saldo libre se calculan para el uso `CONSUMO_PRODUCCION`. Un bloqueo de ese uso reduce la cobertura de programación incluso cuando la cantidad todavía se puede reservar. El alta de reservas evalúa el uso `RESERVA`. Si el único inventario registrado y visible corresponde a lotes que vencen antes de la fecha requerida, el saldo utilizable es cero. La ausencia de registros de saldo se informa como `NO_VERIFICADO`.
 
+Programación descuenta una sola vez el cruce confirmado entre reservas y bloqueos de un mismo lote y almacén. También reconoce el cruce cuando el saldo físico permite determinar una única cantidad coincidente. Si el cruce o su atribución a la orden sigue siendo incierto, las cantidades que dependen de ese dato quedan sin verificar.
+
 Al validar la selección, la pantalla consulta disponibilidad y conflictos en paralelo. Muestra los materiales requeridos y las operaciones sin receta verificada. Para personal muestra la dotación mínima y los disponibles y faltantes confirmados por tramo, también para cada capacitación requerida. Un faltante desconocido queda sin cifra. Si falla una consulta, el resultado de la otra sigue visible. Al cambiar la selección, se descartan ambos resultados.
 
 ## Consulta de conflictos
