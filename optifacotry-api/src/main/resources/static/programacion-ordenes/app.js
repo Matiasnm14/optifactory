@@ -213,6 +213,11 @@ async function cargarOpciones() {
     turnos = catalogo.items;
     opciones(orden, ordenes.items, fila => (fila.codigo || fila.id) + ' · ' + fila.estado, 'Elegí una orden');
     opciones(turno, turnos, fila => fila.nombre + ' · ' + fila.inicio + ' – ' + fila.fin, 'Elegí un turno');
+    const seleccionInicial = new URLSearchParams(window.location.search).get('ordenId');
+    if (seleccionInicial && ordenes.items.some(item => item.id === seleccionInicial)) {
+      orden.value = seleccionInicial;
+      orden.dispatchEvent(new Event('change'));
+    }
     estado.textContent = !ordenes.items.length ? 'No hay órdenes disponibles.'
       : !turnos.length ? 'No hay turnos registrados.' : '';
   } catch (error) {

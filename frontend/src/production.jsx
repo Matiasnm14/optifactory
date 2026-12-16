@@ -28,7 +28,7 @@ function ProductionList({ session }) {
         <button className="primary" onClick={() => setCreate(true)}><Icon name="plus" /> Nueva orden</button>} />
     {createdOrder && <div className="success split">
       <span role="status">Orden {createdOrder.codigo} creada como borrador.</span>
-      <a href={`/ordenes-produccion/${encodeURIComponent(createdOrder.id)}`}>Ver orden</a>
+      <a href={`#produccion/${encodeURIComponent(createdOrder.id)}`}>Ver orden</a>
     </div>}
     <Query request={request}>{() => <>
       <Stats entries={[

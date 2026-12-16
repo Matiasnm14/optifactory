@@ -22,7 +22,7 @@ export async function api(path, options = {}) {
       404: 'El registro no está disponible en tus áreas.',
     }[response.status];
     throw Object.assign(new Error(message || body.detail || 'No se pudo completar la solicitud.'), {
-      status: response.status,
+      status: response.status, codigo: body.codigo, lineaId: body.lineaId,
     });
   }
   return response.status === 204 ? null : response.json();
@@ -53,16 +53,16 @@ export async function resources(required, optional, signal) {
   return Object.fromEntries(entries);
 }
 
-async function write(resource, body, method) {
+async function write(resource, body, method, headers = {}) {
   const csrf = await api('/api/v1/csrf');
   return api(`/api/v1/${resource}`, {
     method,
-    headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+    headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token, ...headers },
     body: JSON.stringify(body),
   });
 }
 
-export const post = (resource, body) => write(resource, body, 'POST');
+export const post = (resource, body, headers) => write(resource, body, 'POST', headers);
 export const put = (resource, body) => write(resource, body, 'PUT');
 
 export async function withOrderProgress(data, signal, include) {
