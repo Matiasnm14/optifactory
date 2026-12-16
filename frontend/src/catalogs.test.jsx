@@ -50,6 +50,21 @@ test('lote producido conserva el origen, lote de recepción requiere área y val
   assert.equal(catalogPayload('lotes', form({ ...fields, areaId: 'area' }), {}).areaId, 'area');
 });
 
+test('editar el vencimiento de un lote histórico permite conservar el artículo nulo', () => {
+  const item = { id: 'l', articuloId: null, operacionOrigenId: 'op', areaId: 'area', codigo: 'L' };
+  const html = render(<CatalogDialog resource="lotes" item={item} data={{ articulos: [] }} />);
+  assert.match(html, /Conservar sin artículo/);
+  assert.doesNotMatch(html, /<select[^>]*required/);
+  const fields = form({ codigo: 'L', articuloId: '', vencimiento: '2027-06-30' });
+  assert.deepEqual(catalogPayload('lotes', fields, item), {
+    codigo: 'L', fecha: null, vencimiento: '2027-06-30', articuloId: null, operacionOrigenId: 'op', areaId: null,
+  });
+  fields.set('areaId', 'area');
+  assert.throws(() => catalogPayload('lotes', fields, {}), /obligatorios/);
+  fields.set('articuloId', 'otro');
+  assert.equal(catalogPayload('lotes', fields, { ...item, articuloId: 'original' }).articuloId, 'original');
+});
+
 test('producto, versión y operación mantienen referencias y autor original al editar', () => {
   assert.equal(catalogPayload('productos', form({ codigo: 'P', nombre: 'Pan', unidad: 'kg', articuloId: 'a' })).articuloId, 'a');
   const old = { id: 'v', productoId: 'p', creadoPor: 'u', creadoEn: '2026-01-01T00:00:00Z' };

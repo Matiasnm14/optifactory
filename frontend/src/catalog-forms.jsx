@@ -31,7 +31,8 @@ export function catalogPayload(resource, form, item, userId) {
     const fecha = text('fecha');
     const vencimiento = text('vencimiento');
     if (fecha && vencimiento && vencimiento < fecha) throw new Error('El vencimiento no puede ser anterior a la fecha del lote.');
-    return { codigo: required('codigo'), articuloId: item.articuloId || required('articuloId'), fecha, vencimiento,
+    const articuloId = item.articuloId ?? (item.id ? text('articuloId') : required('articuloId'));
+    return { codigo: required('codigo'), articuloId, fecha, vencimiento,
       areaId: item.operacionOrigenId ? null : item.areaId || required('areaId'),
       operacionOrigenId: item.operacionOrigenId ?? null };
   }
@@ -66,7 +67,8 @@ function Fields({ resource, item, data }) {
   const code = <label>Código<input name="codigo" required defaultValue={item.codigo ?? ''} /></label>;
   if (resource === 'lotes') return <>
     {code}
-    <Select name="articuloId" label="Artículo" required disabled={!!item.articuloId}
+    <Select name="articuloId" label="Artículo" required={!item.id} disabled={!!item.articuloId}
+      placeholder={item.id && !item.articuloId ? 'Conservar sin artículo' : undefined}
       options={options(data.articulos.filter(a => a.requiereLote), item.articuloId)} defaultValue={item.articuloId ?? ''} />
     {item.operacionOrigenId ? <p>El lote conserva el área de su orden de producción.</p> :
       <Select name="areaId" label="Área" required disabled={!!item.areaId}
