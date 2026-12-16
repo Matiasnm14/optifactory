@@ -45,7 +45,8 @@ function Quality({ data, id, navigate }) {
 export function People({ id, navigate, session }) {
   const request = useRequest(loadPeople);
   return <>
-    <Heading title="Personal y calidad" description="Asignaciones vigentes, disponibilidad e inspecciones por lote." />
+    <Heading title="Personal y calidad" description="Asignaciones vigentes, disponibilidad e inspecciones por lote."
+      action={session?.roles.includes('CALIDAD') && <a className="button" href="#calidad/inspecciones">Gestionar inspecciones</a>} />
     <Query request={request}>{data => {
       const now = Date.now();
       const today = new Date().toLocaleDateString('sv-SE');
