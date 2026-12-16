@@ -6,14 +6,16 @@ import { Inventory } from './inventory.jsx';
 import { Catalogs, accessibleCatalogs } from './catalogs.jsx';
 import { lotLabel, normalize } from './metrics.js';
 import { People } from './people.jsx';
+import { Quality, qualityTabs } from './quality.jsx';
 import { Production } from './production.jsx';
 import { Scenarios } from './scenarios.jsx';
 import { Summary } from './summary.jsx';
 import { Dialog, Empty, Icon, Notice, Query } from './ui.jsx';
 import './style.css';
 
-const sections = {
+const routes = {
   resumen: { label: 'Resumen', View: Summary }, produccion: { label: 'Producción', View: Production },
+  calidad: { label: 'Calidad', View: Quality },
   equipos: { label: 'Equipos', View: Equipment }, inventario: { label: 'Inventario', View: Inventory },
   personal: { label: 'Personal y calidad', View: People }, escenarios: { label: 'Escenarios', View: Scenarios },
   catalogos: { label: 'Catálogos', View: Catalogs },
@@ -22,7 +24,7 @@ const sections = {
 function readLocation() {
   const [name, id] = location.hash.slice(1).split('/');
   if (name === 'linea') return { section: 'resumen', id };
-  return { section: Object.hasOwn(sections, name) ? name : 'resumen', id };
+  return { section: Object.hasOwn(routes, name) ? name : 'resumen', id };
 }
 
 function navigate(section, id) {
@@ -68,7 +70,9 @@ function App() {
   const session = useRequest(loadSession);
   const main = useRef(null);
   const previousRoute = useRef(route);
-  const { label, View } = sections[route.section];
+  const { label, View } = routes[route.section];
+  const sections = { ...routes };
+  if (!qualityTabs(session.data).length) delete sections.calidad;
   useEffect(() => {
     const onHash = () => { setRoute(readLocation()); setMenu(false); };
     addEventListener('hashchange', onHash);

@@ -1,0 +1,23 @@
+.quality-nav { display: flex; flex-wrap: wrap; gap: 4px 16px; border-bottom: 1px solid var(--line); }
+.quality-nav a { padding: 9px 4px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; }
+.quality-nav a:hover, .quality-nav a[aria-current] { color: var(--ink); border-bottom-color: var(--accent); }
+.quality .filter-bar label:not(.check) { flex: 1 1 220px; min-width: 0; max-width: 580px; }
+.quality .filter-bar input { width: 100%; }
+.quality .panel { min-width: 0; }
+.quality td { overflow-wrap: anywhere; min-width: 98px; }
+.quality td:first-child { min-width: 150px; }
+.quality td small { display: block; color: var(--muted); margin-top: 5px; }
+.quality .dialog-content .check { margin: 0; }
+.quality .dialog-content select, .quality .dialog-content label { min-width: 0; max-width: 100%; }
+.quality .dialog-content { overflow-wrap: anywhere; }
+.quality .panel-heading { flex-wrap: wrap; }
+.quality .panel-heading button { white-space: nowrap; }
+@media (max-width: 680px) {
+  .quality table, .quality tbody, .quality tr, .quality td { display: block; }
+  .quality thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .quality tr { padding: 12px; border-bottom: 1px solid var(--divider); }
+  .quality td { padding: 5px 0; border: 0; }
+  .quality td[data-label] { padding-left: 40%; position: relative; }
+  .quality td[data-label]::before { content: attr(data-label); position: absolute; left: 0; width: 37%; color: var(--muted); }
+  .quality td:not([data-label]) { text-align: right; }
+}

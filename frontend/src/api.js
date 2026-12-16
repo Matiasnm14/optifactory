@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export async function api(path, options = {}) {
+export async function api(path, options = {}, parse) {
   let response;
   try {
     response = await fetch(path, {
@@ -25,26 +25,27 @@ export async function api(path, options = {}) {
       status: response.status, codigo: body.codigo, lineaId: body.lineaId,
     });
   }
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204) return null;
+  return parse ? parse(await response.text()) : response.json();
 }
 
-export async function collection(resource, signal, filters = {}) {
+export async function collection(resource, signal, filters = {}, parse) {
   const rows = [];
   let page = 0;
   let result;
   do {
     const params = new URLSearchParams({ ...filters, page, size: 100 });
-    result = await api(`/api/v1/${resource}?${params}`, { signal });
+    result = await api(`/api/v1/${resource}?${params}`, { signal }, parse);
     rows.push(...result.content);
     page++;
   } while (page < result.page.totalPages);
   return rows;
 }
 
-export async function resources(required, optional, signal) {
+export async function resources(required, optional, signal, parsers = {}) {
   const entries = await Promise.all([...required, ...optional].map(async key => {
     try {
-      return [key, await collection(key, signal)];
+      return [key, await collection(key, signal, {}, parsers[key])];
     } catch (error) {
       if (error.status === 403 && optional.includes(key)) return [key, null];
       throw error;
@@ -53,12 +54,12 @@ export async function resources(required, optional, signal) {
   return Object.fromEntries(entries);
 }
 
-async function write(resource, body, method, headers = {}) {
+export async function write(resource, body, method, headers = {}, encode = JSON.stringify) {
   const csrf = await api('/api/v1/csrf');
   return api(`/api/v1/${resource}`, {
     method,
     headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token, ...headers },
-    body: JSON.stringify(body),
+    body: encode(body),
   });
 }
 
