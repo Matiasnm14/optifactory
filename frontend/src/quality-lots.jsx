@@ -32,7 +32,7 @@ export function blockBody(form) {
   const usosRestringidos = form.getAll('usos');
   if (!usosRestringidos.length) throw new Error('Selecciona al menos un uso restringido.');
   return { loteId: required(form, 'loteId'), almacenId: required(form, 'almacenId'), cantidad: required(form, 'cantidad'),
-    reservaId: form.get('reservaId') || null, motivo: required(form, 'motivo'), usosRestringidos };
+    reservaId: form.get('reservaId')?.trim() || null, motivo: required(form, 'motivo'), usosRestringidos };
 }
 
 export function decisionBody(form, block, source) {
@@ -69,7 +69,7 @@ function LotDialog({ resource, session, body, scope = '', children, ...props }) 
   </FormDialog>;
 }
 
-function BlockDialog({ data, session, close, onSaved }) {
+export function BlockDialog({ data, session, close, onSaved }) {
   const [lot, setLot] = useState('');
   const [store, setStore] = useState('');
   const articles = byId(data.articulos);
@@ -81,7 +81,11 @@ function BlockDialog({ data, session, close, onSaved }) {
     <Select label="Almacén" name="almacenId" required value={store} onChange={e => setStore(e.target.value)}
       options={data.almacenes.filter(s => s.activo).map(s => [s.id, s.nombre || s.id])} />
     <Quantity unit={articles.get(data.lotes.find(l => l.id === lot)?.articuloId)?.unidad} />
-    {reservations.length > 0 && <Select key={lot + store} label="Reserva afectada" name="reservaId" placeholder="Sin vincular"
+    {data['reservas-materiales'] == null ? <label>Identificador de la reserva afectada (opcional)
+      <input name="reservaId" placeholder="UUID de la reserva" autoComplete="off"
+        pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" />
+      <small className="muted">Si el bloqueo afecta una reserva, pide su identificador a Inventario. Se verificará el lote y el almacén al guardar.</small>
+    </label> : reservations.length > 0 && <Select key={lot + store} label="Reserva afectada" name="reservaId" placeholder="Sin vincular"
       options={reservations.map(r => [r.id, r.id + ' · ' + r.cantidad])} />}
     <fieldset><legend>Usos restringidos</legend>
       {Object.entries(uses).map(([value, label]) => <label className="check" key={value}>

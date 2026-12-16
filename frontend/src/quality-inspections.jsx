@@ -1,28 +1,22 @@
 import { useCallback, useState } from 'react';
-import { api, post, put, useRequest } from './api.js';
+import { isLosslessNumber, stringify } from 'lossless-json';
+import { api, post, useRequest } from './api.js';
+import { decimal, inverted, parseQuality, saveQuality } from './quality-decimal.js';
 import { byId, lotLabel, normalize, showDate, stateLabel } from './metrics.js';
 import { Badge, Empty, FormDialog, Icon, Panel, Query, Select, Table } from './ui.jsx';
 
-const number = raw => {
-  const value = Number(raw);
-  if (!raw?.trim() || !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
-    throw new Error('Indica una medida numérica válida.');
-  }
-  return value;
-};
-
 export function limits(form) {
   const rule = {};
-  for (const field of ['minimo', 'maximo']) if (form.get(field)) rule[field] = number(form.get(field));
+  for (const field of ['minimo', 'maximo']) if (form.get(field)) rule[field] = decimal(form.get(field));
   if (!Object.keys(rule).length) throw new Error('Indica al menos un límite.');
-  if (rule.minimo > rule.maximo) throw new Error('El mínimo supera al máximo.');
+  if (inverted(rule)) throw new Error('El mínimo supera al máximo.');
   return rule;
 }
 
 function criterion(rule) {
   if (!rule || !Object.keys(rule).length || Object.keys(rule).some(k => !['minimo', 'maximo'].includes(k)
-    || typeof rule[k] !== 'number') || rule.minimo > rule.maximo) return 'No evaluable · ' + JSON.stringify(rule);
-  return [rule.minimo != null && '≥ ' + rule.minimo, rule.maximo != null && '≤ ' + rule.maximo].filter(Boolean).join(' · ');
+    || !(isLosslessNumber(rule[k]) || typeof rule[k] === 'number')) || inverted(rule)) return 'No evaluable · ' + stringify(rule);
+  return [rule.minimo != null && '≥ ' + String(rule.minimo), rule.maximo != null && '≤ ' + String(rule.maximo)].filter(Boolean).join(' · ');
 }
 
 function ControlDialog({ item, versions, operations, close, saved }) {
@@ -31,15 +25,15 @@ function ControlDialog({ item, versions, operations, close, saved }) {
     onSave={form => {
       const body = { versionId: version, operacionId: form.get('operacionId') || null, nombre: form.get('nombre').trim(),
         unidad: form.get('unidad').trim(), obligatorio: form.has('obligatorio'), criterio: limits(form) };
-      return item.id ? put('controles-calidad/' + item.id, body) : post('controles-calidad', body);
+      return saveQuality('controles-calidad', item.id, body);
     }}>
     <Select label="Versión del producto" required value={version} onChange={e => setVersion(e.target.value)} options={[...versions]} />
     <Select label="Operación" key={version} name="operacionId" placeholder="Toda la versión" defaultValue={item.operacionId ?? ''}
       options={[...operations.values()].filter(o => o.versionId === version).map(o => [o.id, o.secuencia + ' · ' + o.nombre])} />
     <label>Nombre del control<input name="nombre" required defaultValue={item.nombre} /></label>
     <label>Unidad de medida<input name="unidad" required defaultValue={item.unidad} /></label>
-    <label>Mínimo<input type="number" step="any" name="minimo" defaultValue={item.criterio?.minimo} /></label>
-    <label>Máximo<input type="number" step="any" name="maximo" defaultValue={item.criterio?.maximo} /></label>
+    <label>Mínimo<input inputMode="decimal" name="minimo" defaultValue={String(item.criterio?.minimo ?? '')} /></label>
+    <label>Máximo<input inputMode="decimal" name="maximo" defaultValue={String(item.criterio?.maximo ?? '')} /></label>
     <label className="check"><input name="obligatorio" type="checkbox" defaultChecked={item.obligatorio ?? true} /> Obligatorio</label>
     <p className="muted">Los límites se aplican a nuevas inspecciones. Las anteriores conservan sus criterios.</p>
   </FormDialog>;
@@ -119,7 +113,7 @@ export function Results({ data, target, saved, pending }) {
 function InspectionDetail({ id, saved }) {
   const path = 'inspecciones/' + id;
   const request = useRequest(useCallback(async signal => {
-    const detail = await api('/api/v1/' + path, { signal });
+    const detail = await api('/api/v1/' + path, { signal }, parseQuality);
     const evaluation = detail.registroPorMuestras ? await api('/api/v1/' + path + '/evaluacion', { signal }) : null;
     return { detail, evaluation };
   }, [path]));
@@ -146,13 +140,13 @@ function InspectionDetail({ id, saved }) {
         row={({ sample, control, result }) => {
           const reading = readings.get(result?.id);
           return <tr key={sample.id + control.controlId}><td data-label="Muestra">{sample.numero}</td><td data-label="Control">{control.nombre} {control.obligatorio && '(obligatorio)'}</td>
-            <td data-label="Criterio">{criterion(control.criterio)} {control.unidad}</td><td data-label="Valor">{result ? JSON.stringify(result.valor) + ' ' + (result.unidad ?? '') : '—'}</td>
+            <td data-label="Criterio">{criterion(control.criterio)} {control.unidad}</td><td data-label="Valor">{result ? stringify(result.valor) + ' ' + (result.unidad ?? '') : '—'}</td>
             <td data-label="Evaluación">{reading ? <Badge tone={reading.resultado === 'CONFORME' ? 'green' : 'red'} state={reading.resultado} /> : 'Sin medición'}</td>
             <td>{editable && <button onClick={() => setAction({ sample, control, result })}>{result ? 'Corregir' : 'Medir'}</button>}</td></tr>;
         }} />}
       {!!detail.resultadosSinMuestra.length && <Table caption="Resultados históricos" headers={['Control', 'Valor', 'Resultado']}
         rows={detail.resultadosSinMuestra} row={r => <tr key={r.id}><td data-label="Control">{controls.get(r.controlId)?.nombre || r.controlId}</td>
-          <td data-label="Valor">{JSON.stringify(r.valor)} {r.unidad}</td><td data-label="Resultado">{stateLabel(r.resultado)}</td></tr>} />}
+          <td data-label="Valor">{stringify(r.valor)} {r.unidad}</td><td data-label="Resultado">{stateLabel(r.resultado)}</td></tr>} />}
       {action && <MeasurementDialog action={action} path={path} id={id} missing={missing} close={() => setAction(null)}
         done={() => { setAction(null); saved('Inspección actualizada.'); }} />}
     </Panel>;
@@ -171,10 +165,10 @@ function MeasurementDialog({ action, path, id, missing, close, done }) {
   const { sample, control, result } = action;
   return <FormDialog title={result ? 'Corregir medición' : 'Registrar medición'} close={close} onSaved={done} onSave={form => {
     const body = { inspeccionId: id, muestraId: sample.id, controlId: control.controlId,
-      valor: number(form.get('valor')), unidad: control.unidad };
-    return result ? put('resultados-inspeccion/' + result.id, body) : post('resultados-inspeccion', body);
+      valor: decimal(form.get('valor')), unidad: control.unidad };
+    return saveQuality('resultados-inspeccion', result?.id, body);
   }}>
     <p>Muestra {sample.numero} · {control.nombre} · {criterion(control.criterio)} {control.unidad}</p>
-    <label>Valor medido<input type="number" step="any" name="valor" required defaultValue={result?.valor} /></label>
+    <label>Valor medido<input inputMode="decimal" name="valor" required defaultValue={String(result?.valor ?? '')} /></label>
   </FormDialog>;
 }
