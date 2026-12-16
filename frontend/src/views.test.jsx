@@ -1,3 +1,4 @@
 import './traceability.test.jsx';
 import './orderMaterials.test.jsx';
+import './inventory-operations.test.jsx';
 import './order-closing-review.test.jsx';
