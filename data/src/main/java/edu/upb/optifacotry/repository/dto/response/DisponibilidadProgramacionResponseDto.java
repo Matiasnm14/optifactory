@@ -13,10 +13,14 @@ public record DisponibilidadProgramacionResponseDto(
     }
 
     public record Materiales(Estado estado, BigDecimal cantidadObjetivo,
-                             List<UUID> operacionesSinRecetaVerificada, List<Material> requeridos) {
+                             List<UUID> operacionesSinRecetaVerificada, List<MaterialProgramacion> requeridos) {
     }
 
     public record Material(UUID articuloId, String nombre, String unidad, BigDecimal cantidadRequerida) {
+    }
+
+    public record MaterialProgramacion(UUID articuloId, String nombre, String unidad, BigDecimal cantidadRequerida,
+                                       BigDecimal coberturaReservada, BigDecimal saldoUtilizable, BigDecimal faltanteConfirmado) {
     }
 
     public record Personal(Estado estado, Integer dotacionMinima, List<TramoCobertura> dotacion,

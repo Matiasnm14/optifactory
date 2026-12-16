@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import javax.sql.DataSource;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
@@ -8168,6 +8169,122 @@ class OptifacotryApplicationTests {
 	}
 
 	@Test
+	void programacionDescuentaReservasBloqueadasYConfirmaElFaltanteDeLotesVencidos() throws Exception {
+		var caso = prepararCalidadLote("hu03-calidad-vigencia", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-calidad-vigencia");
+		jdbc.update("UPDATE lotes SET vencimiento = current_date + 1 WHERE id = ?", caso.lote());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+
+		jdbc.update("UPDATE lotes SET vencimiento = current_date + 7 WHERE id = ?", caso.lote());
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 10), caso.inventario());
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 15), caso.inventario());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(25));
+
+		String usos = "\"RESERVA\",\"CONSUMO_PRODUCCION\"";
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 5, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(20))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+	}
+
+	@Test
+	void programacionDescuentaElBloqueoExclusivoDeConsumoAntesYDespuesDeReservar() throws Exception {
+		var caso = prepararCalidadLote("hu03-bloqueo-solo-consumo", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-solo-consumo");
+		String usos = "\"CONSUMO_PRODUCCION\"";
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 5, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(20))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 20, UUID.randomUUID(), usos), caso.calidad());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+		altaComo("reservas-materiales", datosReservaCalidad(caso, 25), caso.inventario());
+		mvc.perform(consulta).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(25));
+	}
+
+	private MockHttpServletRequestBuilder consultaProgramacionConMateriales(LoteCalidadPrueba caso, String usuario) throws Exception {
+		String area = jdbc.queryForObject("SELECT area_id::text FROM ordenes_produccion WHERE id = ?", String.class, caso.orden());
+		var supervisor = usuarioDeArea(usuario, area, "SUPERVISION_PRODUCCION");
+		String version = altaVersionParaOrden(true);
+		UUID operacion = jdbc.queryForObject("SELECT operacion_producto_id FROM operaciones_orden WHERE id = ?",
+				UUID.class, caso.operacion());
+		jdbc.update("UPDATE operaciones_producto SET version_id = ?::uuid WHERE id = ?", version, operacion);
+		jdbc.update("UPDATE ordenes_produccion SET version_id = ?::uuid, cantidad_objetivo = 25 WHERE id = ?", version, caso.orden());
+		UUID linea = UUID.randomUUID();
+		jdbc.update("INSERT INTO lineas (id, area_id, nombre, activo) VALUES (?, ?::uuid, 'Línea para control de materiales', true)",
+				linea, area);
+		altaRecursoParaCompatibilidad(operacion.toString(), linea.toString(), null, supervisor);
+		Instant inicio = Instant.now().plus(3, ChronoUnit.DAYS);
+		return get("/api/v1/ordenes-produccion/{id}/disponibilidad-programacion", caso.orden())
+				.with(supervisor).param("lineaId", linea.toString()).param("inicioProgramado", inicio.toString())
+				.param("finProgramado", inicio.plus(2, ChronoUnit.HOURS).toString());
+	}
+
+	@Test
+	void programacionReconoceElCruceForzosoYConservaDisponibleElLoteDeReemplazo() throws Exception {
+		var caso = prepararCalidadLote("hu03-cruce-forzoso", false, 25);
+		var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-cruce-forzoso");
+		altaComo("bloqueos-lote", datosBloqueoCalidad(caso, 25, UUID.randomUUID(), "\"CONSUMO_PRODUCCION\""), caso.calidad());
+		String reserva = altaComo("reservas-materiales", datosReservaCalidad(caso, 25), caso.inventario()).path("id").asText();
+		String area = jdbc.queryForObject("SELECT area_id::text FROM ordenes_produccion WHERE id=?", String.class, caso.orden());
+		String datosLote = "{\"articuloId\":\"%s\",\"areaId\":\"%s\",\"codigo\":\"Reemplazo\"}".formatted(caso.articulo(), area);
+		UUID reemplazo = UUID.fromString(altaComo("lotes", datosLote, caso.inventario()).path("id").asText());
+		altaComo("movimientos-inventario", datosMovimiento("ENTRADA", caso.articulo(), caso.almacen(), reemplazo, 25,
+				UUID.randomUUID()), caso.inventario());
+		for (int i = 0; i < 2; i++) {
+			mvc.perform(consulta).andExpect(status().isOk())
+					.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+					.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(0))
+					.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(25))
+					.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
+			if (i == 0) {
+				enviarAlta("reservas-materiales/" + reserva + "/liberacion", "{\"motivo\":\"Reemplazo de lote\"}", caso.inventario())
+						.andExpect(status().isOk());
+			}
+		}
+	}
+
+	@Test
+	void programacionDistingueUnCruceInciertoDeUnoConfirmado() throws Exception {
+		for (boolean vinculado : List.of(false, true)) {
+			var caso = prepararCalidadLote("hu03-cruce-parcial-" + vinculado, false, 25);
+			var consulta = consultaProgramacionConMateriales(caso, "supervisor-programacion-cruce-parcial-" + vinculado);
+			String reserva = altaComo("reservas-materiales", datosReservaCalidad(caso, 10), caso.inventario()).path("id").asText();
+			String bloqueo = datosBloqueoCalidad(caso, 5, UUID.randomUUID(), "\"CONSUMO_PRODUCCION\"");
+			altaComo("bloqueos-lote", vinculado ? agregarCampo(bloqueo, "reservaId", reserva) : bloqueo, caso.calidad());
+			var resultado = mvc.perform(consulta).andExpect(status().isOk());
+			if (vinculado) {
+				resultado.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+						.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(5))
+						.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(15))
+						.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(5));
+			} else {
+				resultado.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+						.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").isEmpty())
+						.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").isEmpty());
+			}
+		}
+	}
+
+	@Test
 	void consultaLosMaterialesYLaCoberturaDePersonalEntreDosTurnos() throws Exception {
 		String area = altaArea("Área para disponibilidad de programación");
 		var supervisor = usuarioDeArea("supervisor-disponibilidad-programacion", area, "SUPERVISION_PRODUCCION");
@@ -8189,7 +8306,7 @@ class OptifacotryApplicationTests {
 		}
 		String orden = altaComo("ordenes-produccion", datosAltaOrden(area, version), supervisor).path("id").asText();
 		String articulo = alta("articulos", """
-				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg"}
+				{"codigo":"%s","nombre":"Material de la prueba","categoria":"Materia prima","unidad":"kg","activo":true,"requiereLote":false}
 				""".formatted("MAT-DISP-" + UUID.randomUUID())).path("id").asText();
 		String receta = "{\"operacionId\":\"%s\",\"articuloId\":\"%s\",\"cantidadPorUnidad\":%s}";
 		alta("materiales-requeridos", receta.formatted(corte, articulo, "0.5"));
@@ -8216,7 +8333,32 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.estado").value("NO_VERIFICADO"))
 				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada[0]").value(control))
-				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25));
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(25))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").isEmpty())
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").isEmpty());
+
+		UUID almacen = UUID.randomUUID();
+		UUID articuloId = UUID.fromString(articulo);
+		UUID ordenId = UUID.fromString(orden);
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Almacén de programación', true)", almacen);
+		String entrada = """
+				INSERT INTO movimientos_inventario (id, articulo_id, almacen_id, tipo, cantidad)
+				VALUES (?, ?, ?, 'ENTRADA', ?)
+				""";
+		jdbc.update(entrada, UUID.randomUUID(), articuloId, almacen, 10);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, almacen_id, cantidad, estado)
+				VALUES (?, ?, ?, ?, 5, 'ACTIVA')
+				""", UUID.randomUUID(), ordenId, articuloId, almacen);
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("FALTANTE"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].coberturaReservada").value(5))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(5))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(15));
+		jdbc.update(entrada, UUID.randomUUID(), articuloId, almacen, 20);
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("NO_VERIFICADO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
 
 		String datosPersona = """
 				{"identificacion":"%s","nombre":"Operario de programación","areaId":"%s","activo":true}
@@ -8243,7 +8385,14 @@ class OptifacotryApplicationTests {
 				.andExpect(jsonPath("$.personal.capacitaciones[0].capacitacionNombre").value("Capacitación de prueba"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[0].estado").value("CUBIERTO"))
 				.andExpect(jsonPath("$.personal.capacitaciones[0].tramos[1].estado").value("NO_VERIFICADO"));
-		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", UUID.fromString(orden));
+		alta("materiales-requeridos", receta.formatted(control, articulo, "0.4"));
+		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.materiales.estado").value("CUBIERTO"))
+				.andExpect(jsonPath("$.materiales.requeridos[0].cantidadRequerida").value(30))
+				.andExpect(jsonPath("$.materiales.requeridos[0].saldoUtilizable").value(25))
+				.andExpect(jsonPath("$.materiales.requeridos[0].faltanteConfirmado").value(0));
+		jdbc.update("DELETE FROM materiales_requeridos WHERE operacion_id = ?", UUID.fromString(control));
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = NULL WHERE id = ?", ordenId);
 		mvc.perform(consulta.with(supervisor)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.materiales.cantidadObjetivo").isEmpty())
 				.andExpect(jsonPath("$.materiales.operacionesSinRecetaVerificada.length()").value(1))

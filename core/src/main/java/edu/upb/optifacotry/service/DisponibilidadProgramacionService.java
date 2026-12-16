@@ -1,8 +1,9 @@
 package edu.upb.optifacotry.service;
 
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto;
-import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Material;
+import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.MaterialProgramacion;
 import edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Materiales;
+import edu.upb.optifacotry.repository.entity.Articulo;
 import edu.upb.optifacotry.repository.entity.OperacionProducto;
 import edu.upb.optifacotry.repository.repos.MaterialRequeridoRepository;
 import edu.upb.optifacotry.repository.repos.OperacionProductoRepository;
@@ -21,6 +22,8 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import static edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Estado.CUBIERTO;
+import static edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Estado.FALTANTE;
 import static edu.upb.optifacotry.repository.dto.response.DisponibilidadProgramacionResponseDto.Estado.NO_VERIFICADO;
 
 @Service
@@ -30,14 +33,16 @@ public class DisponibilidadProgramacionService {
     private final OperacionProductoRepository operaciones;
     private final MaterialRequeridoRepository materiales;
     private final CoberturaPersonalProgramacion personal;
+    private final MaterialesOrdenService inventario;
 
     public DisponibilidadProgramacionService(SeleccionProgramacion seleccion,
                                              OperacionProductoRepository operaciones, MaterialRequeridoRepository materiales,
-                                             CoberturaPersonalProgramacion personal) {
+                                             CoberturaPersonalProgramacion personal, MaterialesOrdenService inventario) {
         this.seleccion = seleccion;
         this.operaciones = operaciones;
         this.materiales = materiales;
         this.personal = personal;
+        this.inventario = inventario;
     }
 
     @PreAuthorize("@permisosService.tieneAlgunRol('SUPERVISION_PRODUCCION')")
@@ -46,16 +51,16 @@ public class DisponibilidadProgramacionService {
         var intervalo = new IntervaloConsulta(inicio, fin);
         var propuesta = seleccion.consultar(ordenId, lineaId);
         return new DisponibilidadProgramacionResponseDto(lineaId, inicio, fin,
-                requerimientoMateriales(propuesta.versionId(), propuesta.orden().getCantidadObjetivo()),
+                requerimientoMateriales(ordenId, propuesta.versionId(), propuesta.orden().getCantidadObjetivo(), fin),
                 personal.evaluar(propuesta.orden(), propuesta.linea(), intervalo));
     }
 
-    private Materiales requerimientoMateriales(UUID versionId, BigDecimal objetivo) {
+    private Materiales requerimientoMateriales(UUID ordenId, UUID versionId, BigDecimal objetivo, Instant fin) {
         var sinReceta = operaciones.findByVersion_Id(versionId, Pageable.unpaged()).stream()
                 .map(OperacionProducto::getId).collect(Collectors.toCollection(TreeSet::new));
         BigDecimal objetivoVerificado = objetivo != null && objetivo.signum() > 0 ? objetivo : null;
         var inconsistentes = new HashSet<UUID>();
-        var requeridos = new TreeMap<UUID, Material>();
+        var requeridos = new TreeMap<UUID, Requerimiento>();
         for (var requisito : materiales.findByOperacion_Version_IdOrderByIdAsc(versionId)) {
             UUID operacionId = requisito.getOperacion().getId();
             var articulo = requisito.getArticulo();
@@ -69,13 +74,28 @@ public class DisponibilidadProgramacionService {
             if (objetivoVerificado == null) {
                 continue;
             }
-            var material = new Material(articulo.getId(), articulo.getNombre(), articulo.getUnidad(),
-                    objetivoVerificado.multiply(cantidad));
-            requeridos.merge(articulo.getId(), material, (a, b) ->
-                    new Material(a.articuloId(), a.nombre(), a.unidad(), a.cantidadRequerida().add(b.cantidadRequerida())));
+            requeridos.merge(articulo.getId(), new Requerimiento(articulo, objetivoVerificado.multiply(cantidad)),
+                    (a, b) -> new Requerimiento(a.articulo(), a.cantidad().add(b.cantidad())));
         }
         sinReceta.addAll(inconsistentes);
-        // El saldo utilizable debe venir del contrato de Inventario. Aquí solo se calcula el requerimiento.
-        return new Materiales(NO_VERIFICADO, objetivoVerificado, List.copyOf(sinReceta), List.copyOf(requeridos.values()));
+        if (requeridos.isEmpty()) {
+            return new Materiales(NO_VERIFICADO, objetivoVerificado, List.copyOf(sinReceta), List.of());
+        }
+        var disponibilidad = inventario.paraProgramacion(ordenId, fin).stream()
+                .collect(Collectors.toMap(MaterialesOrdenService.Material::articuloId, material -> material));
+        var filas = requeridos.values().stream().map(requerido -> {
+            var articulo = requerido.articulo();
+            var saldo = disponibilidad.get(articulo.getId());
+            var faltante = saldo != null && saldo.requerida() != null
+                    && saldo.requerida().compareTo(requerido.cantidad()) == 0 ? saldo.faltante() : null;
+            return new MaterialProgramacion(articulo.getId(), articulo.getNombre(), articulo.getUnidad(), requerido.cantidad(),
+                    saldo == null ? null : saldo.coberturaUtilizable(), saldo == null ? null : saldo.disponible(), faltante);
+        }).toList();
+        boolean tieneFaltantes = filas.stream().anyMatch(fila -> fila.faltanteConfirmado() != null && fila.faltanteConfirmado().signum() > 0);
+        boolean coberturaVerificada = sinReceta.isEmpty() && filas.stream().allMatch(fila -> fila.faltanteConfirmado() != null);
+        var estado = tieneFaltantes ? FALTANTE : coberturaVerificada ? CUBIERTO : NO_VERIFICADO;
+        return new Materiales(estado, objetivoVerificado, List.copyOf(sinReceta), filas);
     }
+
+    private record Requerimiento(Articulo articulo, BigDecimal cantidad) {}
 }
