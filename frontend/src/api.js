@@ -53,14 +53,17 @@ export async function resources(required, optional, signal) {
   return Object.fromEntries(entries);
 }
 
-export async function post(resource, body) {
+async function write(resource, body, method) {
   const csrf = await api('/api/v1/csrf');
   return api(`/api/v1/${resource}`, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
     body: JSON.stringify(body),
   });
 }
+
+export const post = (resource, body) => write(resource, body, 'POST');
+export const put = (resource, body) => write(resource, body, 'PUT');
 
 export async function withOrderProgress(data, signal, include) {
   const orders = (data['ordenes-produccion'] ?? []).filter(include);

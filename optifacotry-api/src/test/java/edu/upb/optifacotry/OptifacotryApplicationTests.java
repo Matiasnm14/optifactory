@@ -5369,7 +5369,9 @@ class OptifacotryApplicationTests {
 		var revision = deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk())
 				.andExpect(jsonPath("$.estado").value("JUSTIFICADA"))
 				.andExpect(jsonPath("$.estadoOrden").value("FINALIZADA"))
+				.andExpect(jsonPath("$.controlCierre.bloqueos").isEmpty())
 				.andExpect(jsonPath("$.diferenciaAceptadas").value(-5))
+				.andExpect(jsonPath("$.diferenciaAceptadasExacta").value("-5"))
 				.andExpect(jsonPath("$.avance.rechazadas").value(5)));
 		assertThat(deserializar(justificarResultado(orden, motivo, actor).andExpect(status().isOk()))).isEqualTo(revision);
 		justificarResultado(orden, motivo.replace("Cinco unidades descartadas", "Motivo distinto"), actor)
@@ -5381,6 +5383,7 @@ class OptifacotryApplicationTests {
 		var correccion = altaComo("correcciones-produccion", datos.toString(), actor);
 		mvc.perform(get("/api/v1/ordenes-produccion/{id}/revision-final", orden).with(actor))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("REQUIERE_JUSTIFICACION"))
+				.andExpect(jsonPath("$.controlCierre.bloqueos[0]").value("JUSTIFICACION_REQUERIDA"))
 				.andExpect(jsonPath("$.diferenciaAceptadas").value(-4))
 				.andExpect(jsonPath("$.justificacionVigente").isEmpty());
 		justificarResultado(orden, motivo, actor).andExpect(status().isConflict());
@@ -5397,6 +5400,250 @@ class OptifacotryApplicationTests {
 	private ResultActions justificarResultado(String orden, String cuerpo, RequestPostProcessor actor) throws Exception {
 		return mvc.perform(put("/api/v1/ordenes-produccion/{id}/revision-final/justificacion", orden)
 				.with(actor).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+	}
+
+	@Test
+	void cerrarOrdenRevalidaResultadoReservasYJustificacionYConservaLaRevision() throws Exception {
+		var actor = user("operador");
+		String orden = ordenParaCierre(95);
+		String solicitud = "{\"revisionEsperada\":1}";
+		transicionTerminal(orden, "cerrar", solicitud, actor).andExpect(status().isConflict());
+		var justificacion = deserializar(justificarResultado(orden,
+				"{\"revisionEsperada\":1,\"motivo\":\"Cinco descartes\"}", actor).andExpect(status().isOk()));
+		String justificacionId = justificacion.path("justificacionVigente").path("id").asText();
+		transicionTerminal(orden, "cerrar", solicitud, actor).andExpect(status().isConflict());
+		solicitud = "{\"revisionEsperada\":1,\"justificacionIdEsperada\":\"%s\"}".formatted(justificacionId);
+		UUID reserva = reservaParaTransicion(orden, null);
+		transicionTerminal(orden, "cerrar", solicitud, actor).andExpect(status().isConflict());
+		enviarAlta("reservas-materiales/" + reserva + "/liberacion", "{\"motivo\":\"Devolución\"}", actor)
+				.andExpect(status().isOk());
+		transicionTerminal(orden, "cerrar", solicitud, actor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("CERRADA"));
+		transicionTerminal(orden, "cerrar", solicitud, actor).andExpect(status().isConflict());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/historial", orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].tipo").value("CERRAR"))
+				.andExpect(jsonPath("$.content[0].detalle.aceptadas").value("95"))
+				.andExpect(jsonPath("$.content[0].detalle.justificacionId").value(justificacionId));
+		var operador = usuarioDeArea("operador-lectura-cierre", areaPruebas, "OPERACION");
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/historial", orden).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].tipo").value("CERRAR"))
+				.andExpect(jsonPath("$.content[0].detalle.justificacionId").doesNotExist());
+	}
+
+	@Test
+	void cancelarOrdenProtegePermisosMotivoYReservasFueraDeAmbito() throws Exception {
+		String orden = ordenParaCorreccion();
+		String areaAjena = altaArea("Área fuera de alcance al cancelar");
+		var actor = user("operador");
+		var otro = usuarioDeArea("otro-supervisor-cancelar", areaAjena, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-cancelar", areaPruebas, "OPERACION");
+		UUID visible = reservaParaTransicion(orden, null), oculta = reservaParaTransicion(orden, areaAjena);
+		String operacion = jdbc.queryForObject("SELECT operacion_consolidacion_id::text FROM ordenes_produccion WHERE id=?::uuid", String.class, orden);
+		String turno = turnoParaCorreccion();
+		String avance = datosAvance(operacion, turno);
+		var avanceOriginal = deserializar(enviarAlta("registros-produccion", avance, actor).andExpect(status().isCreated()));
+		String solicitud = solicitudCancelacion("EN_PRODUCCION");
+		transicionTerminal(orden, "cancelar", solicitud, operador).andExpect(status().isForbidden());
+		transicionTerminal(orden, "cancelar", solicitud, otro).andExpect(status().isNotFound());
+		transicionTerminal(orden, "cerrar", "{\"revisionEsperada\":1}", operador).andExpect(status().isForbidden());
+		transicionTerminal(orden, "cerrar", "{\"revisionEsperada\":1}", otro).andExpect(status().isNotFound());
+		transicionTerminal(orden, "cancelar", solicitud.replace("\"Decisión de Supervisión\"", "123"), actor)
+				.andExpect(status().isBadRequest());
+		transicionTerminal(orden, "cancelar", solicitud.replace("Decisión de Supervisión", "\u200b\u00a0"), actor)
+				.andExpect(status().isBadRequest());
+		transicionTerminal(orden, "cancelar", solicitudCancelacion("PAUSADA"), actor).andExpect(status().isConflict());
+		transicionTerminal(orden, "cancelar", solicitud, actor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estado").value("CANCELADA"));
+		assertThat(deserializar(enviarAlta("registros-produccion", avance, actor).andExpect(status().isCreated())))
+				.isEqualTo(avanceOriginal);
+		enviarAlta("registros-produccion", datosAvance(operacion, turno), actor).andExpect(status().isConflict());
+		assertThat(jdbc.queryForObject("SELECT estado FROM reservas_materiales WHERE id = ?", String.class, visible)).isEqualTo("ACTIVA");
+		UUID evento = jdbc.queryForObject("SELECT id FROM eventos_orden WHERE orden_id=?::uuid AND tipo='CANCELAR'", UUID.class, orden);
+		assertThat(jdbc.queryForObject("SELECT detalle::text FROM eventos_orden WHERE id=?", String.class, evento))
+				.contains(visible.toString(), oculta.toString());
+		enviarAlta("reservas-materiales/" + visible + "/liberacion", "{\"motivo\":\"Devolución posterior\"}", actor)
+				.andExpect(status().isOk());
+		mvc.perform(get("/api/v1/ordenes-produccion/{id}/historial", orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.content[0].detalle.reservasPendientesIds", contains(visible.toString())))
+				.andExpect(jsonPath("$.content[0].motivo").value("Decisión de Supervisión"));
+		mvc.perform(get("/api/v1/eventos-orden/{id}", evento).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.detalle.reservasPendientesIds", contains(visible.toString())));
+		mvc.perform(get("/api/v1/eventos-orden/{id}", evento).with(operador)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.detalle").isEmpty());
+	}
+
+	@Test
+	void cierresYCancelacionesConcurrentesRegistranUnSoloEvento() throws Exception {
+		var actor = user("operador");
+		for (String accion : List.of("cerrar", "cancelar")) {
+			boolean cierre = accion.equals("cerrar");
+			String orden = cierre ? ordenParaCierre(100) : ordenParaCorreccion();
+			String cuerpo = cierre ? "{\"revisionEsperada\":1}" : solicitudCancelacion("EN_PRODUCCION");
+			try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
+				int pid = bloquearFilaHu13(conexion, "SELECT pg_backend_pid() FROM ordenes_produccion WHERE id=? FOR UPDATE", UUID.fromString(orden));
+				try {
+					var primera = ejecutor.submit(() -> transicionTerminal(orden, accion, cuerpo, actor).andReturn().getResponse().getStatus());
+					esperarBloqueoPostgresql(pid, "ordenes_produccion");
+					var segunda = ejecutor.submit(() -> transicionTerminal(orden, accion, cuerpo, actor).andReturn().getResponse().getStatus());
+					conexion.commit();
+					assertThat(List.of(primera.get(10, TimeUnit.SECONDS), segunda.get(10, TimeUnit.SECONDS)))
+							.containsExactlyInAnyOrder(200, 409);
+				} finally {
+					conexion.rollback();
+				}
+			}
+			assertThat(jdbc.queryForObject("SELECT count(*) FROM eventos_orden WHERE orden_id=?::uuid AND tipo=?",
+					Long.class, orden, cierre ? "CERRAR" : "CANCELAR")).isEqualTo(1L);
+		}
+	}
+
+	private String ordenParaCierre(int aceptadas) throws Exception {
+		String orden = ordenParaCorreccion();
+		var actor = user("operador");
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo=100 WHERE id=?::uuid", orden);
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		var reporte = datosReporteAvance(turnoParaCorreccion(), 0, 100, aceptadas, 100 - aceptadas, true);
+		enviarReporteAvance(orden, reporte.toString(), actor).andExpect(status().isCreated());
+		return orden;
+	}
+
+	@Test
+	void cancelacionConcurrenteConLiberacionCapturaElEstadoConfirmadoDeLaReserva() throws Exception {
+		String orden = ordenParaCorreccion();
+		UUID reserva = reservaParaTransicion(orden, null);
+		var actor = user("operador");
+		try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
+			int pid = bloquearFilaHu13(conexion, "SELECT pg_backend_pid() FROM reservas_materiales WHERE id=? FOR UPDATE", reserva);
+			try {
+				var liberar = ejecutor.submit(() -> enviarAlta("reservas-materiales/" + reserva + "/liberacion",
+						"{\"motivo\":\"Liberación concurrente\"}", actor).andReturn().getResponse().getStatus());
+				int pidLiberacion = esperarBloqueoPostgresql(pid, "reservas_materiales");
+				var cancelar = ejecutor.submit(() -> transicionTerminal(orden, "cancelar", solicitudCancelacion("EN_PRODUCCION"), actor)
+						.andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(pidLiberacion, "ordenes_produccion");
+				conexion.commit();
+				assertThat(liberar.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+				assertThat(cancelar.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		assertThat(jdbc.queryForObject("SELECT detalle -> 'reservasPendientesIds' FROM eventos_orden WHERE orden_id=?::uuid AND tipo='CANCELAR'",
+				String.class, orden)).isEqualTo("[]");
+	}
+
+	@Test
+	void cancelacionConcurrenteConAltaIncluyeLaReservaYBloqueaAltasPosteriores() throws Exception {
+		var caso = prepararCalidadLote("reserva-antes-de-cancelar", false, 10);
+		String orden = caso.orden().toString();
+		String area = jdbc.queryForObject("SELECT area_id::text FROM ordenes_produccion WHERE id=?", String.class, caso.orden());
+		var supervisor = usuarioDeArea("supervisor-cancelacion-reserva", area, "SUPERVISION_PRODUCCION");
+		UUID reserva;
+		try (var ejecutor = Executors.newFixedThreadPool(2); var conexion = dataSource.getConnection()) {
+			int pid = bloquearFilaHu13(conexion, "SELECT pg_backend_pid() FROM articulos WHERE id=? FOR UPDATE", caso.articulo());
+			try {
+				var alta = ejecutor.submit(() -> altaComo("reservas-materiales", datosReservaCalidad(caso, 2), caso.inventario()));
+				int pidAlta = esperarBloqueoPostgresql(pid, "articulos");
+				var cancelar = ejecutor.submit(() -> transicionTerminal(orden, "cancelar", solicitudCancelacion("EN_PRODUCCION"), supervisor)
+						.andReturn().getResponse().getStatus());
+				esperarBloqueoPostgresql(pidAlta, "ordenes_produccion");
+				conexion.commit();
+				reserva = UUID.fromString(alta.get(10, TimeUnit.SECONDS).path("id").asText());
+				assertThat(cancelar.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+			} finally {
+				conexion.rollback();
+			}
+		}
+		assertThat(jdbc.queryForObject("SELECT detalle -> 'reservasPendientesIds' FROM eventos_orden WHERE orden_id=? AND tipo='CANCELAR'",
+				String.class, caso.orden())).contains(reserva.toString());
+		enviarAlta("reservas-materiales", datosReservaCalidad(caso, 1), caso.inventario()).andExpect(status().isConflict());
+	}
+
+	private UUID reservaParaTransicion(String orden, String areaLote) {
+		UUID articulo = UUID.randomUUID(), lote = areaLote == null ? null : UUID.randomUUID();
+		UUID reserva = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad) VALUES (?, 'Material de transición', 'kg')", articulo);
+		if (lote != null) {
+			jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?::uuid)", lote, articulo, areaLote);
+		}
+		jdbc.update("INSERT INTO reservas_materiales (id, orden_id, articulo_id, lote_id, cantidad, estado) VALUES (?, ?::uuid, ?, ?, 5, 'ACTIVA')",
+				reserva, orden, articulo, lote);
+		return reserva;
+	}
+
+	private String solicitudCancelacion(String estado) {
+		return """
+				{"estadoEsperado":"%s","revisionEjecucionEsperada":0,"revisionProgramacionEsperada":0,"motivo":"Decisión de Supervisión"}
+				""".formatted(estado);
+	}
+
+	private ResultActions transicionTerminal(String orden, String accion, String cuerpo, RequestPostProcessor actor) throws Exception {
+		return mvc.perform(post("/api/v1/ordenes-produccion/{id}/" + accion, orden).with(actor).with(csrf())
+				.contentType(MediaType.APPLICATION_JSON).content(cuerpo));
+	}
+
+	@Test
+	void revisionDeCierreReflejaPendientesYLaLiberacionDeReservasDeLaOrden() throws Exception {
+		String orden = ordenParaCorreccion();
+		String otraOrden = ordenParaCorreccion();
+		UUID articulo = UUID.randomUUID(), vigente = UUID.randomUUID(), historica = UUID.randomUUID();
+		jdbc.update("UPDATE ordenes_produccion SET cantidad_objetivo = 10 WHERE id = ?::uuid", orden);
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad) VALUES (?, 'Material revisión final', 'kg')", articulo);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, cantidad, estado) VALUES
+				(?, ?::uuid, ?, 5, 'ACTIVA'), (?, ?::uuid, ?, 1, NULL),
+				(?, ?::uuid, ?, 3, ' liberada '), (?, ?::uuid, ?, 1, 'CONSUMIDA'),
+				(?, ?::uuid, ?, 2, 'CANCELADA'), (?, ?::uuid, ?, 9, 'ACTIVA')
+				""", vigente, orden, articulo, historica, orden, articulo,
+				UUID.randomUUID(), orden, articulo, UUID.randomUUID(), orden, articulo,
+				UUID.randomUUID(), orden, articulo, UUID.randomUUID(), otraOrden, articulo);
+		var actor = user("operador");
+		String turno = turnoParaCorreccion();
+		String ruta = "/api/v1/ordenes-produccion/{id}/revision-final";
+		var parcial = datosReporteAvance(turno, 0, 12, 10, 0, false).put("pendientes", 2);
+		enviarReporteAvance(orden, parcial.toString(), actor).andExpect(status().isCreated());
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("ESTADO_NO_FINALIZADO",
+						"RESULTADO_NO_CONFIRMADO", "UNIDADES_PENDIENTES", "RESERVAS_PENDIENTES")));
+		moverEjecucion(orden, "finalizar", actor).andExpect(status().isOk());
+		enviarReporteAvance(orden, datosReporteAvance(turno, 1, 12, 10, 2, true).toString(), actor)
+				.andExpect(status().isCreated());
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(2))
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("RESERVAS_PENDIENTES")));
+		for (var reserva : List.of(vigente, historica)) {
+			mvc.perform(post("/api/v1/reservas-materiales/{id}/liberacion", reserva).with(actor).with(csrf())
+					.contentType(MediaType.APPLICATION_JSON).content("{\"motivo\":\"Devolución al cierre\"}"))
+					.andExpect(status().isOk());
+		}
+		mvc.perform(get(ruta, orden).with(actor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.estadoOrden").value("FINALIZADA"))
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(0))
+				.andExpect(jsonPath("$.controlCierre.bloqueos").isEmpty());
+	}
+
+	@Test
+	void revisionDeCierreProtegeLaOrdenYLasReservasFueraDelArea() throws Exception {
+		String orden = ordenParaCorreccion();
+		String areaAjena = altaArea("Área ajena de revisión final");
+		var supervisor = usuarioDeArea("supervisor-revision-final", areaPruebas, "SUPERVISION_PRODUCCION");
+		var ajeno = usuarioDeArea("supervisor-ajeno-revision-final", areaAjena, "SUPERVISION_PRODUCCION");
+		var operador = usuarioDeArea("operador-revision-final", areaPruebas, "OPERACION");
+		UUID articulo = UUID.randomUUID(), lote = UUID.randomUUID(), reserva = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre) VALUES (?, 'Material fuera de alcance')", articulo);
+		jdbc.update("INSERT INTO lotes (id, articulo_id, area_id) VALUES (?, ?, ?::uuid)", lote, articulo, areaAjena);
+		jdbc.update("""
+				INSERT INTO reservas_materiales (id, orden_id, articulo_id, lote_id, cantidad, estado)
+				VALUES (?, ?::uuid, ?, ?, 5, 'ACTIVA')
+				""", reserva, orden, articulo, lote);
+		String ruta = "/api/v1/ordenes-produccion/{id}/revision-final";
+		mvc.perform(get(ruta, orden).with(operador)).andExpect(status().isForbidden());
+		mvc.perform(get(ruta, orden).with(ajeno)).andExpect(status().isNotFound());
+		var respuesta = deserializar(mvc.perform(get(ruta, orden).with(supervisor)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.controlCierre.reservasPendientesVisibles").value(0))
+				.andExpect(jsonPath("$.controlCierre.bloqueos", contains("ESTADO_NO_FINALIZADO",
+						"RESULTADO_NO_CONFIRMADO", "RESERVAS_FUERA_DE_ALCANCE"))));
+		assertThat(respuesta.toString()).doesNotContain(reserva.toString(), lote.toString(), articulo.toString());
 	}
 
 	@Test

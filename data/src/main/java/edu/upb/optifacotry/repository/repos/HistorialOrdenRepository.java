@@ -25,7 +25,7 @@ public class HistorialOrdenRepository {
                 UNION ALL
                 SELECT e.id, 'EVENTO', e.tipo, e.ocurrido_en, e.responsable_id,
                        e.estado_anterior, e.estado_nuevo, e.motivo,
-                       CASE WHEN e.tipo IN (:programacion) THEN e.detalle
+                       CASE WHEN e.tipo IN (:programacion) OR e.tipo IN (:terminales) THEN e.detalle
                             WHEN e.tipo = :justificar THEN jsonb_build_object(
                                 'revision', e.detalle -> 'revision', 'cantidadObjetivo', e.detalle -> 'cantidadObjetivo',
                                 'aceptadas', e.detalle -> 'aceptadas', 'diferenciaAceptadas', e.detalle -> 'diferenciaAceptadas')
@@ -87,9 +87,10 @@ public class HistorialOrdenRepository {
     }
 
     public Page<HistorialOrdenEventoResponseDto> consultar(UUID orden, UUID area, List<String> programacion,
-            List<String> eventos, String justificar, boolean supervisor, Pageable pagina) {
+            List<String> eventos, String justificar, List<String> terminales, boolean supervisor, Pageable pagina) {
         var parametros = Map.of("orden", orden, "area", area, "programacion", programacion, "eventos", eventos,
-                "justificar", justificar, "supervisor", supervisor, "limite", pagina.getPageSize(), "offset", pagina.getOffset());
+                "justificar", justificar, "terminales", terminales, "supervisor", supervisor,
+                "limite", pagina.getPageSize(), "offset", pagina.getOffset());
         var contenido = jdbc.query(CONSULTA, parametros, (rs, fila) -> {
             var fecha = rs.getObject("ocurrido_en", OffsetDateTime.class);
             var detalle = rs.getString("resumen");

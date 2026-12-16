@@ -1,20 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useRequest } from './api.js';
 import { stateLabel } from './metrics.js';
 import {
-  formatOrderDate, formatOrderQuantity, loadOrder, loadOrderCatalogs, loadOrderProgress, loadOrderShift, loadOrderTimeZone,
+  formatOrderDate, loadOrder, loadOrderCatalogs, loadOrderShift, loadOrderTimeZone,
 } from './order-detail.js';
 import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
+import { CancelOrderAction, OrderClosingReview } from './order-closing-review.jsx';
+import { ProductionResult } from './order-production-result.jsx';
 import { OrderMaterials } from './orderMaterials.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
-const resultStatus = {
-  SIN_OPERACION: 'Sin operación de consolidación',
-  SIN_REPORTES: 'Sin reportes',
-  PARCIAL: 'Avance parcial',
-  CONFIRMADO: 'Resultado confirmado',
-};
 const calendarDate = new Intl.DateTimeFormat('es-BO', { dateStyle: 'medium', timeZone: 'UTC' });
 const timestamp = { dateStyle: 'medium', timeStyle: 'short' };
 
@@ -58,44 +54,32 @@ function Schedule({ order, timeZone, zone, shift }) {
   </Panel>;
 }
 
-function ProductionResult({ order, progressRequest, unit }) {
-  const progress = progressRequest.data;
-  const target = order.cantidadObjetivoExacta ?? progress?.cantidadObjetivo ?? order.cantidadObjetivo;
-  return <Panel title="Resultados de producción" className="order-detail-panel"
-    meta={progress && <Badge tone={progress.estado === 'CONFIRMADO' ? 'green' : progress.estado === 'PARCIAL' ? 'amber' : 'neutral'}>
-      {resultStatus[progress.estado] ?? 'Sin datos'}
-    </Badge>}>
-    <Facts entries={[[ 'Meta de unidades aceptadas', formatOrderQuantity(target, unit) ]]} />
-    <Query request={progressRequest} forbiddenMessage="Sin acceso a esta sección.">{progress => <Facts entries={[
-      ['Procesadas', formatOrderQuantity(progress.procesadas, unit)],
-      ['Aceptadas', formatOrderQuantity(progress.aceptadas, unit)],
-      ['Rechazadas', formatOrderQuantity(progress.rechazadas, unit)],
-      ['Pendientes de revisión', formatOrderQuantity(progress.pendientes, unit)],
-      ['Aceptadas que faltan para la meta', formatOrderQuantity(progress.aceptadasFaltantes, unit)],
-    ]} />}</Query>
-  </Panel>;
-}
-
-function AuthorizedOrderDetail({ order, canManageMaterials }) {
+function AuthorizedOrderDetail({ order, canManageMaterials, onChanged }) {
   const { id, versionId, areaId, turnoId } = order;
   const catalogs = useRequest(useCallback(signal => loadOrderCatalogs(versionId, areaId, signal), [versionId, areaId]));
   const shift = useRequest(useCallback(signal => loadOrderShift(turnoId, signal), [turnoId]));
-  const progress = useRequest(useCallback(signal => loadOrderProgress(id, signal), [id]));
   const zone = useRequest(loadOrderTimeZone);
   const [reservationsVersion, setReservationsVersion] = useState(0);
+  const materials = useRef(null);
   const timeZone = zone.data?.zonaHoraria ?? 'UTC';
   const unit = catalogs.data?.product?.unidad;
   return <>
     <div className="order-detail-grid">
       <OrderFacts order={order} catalogs={catalogs} timeZone={timeZone} />
       <Schedule order={order} shift={shift} zone={zone} timeZone={timeZone} />
-      <ProductionResult order={order} progressRequest={progress} unit={unit} />
+      {canManageMaterials && order.estado === 'FINALIZADA'
+        ? <OrderClosingReview key={reservationsVersion} order={order} onChanged={onChanged}
+          onReviewReservations={() => materials.current?.focus()} />
+        : <ProductionResult order={order} unit={unit} />}
     </div>
+    {canManageMaterials && <CancelOrderAction order={order} onChanged={onChanged} />}
     <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
-    {canManageMaterials && <Panel title="Gestión de materiales y reservas">
-      <OrderMaterials orderId={id} state={order.estado}
-        onReservationsChanged={() => setReservationsVersion(version => version + 1)} />
-    </Panel>}
+    {canManageMaterials && <div ref={materials} tabIndex={-1}>
+      <Panel title="Gestión de materiales y reservas">
+        <OrderMaterials orderId={id} state={order.estado}
+          onReservationsChanged={() => setReservationsVersion(version => version + 1)} />
+      </Panel>
+    </div>}
     <OrderHistory orderId={id} timeZone={timeZone} unit={unit} />
   </>;
 }
@@ -103,13 +87,19 @@ function AuthorizedOrderDetail({ order, canManageMaterials }) {
 export function OrderDetail({ id, session }) {
   const load = useCallback(signal => loadOrder(id, signal), [id]);
   const request = useRequest(load);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const refreshDetail = () => {
+    request.refresh();
+    setDetailVersion(version => version + 1);
+  };
   const order = request.data;
   const identifier = order?.codigo || order?.id;
   return <>
     <Heading title={identifier ? `Orden ${identifier}` : 'Detalle de orden'} description="Datos, programación y resultados"
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
-      <Query request={request}>{order => <AuthorizedOrderDetail key={order.id} order={order}
+      <Query request={request}>{order => <AuthorizedOrderDetail key={`${order.id}:${order.estado}:${detailVersion}`} order={order}
+        onChanged={refreshDetail}
         canManageMaterials={session?.roles.includes('SUPERVISION_PRODUCCION')} />}</Query>}
   </>;
 }

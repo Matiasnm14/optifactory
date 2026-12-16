@@ -3,6 +3,8 @@ package edu.upb.optifacotry.controller;
 import edu.upb.optifacotry.repository.dto.request.ConsultaOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.CrearOrdenProduccionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.FinalizarOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CancelarOrdenRequestDto;
+import edu.upb.optifacotry.repository.dto.request.CerrarOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.JustificarResultadoOrdenRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OperacionConsolidacionRequestDto;
 import edu.upb.optifacotry.repository.dto.request.OrdenProduccionRequestDto;
@@ -181,6 +183,16 @@ public class OrdenProduccionController {
     @GetMapping("/{id}/revision-final")
     public RevisionFinalOrdenResponseDto revisionFinal(@PathVariable UUID id) {
         return finalizacion.consultar(id);
+    }
+
+    @PostMapping("/{id}/cerrar")
+    public OrdenProduccionResponseDto cerrar(@PathVariable UUID id, @Valid @RequestBody CerrarOrdenRequestDto request) {
+        return finalizacion.cerrar(id, request);
+    }
+
+    @PostMapping("/{id}/cancelar")
+    public OrdenProduccionResponseDto cancelar(@PathVariable UUID id, @Valid @RequestBody CancelarOrdenRequestDto request) {
+        return finalizacion.cancelar(id, request);
     }
 
     @PutMapping("/{id}/revision-final/justificacion")
