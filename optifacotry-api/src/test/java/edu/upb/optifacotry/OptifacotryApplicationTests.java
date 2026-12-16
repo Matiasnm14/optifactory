@@ -6647,6 +6647,7 @@ class OptifacotryApplicationTests {
 		var primera = consultarExistencias(ruta, inventario);
 		var saldo = saldoDe(primera, articulo, "LOTE");
 		assertThat(saldo.path("existentes").asInt()).isEqualTo(100);
+		assertThat(saldo.path("existentesExactos").asText()).isEqualTo("100");
 		assertThat(saldo.path("bloqueoGlobalAplicable").asInt()).isEqualTo(15);
 		assertThat(saldo.path("disponibles").asInt()).isEqualTo(85);
 		assertThat(saldo.path("estado").asText()).isEqualTo("VERIFICADO");
@@ -6696,6 +6697,23 @@ class OptifacotryApplicationTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(0))
 				.andExpect(jsonPath("$.content").isEmpty());
 		mvc.perform(get(ruta).param("loteId", "invalido").with(inventario)).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void inventarioConservaLaRepresentacionExactaDeCantidadesGrandes() throws Exception {
+		String area = altaArea("Área para precisión de inventario");
+		var actor = usuarioDeArea("inventario-precision-exacta", area, "INVENTARIO");
+		UUID articulo = UUID.randomUUID(), almacen = UUID.randomUUID();
+		jdbc.update("INSERT INTO articulos (id, nombre, unidad, requiere_lote, activo) VALUES (?, 'Precisión', 'kg', false, true)", articulo);
+		jdbc.update("INSERT INTO almacenes (id, nombre, activo) VALUES (?, 'Precisión', true)", almacen);
+		String cantidad = "1234567890123456.123456";
+		var entrada = altaComo("movimientos-inventario", """
+				{"tipo":"ENTRADA","articuloId":"%s","almacenId":"%s","cantidad":"%s","claveOperacion":"%s"}
+				""".formatted(articulo, almacen, cantidad, UUID.randomUUID()), actor);
+		assertThat(entrada.path("cantidadExacta").asText()).isEqualTo(cantidad);
+		var saldo = saldoDe(consultarExistencias("/api/v1/existencias-inventario", actor), articulo, "SIN_LOTE");
+		assertThat(saldo.path("existentesExactos").asText()).isEqualTo(cantidad);
+		assertThat(saldo.path("disponiblesExactos").asText()).isEqualTo(cantidad);
 	}
 
 	@Test

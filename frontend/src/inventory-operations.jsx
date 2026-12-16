@@ -45,31 +45,29 @@ export function Stock({ articles, stores, lots, version }) {
         rows={data.content} empty="No hay existencias para estos filtros." row={item => <tr key={[item.articuloId, item.almacenId, item.loteId, item.alcance].join(':')}>
           <td>{item.articuloNombre || item.articuloCodigo} <small>{item.unidad}</small></td><td>{item.almacenNombre}</td>
           <td>{item.loteCodigo || item.loteId || 'Sin lote'} <small>{item.alcance}</small></td>
-          <td>{decimal(item.existentes)}</td><td>{decimal(item.reservadas)}</td>
-          <td>{decimal(item.bloqueadas)}{item.bloqueoGlobalAplicable != null && <> · Global {decimal(item.bloqueoGlobalAplicable)}</>}</td>
-          <td>{decimal(item.disponibles)}</td><td>{decimal(item.deficit)}</td><td>{item.estado === 'NO_VERIFICADO' ? 'No verificado' : 'Verificado'}</td>
+          <td>{decimal(item.existentesExactos ?? item.existentes)}</td><td>{decimal(item.reservadasExactas ?? item.reservadas)}</td>
+          <td>{decimal(item.bloqueadasExactas ?? item.bloqueadas)}{item.bloqueoGlobalAplicable != null && <> · Global {decimal(item.bloqueoGlobalAplicableExacto ?? item.bloqueoGlobalAplicable)}</>}</td>
+          <td>{decimal(item.disponiblesExactos ?? item.disponibles)}</td><td>{decimal(item.deficitExacto ?? item.deficit)}</td><td>{item.estado === 'NO_VERIFICADO' ? 'No verificado' : 'Verificado'}</td>
         </tr>} />
       <Pagination page={data.page.number} totalPages={data.page.totalPages} setPage={setPage} />
     </>}</Query>}
   </Panel>;
 }
 
-function useIdempotentPost(resource, storageKey) {
-  return async body => {
-    const signature = JSON.stringify(body);
-    const previous = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
-    if (previous && previous.signature !== signature) throw new Error('Hay un envío pendiente. Reintentá con los mismos datos.');
-    const attempt = previous ?? { signature, key: crypto.randomUUID() };
-    sessionStorage.setItem(storageKey, JSON.stringify(attempt));
-    try {
-      const result = await post(resource, { ...body, claveOperacion: attempt.key });
-      sessionStorage.removeItem(storageKey);
-      return result;
-    } catch (error) {
-      if (error.status >= 400 && error.status < 500 && error.status !== 401) sessionStorage.removeItem(storageKey);
-      throw error;
-    }
-  };
+export async function postInventoryOnce(resource, storageKey, body) {
+  const signature = JSON.stringify(body);
+  const previous = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+  if (previous && previous.signature !== signature) throw new Error('Hay un envío pendiente. Reintentá con los mismos datos.');
+  const attempt = previous ?? { signature, key: crypto.randomUUID() };
+  sessionStorage.setItem(storageKey, JSON.stringify(attempt));
+  try {
+    const result = await post(resource, { ...body, claveOperacion: attempt.key });
+    sessionStorage.removeItem(storageKey);
+    return result;
+  } catch (error) {
+    if (!previous && error.status >= 400 && error.status < 500 && error.status !== 401) sessionStorage.removeItem(storageKey);
+    throw error;
+  }
 }
 
 function MovementForm({ data, session, close, saved }) {
@@ -79,12 +77,11 @@ function MovementForm({ data, session, close, saved }) {
   const [type, setType] = useState(previous?.tipo ?? 'ENTRADA');
   const [articleId, setArticleId] = useState(previous?.articuloId ?? '');
   const [originId, setOriginId] = useState(previous?.movimientoOrigenId ?? '');
-  const send = useIdempotentPost('movimientos-inventario', storageKey);
   const origin = data.movements.find(m => m.id === originId);
   const article = data.articles.find(a => a.id === (origin?.articuloId || articleId));
   return <FormDialog title="Registrar movimiento" close={close} onSaved={saved} submitLabel="Registrar movimiento" onSave={form => {
     const optional = name => form.get(name) || null;
-    return send({ tipo: type, articuloId: origin?.articuloId || articleId, almacenId: origin?.almacenId || form.get('almacenId'),
+    return postInventoryOnce('movimientos-inventario', storageKey, { tipo: type, articuloId: origin?.articuloId || articleId, almacenId: origin?.almacenId || form.get('almacenId'),
       loteId: origin ? origin.loteId : optional('loteId'), cantidad: form.get('cantidad'),
       operacionOrdenId: type === 'SALIDA' ? optional('operacionOrdenId') : null,
       intervencionId: type === 'SALIDA' ? optional('intervencionId') : null,
@@ -93,7 +90,7 @@ function MovementForm({ data, session, close, saved }) {
     <Select label="Tipo" value={type} onChange={event => { setType(event.target.value); setOriginId(''); }} required
       options={ [['ENTRADA', 'Entrada'], ['SALIDA', 'Salida'], ['DEVOLUCION', 'Devolución']] } />
     {type === 'DEVOLUCION' ? <Select label="Salida original" value={originId} onChange={e => setOriginId(e.target.value)} required
-      options={data.movements.filter(m => m.tipo === 'SALIDA').map(m => [m.id, `${m.id} · ${decimal(m.cantidad)}`])} /> : <>
+      options={data.movements.filter(m => m.tipo === 'SALIDA').map(m => [m.id, `${m.id} · ${decimal(m.cantidadExacta ?? m.cantidad)}`])} /> : <>
       <Select label="Artículo" value={articleId} onChange={e => setArticleId(e.target.value)} required options={data.articles.filter(a => a.activo).map(a => [a.id, articleLabel(a)])} />
       <Select label="Almacén" name="almacenId" required defaultValue={previous?.almacenId ?? ''} options={data.stores.filter(a => a.activo).map(a => [a.id, a.nombre || a.id])} />
       {article?.requiereLote && <Select key={articleId} label="Lote" name="loteId" required defaultValue={previous?.loteId ?? ''}
@@ -116,7 +113,7 @@ export function Movements({ articles, stores, lots, movements, session, onChange
       headers={['Fecha', 'Tipo', 'Artículo', 'Almacén', 'Lote', 'Cantidad', 'Origen']} row={m => <tr key={m.id}>
         <td>{m.registradoEn ? new Date(m.registradoEn).toLocaleString('es-BO') : 'Sin fecha'}</td><td>{m.tipo}</td>
         <td>{articles.find(a => a.id === m.articuloId)?.nombre || m.articuloId}</td><td>{stores.find(s => s.id === m.almacenId)?.nombre || m.almacenId}</td>
-        <td>{lots.find(l => l.id === m.loteId)?.codigo || m.loteId || 'Sin lote'}</td><td>{decimal(m.cantidad)}</td>
+        <td>{lots.find(l => l.id === m.loteId)?.codigo || m.loteId || 'Sin lote'}</td><td>{decimal(m.cantidadExacta ?? m.cantidad)}</td>
         <td>{m.movimientoOrigenId || m.operacionOrdenId || m.intervencionId || m.detalleRecepcionId || '—'}</td>
       </tr>} /><Pagination page={data.page.number} totalPages={data.page.totalPages} setPage={setPage} /></>}</Query>
     {open && <MovementForm data={{ articles, stores, lots, movements }} session={session} close={() => setOpen(false)}
@@ -151,9 +148,8 @@ function ReceiptDetailForm({ reception, articles, lots, session, close, saved })
   const previous = pending ? JSON.parse(pending.signature) : null;
   const [articleId, setArticleId] = useState(previous?.articuloId ?? '');
   const article = articles.find(a => a.id === articleId);
-  const send = useIdempotentPost('detalles-recepcion', storageKey);
   return <FormDialog title="Registrar detalle de recepción" close={close} onSaved={saved} submitLabel="Guardar detalle" onSave={form =>
-    send({ recepcionId: reception.id, articuloId: articleId, loteId: form.get('loteId') || null,
+    postInventoryOnce('detalles-recepcion', storageKey, { recepcionId: reception.id, articuloId: articleId, loteId: form.get('loteId') || null,
       cantidad: form.get('cantidad'), cantidadEsperada: form.get('cantidadEsperada') || null,
       referenciaLineaCompra: form.get('referenciaLineaCompra') || null, condicion: form.get('condicion'),
       observaciones: form.get('observaciones') || null })}>
@@ -173,7 +169,7 @@ function ReceiptDetailForm({ reception, articles, lots, session, close, saved })
 function BookReceipt({ detail, stores, close, saved }) {
   return <FormDialog title="Contabilizar recepción" close={close} onSaved={saved} submitLabel="Contabilizar"
     onSave={form => post(`detalles-recepcion/${detail.id}/contabilizacion`, { almacenId: form.get('almacenId') })}>
-    <p>Cantidad recibida {decimal(detail.cantidad)}</p>
+    <p>Cantidad recibida {decimal(detail.cantidadExacta ?? detail.cantidad)}</p>
     <Select name="almacenId" label="Almacén" required options={stores.filter(s => s.activo).map(s => [s.id, s.nombre || s.id])} />
   </FormDialog>;
 }
@@ -207,7 +203,7 @@ export function Receipts({ articles, stores, lots, movements, session, onChanged
           rows={data.details.filter(d => d.recepcionId === selected.id)} empty="Esta recepción aún no tiene detalles." row={d => {
             const movement = movements.find(m => m.detalleRecepcionId === d.id && m.tipo === 'ENTRADA');
             return <tr key={d.id}><td>{articles.find(a => a.id === d.articuloId)?.nombre || d.articuloId}</td>
-              <td>{lots.find(l => l.id === d.loteId)?.codigo || d.loteId || 'Sin lote'}</td><td>{decimal(d.cantidad)}</td>
+              <td>{lots.find(l => l.id === d.loteId)?.codigo || d.loteId || 'Sin lote'}</td><td>{decimal(d.cantidadExacta ?? d.cantidad)}</td>
               <td>{d.condicion}</td><td>{d.observaciones || '—'}</td><td>{movement ? `Movimiento ${movement.id}` :
                 d.condicion === 'CONFORME' ? <button onClick={() => setDialog(d)}>Contabilizar</button> : 'Pendiente de revisión'}</td></tr>;
           }} />

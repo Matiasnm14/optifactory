@@ -101,12 +101,12 @@ export function Inventory({ session }) {
               {item.loteId && <small className="block">{lotLabel({ id: item.loteId, codigo: item.loteCodigo, duplicado: true })}</small>}
             </td><td>{item.cantidadNoFinita ? 'Sin verificar' : formatNumber(item.cantidad)}</td>
             <td><Badge tone={open.has(item.estado) ? 'green' : 'neutral'} state={item.estado} /></td>
-            <td><ReservationActions reservation={item} saved={() => { setMessage('Reserva liberada.'); request.refresh(); }} /></td>
+            <td><ReservationActions reservation={item} saved={() => { setMessage('Reserva liberada.'); setInventoryVersion(n => n + 1); request.refresh(); }} /></td>
           </tr>} /></Panel>
       </>;
     }}</Query>
     {create && request.data && <NewReservation data={request.data} close={() => setCreate(false)} saved={() => {
-      setCreate(false); setMessage('Reserva registrada.'); request.refresh();
+      setCreate(false); setMessage('Reserva registrada.'); setInventoryVersion(n => n + 1); request.refresh();
     }} />}
   </>;
 }
