@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { api, post, put, useRequest } from './api.js';
 import { formatOrderQuantity } from './order-detail.js';
+import { ProductionQuantities } from './order-production-result.jsx';
 import { Dialog, FormDialog, Panel, Query } from './ui.jsx';
 
 const cancelable = new Set(['BORRADOR', 'PROGRAMADA', 'EN_PRODUCCION', 'PAUSADA']);
@@ -69,17 +70,23 @@ function ClosingActions({ orderId, review, onChanged }) {
   </>;
 }
 
-export function OrderClosingReview({ orderId, onReviewReservations, onChanged }) {
-  const request = useFinalReview(orderId);
-  return <Panel title="Revisión para el cierre" meta={
+export function ClosingReviewContent({ order, review, onReviewReservations, onChanged }) {
+  return <>
+    <ProductionQuantities progress={review.avance} target={order.cantidadObjetivoExacta} unit={review.unidad} />
+    <ClosingReviewSummary review={review} onReviewReservations={onReviewReservations} />
+    {review.estadoOrden === 'FINALIZADA' && <ClosingActions orderId={order.id} review={review} onChanged={onChanged} />}
+  </>;
+}
+
+export function OrderClosingReview({ order, onReviewReservations, onChanged }) {
+  const request = useFinalReview(order.id);
+  return <Panel title="Revisión para el cierre" className="order-detail-panel" meta={
     <button onClick={request.refresh} disabled={request.pending}>Actualizar revisión</button>
   }>
-    {request.pending ? <p role="status">Consultando los controles de cierre…</p> :
-      <Query request={request} forbiddenMessage="Sin acceso a la revisión de cierre.">{review => <>
-        <ClosingReviewSummary review={review} onReviewReservations={onReviewReservations} />
-        {review.estadoOrden === 'FINALIZADA' && <ClosingActions orderId={orderId} review={review}
-          onChanged={onChanged} />}
-      </>}</Query>}
+    {request.pending ? <p role="status">Actualizando el resultado y los controles de cierre…</p> :
+      <Query request={request} forbiddenMessage="Sin acceso a la revisión de cierre.">{review =>
+        <ClosingReviewContent order={order} review={review} onReviewReservations={onReviewReservations} onChanged={onChanged} />
+      }</Query>}
   </Panel>;
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { formatOrderQuantity } from './order-detail.js';
-import { CancelOrderAction, ClosingReviewSummary } from './order-closing-review.jsx';
+import { CancelOrderAction, ClosingReviewContent, ClosingReviewSummary } from './order-closing-review.jsx';
 
 test('muestra las reservas pendientes y enlaza con el flujo de liberación', () => {
   const html = render(<ClosingReviewSummary review={{
@@ -37,6 +37,32 @@ test('usa la diferencia decimal exacta en la revisión', () => {
     controlCierre: { reservasPendientesVisibles: 0, bloqueos: ['JUSTIFICACION_REQUERIDA'] },
   }} />);
   assert.ok(html.includes(formatOrderQuantity(difference, 'kg')));
+});
+
+test('las cantidades visibles y el cierre cambian juntos al recibir una revisión corregida', () => {
+  const order = { id: 'orden', cantidadObjetivoExacta: '100' };
+  const review = {
+    estadoOrden: 'FINALIZADA', estado: 'REQUIERE_JUSTIFICACION', unidad: 'ud', diferenciaAceptadas: -5,
+    avance: { revision: 1, procesadas: 100, aceptadas: 95, rechazadas: 5, pendientes: 0, aceptadasFaltantes: 5 },
+    controlCierre: { reservasPendientesVisibles: 0, bloqueos: ['JUSTIFICACION_REQUERIDA'] },
+  };
+  const before = render(<ClosingReviewContent order={order} review={review} />);
+  assert.match(before, /Aceptadas<\/dt><dd>95 ud/);
+  assert.match(before, /Rechazadas<\/dt><dd>5 ud/);
+  assert.match(before, /Diferencia respecto de la meta<\/dt><dd>-5 ud/);
+  assert.doesNotMatch(before, /Cerrar orden/);
+
+  const corrected = {
+    ...review, estado: 'SIN_DIFERENCIA', diferenciaAceptadas: 0,
+    avance: { ...review.avance, aceptadas: 100, rechazadas: 0, aceptadasFaltantes: 0, ultimaCorreccionId: 'correccion' },
+    controlCierre: { reservasPendientesVisibles: 0, bloqueos: [] },
+  };
+  const after = render(<ClosingReviewContent order={order} review={corrected} />);
+  assert.match(after, /Aceptadas<\/dt><dd>100 ud/);
+  assert.match(after, /Rechazadas<\/dt><dd>0 ud/);
+  assert.match(after, /Diferencia respecto de la meta<\/dt><dd>0 ud/);
+  assert.match(after, /Cerrar orden/);
+  assert.doesNotMatch(after, /Aceptadas<\/dt><dd>95 ud/);
 });
 
 test('la ficha ofrece cancelar solo desde los cuatro estados permitidos', () => {
