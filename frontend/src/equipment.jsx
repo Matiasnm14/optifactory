@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { post, resources, useRequest } from './api.js';
 import { byId, groupBy, shortDate, showDate } from './metrics.js';
 import { Badge, Empty, FormDialog, Heading, Icon, Panel, Query, Select, Table } from './ui.jsx';
+import { Maintenance } from './maintenance.jsx';
 
-const loadEquipment = signal => resources(['maquinas'],
-  ['lineas', 'paradas', 'causas-parada', 'planes-preventivos', 'revisiones-preventivas',
-    'intervenciones', 'estimaciones-reparacion', 'historial-estados-operativos'], signal);
+const loadEquipment = signal => resources([],
+  ['maquinas', 'lineas', 'paradas', 'causas-parada', 'planes-preventivos', 'revisiones-preventivas',
+    'intervenciones', 'estimaciones-reparacion', 'intervenciones/previsiones-reparacion', 'historial-estados-operativos'], signal);
 
 function ReportFailure({ machine, causes, session, saved, close }) {
   return <FormDialog title="Registrar avería" close={close} onSaved={saved} submitLabel="Registrar avería"
@@ -47,10 +48,10 @@ export function Equipment({ id, session, navigate }) {
         <a className="button" href="/integracion/">Integración simulada <Icon name="arrow" /></a>} />
     {message && <p className="success" role="status">{message}</p>}
     <Query request={request}>{data => {
-      const machines = byId(data.maquinas);
+      const machines = byId(data.maquinas || []);
       const lines = byId(data.lineas);
       const plans = byId(data['planes-preventivos']);
-      const selected = id ? machines.get(id) : data.maquinas[0];
+      const selected = id ? machines.get(id) : data.maquinas?.[0];
       const causes = byId(data['causas-parada']);
       const open = groupBy(data.paradas?.filter(stop => !stop.fin).sort((a, b) => Date.parse(b.inicio) - Date.parse(a.inicio)), 'maquinaId');
       const snapshots = groupBy(data['historial-estados-operativos']?.filter(row => row.maquinaId).sort((a, b) =>
@@ -69,15 +70,17 @@ export function Equipment({ id, session, navigate }) {
       const interventionIds = new Set((interventions.get(selected?.id) || []).map(item => item.id));
       const estimate = (data['estimaciones-reparacion'] ?? []).filter(item => interventionIds.has(item.intervencionId))
         .sort((a, b) => Date.parse(b.registradaEn) - Date.parse(a.registradaEn))[0];
+      const forecast = (data['intervenciones/previsiones-reparacion'] ?? []).find(item => item.maquinaId === selected?.id);
       return <>
         <div className="view-tabs" aria-label="Vistas de equipos">
           <button aria-pressed={!planTab} onClick={() => setPlanTab(false)}>Máquinas <span>{machines.size}</span></button>
           <button aria-pressed={planTab} onClick={() => setPlanTab(true)}>Plan de mantenimiento</button>
         </div>
         {id && !selected && <Empty>Este equipo no está disponible en tus áreas.</Empty>}
+        {!data.maquinas && <p>No tienes acceso al catálogo de máquinas. Para solicitar mantenimiento, usa el identificador de la máquina.</p>}
         {!planTab ? <div className="dashboard-grid equipment-grid">
           <div className="stack">
-            <Panel><Table caption="Máquinas" rows={data.maquinas} empty="No hay máquinas en tus áreas."
+            <Panel><Table caption="Máquinas" rows={data.maquinas || []} empty={data.maquinas ? 'No hay máquinas en tus áreas.' : 'Catálogo de máquinas no disponible.'}
               headers={['ID', 'Máquina', 'Estado', 'Próximo mantenimiento']} row={machine => <tr key={machine.id}
                 className={machine.id === selected?.id ? 'selected-row' : ''}>
                 <td className="code">{machine.codigo || '—'}</td>
@@ -96,7 +99,7 @@ export function Equipment({ id, session, navigate }) {
               <div><dt>Línea</dt><dd>{lines.get(selected.lineaId)?.nombre || 'Sin línea disponible'}</dd></div>
               <div><dt>Ubicación</dt><dd>{selected.ubicacion || 'Sin registro'}</dd></div>
               <div><dt>Avería abierta</dt><dd>{stop?.descripcion || causes.get(stop?.causaId)?.nombre || 'Sin registro'}</dd></div>
-              <div><dt>Fin estimado de reparación</dt><dd>{showDate(estimate?.finalizacionEstimada)}</dd></div>
+              <div><dt>Fin estimado de reparación</dt><dd>{showDate(forecast?.finalizacionPrevista || estimate?.finalizacionEstimada)}</dd></div>
             </dl>
             {selected.activo !== false && session?.roles.includes('SUPERVISION_PRODUCCION') &&
               <button className="primary" onClick={() => { setReport(selected); setMessage(''); }}>Registrar avería</button>}
@@ -110,6 +113,7 @@ export function Equipment({ id, session, navigate }) {
               <td>{item.claveVencimiento || '—'}</td><td>{showDate(item.inicioIndisponibilidad)}</td><td><Badge state={item.estado} /></td>
             </tr>} />
         </Panel>}
+        {!planTab && <Maintenance machine={selected} stops={data.paradas} session={session} onChanged={request.refresh} />}
         {report && <ReportFailure machine={report} causes={[...causes.values()]} session={session} close={() => setReport(null)}
           saved={() => { setReport(null); setMessage('Avería registrada.'); request.refresh(); }} />}
       </>;
