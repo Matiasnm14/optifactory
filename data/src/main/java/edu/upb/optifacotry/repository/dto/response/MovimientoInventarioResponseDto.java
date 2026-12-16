@@ -1,5 +1,6 @@
 package edu.upb.optifacotry.repository.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -20,4 +21,6 @@ public record MovimientoInventarioResponseDto(
     UUID claveOperacion,
     UUID reprocesoId
 ) {
+    @JsonProperty("cantidadExacta")
+    public String cantidadExacta() { return cantidad == null ? null : cantidad.toPlainString(); }
 }
