@@ -8,6 +8,8 @@ import { OrderResources } from './order-resources.jsx';
 import { OrderHistory } from './order-history.jsx';
 import { CancelOrderAction, OrderClosingReview } from './order-closing-review.jsx';
 import { ProductionResult } from './order-production-result.jsx';
+import { OrderExecution } from './order-execution.jsx';
+import { OrderReporting } from './order-reporting.jsx';
 import { OrderMaterials } from './orderMaterials.jsx';
 import { Badge, Empty, Heading, Notice, Panel, Query } from './ui.jsx';
 
@@ -54,7 +56,7 @@ function Schedule({ order, timeZone, zone, shift }) {
   </Panel>;
 }
 
-function AuthorizedOrderDetail({ order, canManageMaterials, onChanged }) {
+function AuthorizedOrderDetail({ order, canManageMaterials, onChanged, session }) {
   const { id, versionId, areaId, turnoId } = order;
   const catalogs = useRequest(useCallback(signal => loadOrderCatalogs(versionId, areaId, signal), [versionId, areaId]));
   const shift = useRequest(useCallback(signal => loadOrderShift(turnoId, signal), [turnoId]));
@@ -72,6 +74,12 @@ function AuthorizedOrderDetail({ order, canManageMaterials, onChanged }) {
           onReviewReservations={() => materials.current?.focus()} />
         : <ProductionResult order={order} unit={unit} />}
     </div>
+    {canManageMaterials && ['BORRADOR', 'PROGRAMADA'].includes(order.estado) &&
+      <a className="button" href={`/programacion-ordenes/index.html?ordenId=${encodeURIComponent(order.id)}`}>Programar orden</a>}
+    {['PROGRAMADA', 'EN_PRODUCCION', 'PAUSADA'].includes(order.estado) &&
+      <OrderExecution order={order} session={session} onChanged={onChanged} />}
+    {['BORRADOR', 'PROGRAMADA', 'EN_PRODUCCION', 'PAUSADA', 'FINALIZADA', 'CERRADA', 'CANCELADA'].includes(order.estado) &&
+      <OrderReporting order={order} session={session} onChanged={onChanged} />}
     {canManageMaterials && <CancelOrderAction order={order} onChanged={onChanged} />}
     <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
     {canManageMaterials && <div ref={materials} tabIndex={-1}>
@@ -99,7 +107,7 @@ export function OrderDetail({ id, session }) {
       action={<a className="button" href="#produccion">Volver a órdenes</a>} />
     {request.error?.status === 404 ? <Notice error={request.error} /> :
       <Query request={request}>{order => <AuthorizedOrderDetail key={`${order.id}:${order.estado}:${detailVersion}`} order={order}
-        onChanged={refreshDetail}
+        onChanged={refreshDetail} session={session}
         canManageMaterials={session?.roles.includes('SUPERVISION_PRODUCCION')} />}</Query>}
   </>;
 }
