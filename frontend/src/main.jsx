@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, resources, useRequest } from './api.js';
 import { Equipment } from './equipment.jsx';
 import { Inventory } from './inventory.jsx';
+import { Catalogs, accessibleCatalogs } from './catalogs.jsx';
 import { lotLabel, normalize } from './metrics.js';
 import { People } from './people.jsx';
 import { Production } from './production.jsx';
@@ -15,6 +16,7 @@ const sections = {
   resumen: { label: 'Resumen', View: Summary }, produccion: { label: 'Producción', View: Production },
   equipos: { label: 'Equipos', View: Equipment }, inventario: { label: 'Inventario', View: Inventory },
   personal: { label: 'Personal y calidad', View: People }, escenarios: { label: 'Escenarios', View: Scenarios },
+  catalogos: { label: 'Catálogos', View: Catalogs },
 };
 
 function readLocation() {
@@ -111,7 +113,8 @@ function App() {
         <button className="menu-toggle icon-button" onClick={() => setMenu(open => !open)} aria-controls="main-nav"
           aria-expanded={menu} aria-label={menu ? 'Cerrar menú' : 'Abrir menú'}><Icon name={menu ? 'close' : 'menu'} /></button></div>
       <nav id="main-nav" aria-label="Principal">
-        {Object.entries(sections).map(([key, item]) => <a key={key} href={`#${key}`} onClick={() => setMenu(false)}
+        {Object.entries(sections).filter(([key]) => key !== 'catalogos' || accessibleCatalogs(session.data).length > 0)
+          .map(([key, item]) => <a key={key} href={`#${key}`} onClick={() => setMenu(false)}
           aria-current={key === route.section ? 'page' : undefined}>{item.label}</a>)}
       </nav>
       <div className="sidebar-account">
