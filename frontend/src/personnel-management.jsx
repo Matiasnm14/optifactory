@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, post, put } from './api.js';
 import { showDate } from './metrics.js';
 import { FormDialog, Panel, Select, Table } from './ui.jsx';
@@ -31,7 +31,7 @@ function Dates({ item }) {
 }
 function PersonForm({ item, areas, close, saved }) {
   const safe = useSafeCreate();
-  return <FormDialog title={item ? 'Editar persona' : 'Registrar persona'} close={close} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
+  return <FormDialog title={item ? 'Editar persona' : 'Registrar persona'} close={() => close(safe.uncertain)} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
     const body = { identificacion: form.get('identificacion').trim(), nombre: form.get('nombre').trim(),
       areaId: form.get('areaId'), usuarioId: item?.usuarioId || null, activo: form.get('activo') === 'true' };
     if (!body.nombre || !body.identificacion) throw new Error('Ingresá nombre e identificación.');
@@ -47,7 +47,7 @@ function PersonForm({ item, areas, close, saved }) {
 function PeriodForm({ person, item, shifts, close, saved }) {
   const [type, setType] = useState(item?.tipo || '');
   const safe = useSafeCreate();
-  return <FormDialog title={item ? 'Editar período' : 'Registrar período'} close={close} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
+  return <FormDialog title={item ? 'Editar período' : 'Registrar período'} close={() => close(safe.uncertain)} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
     const body = { personaId: person.id, tipo: type, turnoId: type === 'TURNO' ? form.get('turnoId') : null,
       motivo: form.get('motivo').trim() || null, ...interval(form, item) };
     return item ? put(`periodos-personal/${item.id}`, body) : safe.run(() => post('periodos-personal', body));
@@ -60,7 +60,7 @@ function PeriodForm({ person, item, shifts, close, saved }) {
 }
 function TrainingForm({ person, item, training, close, saved }) {
   const safe = useSafeCreate();
-  return <FormDialog title={item ? 'Editar capacitación' : 'Registrar capacitación'} close={close} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
+  return <FormDialog title={item ? 'Editar capacitación' : 'Registrar capacitación'} close={() => close(safe.uncertain)} onSaved={saved} submitDisabled={safe.uncertain} onSave={form => {
     const obtenidaEn = form.get('obtenidaEn'), venceEn = form.get('venceEn') || null;
     if (venceEn && venceEn < obtenidaEn) throw new Error('El vencimiento no puede ser anterior a la obtención.');
     const body = { personaId: person.id, capacitacionId: form.get('capacitacionId'), obtenidaEn, venceEn };
@@ -92,7 +92,7 @@ function AvailabilityForm({ person, close, reviewed }) {
 }
 function ConfirmAssignment({ proposal, close, saved }) {
   const [uncertain, setUncertain] = useState(false);
-  return <FormDialog title="Confirmar asignación" close={close} onSaved={saved} submitDisabled={!proposal.evaluation.puedeGuardar || uncertain}
+  return <FormDialog title="Confirmar asignación" close={() => close(uncertain)} onSaved={saved} submitDisabled={!proposal.evaluation.puedeGuardar || uncertain}
     submitLabel="Asignar" onSave={async () => {
       try { return await post('asignaciones-personal', proposal.body); }
       catch (error) { if (!error.status || error.status >= 500 || error.status === 401) setUncertain(true); throw error; }
@@ -111,13 +111,17 @@ export function PersonnelManagement({ data, session, refresh }) {
   const [dialog, setDialog] = useState(null), [editing, setEditing] = useState(null), [proposal, setProposal] = useState(null);
   const [availability, setAvailability] = useState(null);
   const [assignmentWarnings, setAssignmentWarnings] = useState(null);
+  const [reconciling, setReconciling] = useState(false);
+  useEffect(() => { setReconciling(false); }, [data]);
   if (!canManage && !canAssign) return null;
   if (!data.personas) return <Panel title="Gestión de personal"><p>No tenés acceso al listado de personas.</p></Panel>;
+  if (reconciling) return <Panel title="Gestión de personal"><p role="status">Actualizando registros para comprobar el resultado…</p></Panel>;
   const rows = data.personas.filter(p => `${p.nombre} ${p.identificacion}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
     && (!status || String(p.activo) === status) && (!area || p.areaId === area));
   const person = data.personas.find(p => p.id === selected?.id);
   const close = () => { setDialog(null); setEditing(null); };
-  const saved = result => { close(); setProposal(null); setAssignmentWarnings(result?.advertencias || null); refresh(); };
+  const closeWrite = uncertain => { close(); if (uncertain) { setAvailability(null); setAssignmentWarnings(null); setReconciling(true); refresh(); } };
+  const saved = result => { close(); setAvailability(null); setProposal(null); setAssignmentWarnings(result?.advertencias || null); refresh(); };
   return <Panel title="Gestión de personal">
     {canManage && <button onClick={() => { setEditing(null); setDialog('person'); }}>Registrar persona</button>}
     <label>Buscar por nombre o identificación<input value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} /></label>
@@ -155,13 +159,13 @@ export function PersonnelManagement({ data, session, refresh }) {
       {data['asignaciones-personal'] ? data['asignaciones-personal'].filter(a => a.personaId === person.id).map(a => <p key={a.id}>
         {data.lineas?.find(l => l.id === a.lineaId)?.nombre || a.lineaId || 'Sin línea'} · {showDate(a.inicio)} — {showDate(a.fin)}</p>) : <p>Asignaciones no disponibles.</p>}
     </section>}
-    {dialog === 'person' && <PersonForm item={editing} areas={data.areas || []} close={close} saved={saved} />}
-    {dialog === 'period' && person && <PeriodForm person={person} item={editing} shifts={data.turnos || []} close={close} saved={saved} />}
-    {dialog === 'training' && person && <TrainingForm person={person} item={editing} training={data.capacitaciones || []} close={close} saved={saved} />}
+    {dialog === 'person' && <PersonForm item={editing} areas={data.areas || []} close={closeWrite} saved={saved} />}
+    {dialog === 'period' && person && <PeriodForm person={person} item={editing} shifts={data.turnos || []} close={closeWrite} saved={saved} />}
+    {dialog === 'training' && person && <TrainingForm person={person} item={editing} training={data.capacitaciones || []} close={closeWrite} saved={saved} />}
     {dialog === 'assign' && person && <EvaluateAssignment person={person} lines={data.lineas || []} close={close}
       evaluated={result => { setProposal(result); setDialog('confirm'); }} />}
     {dialog === 'availability' && person && <AvailabilityForm person={person} close={close}
       reviewed={result => { setAvailability(result); close(); }} />}
-    {dialog === 'confirm' && proposal && <ConfirmAssignment proposal={proposal} close={close} saved={saved} />}
+    {dialog === 'confirm' && proposal && <ConfirmAssignment proposal={proposal} close={closeWrite} saved={saved} />}
   </Panel>;
 }
