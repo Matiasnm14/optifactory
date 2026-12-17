@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { byId, lotLabel, normalize, showDate } from './metrics.js';
 import { postInventoryOnce } from './inventory-operations.jsx';
 import { Badge, FormDialog, Icon, Panel, Select, Table } from './ui.jsx';
+import { pendingReconciliation, reconciliationActions, ReconciliationDialog } from './quality-reconciliation.jsx';
 
 const uses = {
   RESERVA: 'Reserva', CONSUMO_PRODUCCION: 'Consumo de producción',
@@ -173,24 +174,29 @@ export function Decisions({ data, session, target, saved, pending }) {
       <Select label="Bloqueo" placeholder="Todos los bloqueos" value={target ?? ''}
         onChange={e => { location.hash = 'calidad/disposiciones' + (e.target.value ? ':' + e.target.value : ''); }}
         options={data[blocks].map(b => [b.id, label(b)])} />
-      {block ? <span>Por decidir {quantity(block.pendienteDecision, block.unidad)} · Salida pendiente {quantity(block.pendienteEjecucion, block.unidad)}</span>
+      {block ? <span>Por decidir {quantity(block.pendienteDecision, block.unidad)} · Salida pendiente {quantity(block.pendienteEjecucion, block.unidad)} · Conciliación pendiente {quantity(block.pendienteConciliacion, block.unidad)}</span>
         : <a href="#calidad/bloqueos">Consultar bloqueos</a>}
     </div>
     <Table caption="Disposiciones" headers={['Lote y almacén', 'Decisión', 'Cantidad', 'Justificación', 'Estado', 'Acciones']}
       rows={rows} empty="No hay decisiones registradas para esta selección." row={row => {
         const b = index.get(row.bloqueoId);
         const rights = allowedActions(session.roles, row);
+        const retry = pendingReconciliation(session, row);
+        const reconciliation = reconciliationActions(session.roles, row, retry);
         return <tr key={row.id}><td data-label="Lote y almacén">{b ? label(b) : row.bloqueoId}<small>{showDate(row.decididaEn)}</small></td>
           <td data-label="Decisión">{decisions[row.decision] || row.decision}</td><td data-label="Cantidad">{quantity(row.cantidad, b?.unidad)}</td>
-          <td data-label="Justificación">{row.justificacion}<small>{row.ajuste?.justificacion}</small></td>
+          <td data-label="Justificación">{row.justificacion}{row.ajuste && <small>Conciliación o ajuste: {row.ajuste.justificacion} · Responsable {row.ajuste.responsableId} · {showDate(row.ajuste.registradaEn)}</small>}</td>
           <td data-label="Estado"><Badge state={row.estado} />{row.movimientoId && <small>Movimiento {row.movimientoId}</small>}</td>
           <td>{b && !pending && <div className="stack">
             {rights.confirm && b.almacenId && <button onClick={() => setAction({ type: 'confirmar', row, block: b })}>Confirmar salida</button>}
             {rights.cancel && <button onClick={() => setAction({ type: 'anular', row, block: b })}>Anular salida</button>}
             {rights.remaining && <button onClick={() => setAction({ row, block: b })}>Decidir remanente</button>}
+            {reconciliation.without && <button onClick={() => setAction({ type: 'conciliar-sin', row, block: b })}>{retry ? 'Reintentar conciliación' : 'Conciliar sin salida'}</button>}
+            {reconciliation.with && <button onClick={() => setAction({ type: 'conciliar-con', row, block: b })}>{retry ? 'Reintentar conciliación' : 'Acreditar salida existente'}</button>}
           </div>}</td></tr>;
       }} />
-    {action && <DecisionDialog session={session} data={data} action={action} block={action.block} close={() => setAction(null)}
-      onSaved={() => { setAction(null); saved('Disposición actualizada.'); }} />}
+    {action && (action.type === 'conciliar-sin' || action.type === 'conciliar-con' ? <ReconciliationDialog session={session} data={data} block={action.block} row={action.row}
+      withMovement={action.type === 'conciliar-con'} close={() => { setAction(null); saved(''); }} saved={() => { setAction(null); saved('Conciliación registrada.'); }} /> : <DecisionDialog session={session} data={data} action={action} block={action.block} close={() => setAction(null)}
+      onSaved={() => { setAction(null); saved('Disposición actualizada.'); }} />)}
   </Panel>;
 }
