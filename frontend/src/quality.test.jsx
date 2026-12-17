@@ -7,12 +7,31 @@ import { allowedActions, BlockDialog, Blocks, blockBody, decisionBody, Decisions
 import { readExact } from './order-corrections.jsx';
 import { decimal, parseQuality, saveQuality } from './quality-decimal.js';
 import { stringify } from 'lossless-json';
+import { pendingReconciliation, reconciliationActions, reconciliationKey } from './quality-reconciliation.jsx';
 
 const quality = { roles: ['CALIDAD'] };
 const inventory = { roles: ['INVENTARIO'] };
 const block = { id: 'bloqueo', loteId: 'lote', almacenId: 'a', unidad: 'kg', pendienteDecision: 0, pendienteEjecucion: 7 };
 const pending = { id: 'd', bloqueoId: block.id, cantidad: 7, decision: 'DESCARTE', estado: 'PENDIENTE_EJECUCION' };
 const data = { lotes: [], almacenes: [], articulos: [], 'bloqueos-lote': [block], 'disposiciones-lote': [pending] };
+
+test('conciliación separa permisos y conserva el reintento después del ajuste', t => {
+  const row = { id: 'historica', bloqueoId: block.id, estado: 'PENDIENTE_CONCILIACION', cantidad: '1' };
+  assert.deepEqual(reconciliationActions(['CALIDAD'], row, null), { without: true, with: false });
+  assert.deepEqual(reconciliationActions(['INVENTARIO'], row, null), { without: false, with: true });
+  assert.deepEqual(reconciliationActions(['OPERACION'], row, null), { without: false, with: false });
+  assert.deepEqual(reconciliationActions(['CALIDAD'], { ...row, estado: 'NO_VERIFICADA' }, null), { without: false, with: false });
+  const account = { usuarioId: 'u', roles: ['INVENTARIO'] };
+  const storage = new Map([[reconciliationKey(account, row), JSON.stringify({ signature: JSON.stringify({ justificacion: 'Evidencia', movimientoId: 'm' }), key: 'k' })]]);
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => storage.get(key) ?? null } });
+  t.after(() => original ? Object.defineProperty(globalThis, 'sessionStorage', original) : delete globalThis.sessionStorage);
+  const previous = pendingReconciliation(account, row);
+  assert.equal(previous.movimientoId, 'm');
+  assert.deepEqual(reconciliationActions(account.roles, { ...row, estado: 'CONCILIADA_CON_SALIDA' }, previous), { without: false, with: true });
+  const view = render(<Decisions session={account} data={{ ...data, 'disposiciones-lote': [{ ...row, estado: 'CONCILIADA_CON_SALIDA' }] }} target={block.id} />);
+  assert.match(view, /Reintentar conciliación/);
+});
 
 test('Calidad accede a cinco vistas, Inventario a dos y Operación a ninguna', () => {
   assert.equal(qualityTabs(quality).length, 5);
