@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "scripts": { "build": "node build.mjs", "test": "node --test src/metrics.test.js src/order-create.test.js src/order-detail.test.js src/maintenance-work.test.js && esbuild src/views.test.jsx --bundle --platform=node --jsx=automatic --packages=external --outfile=node_modules/.cache/views.test.cjs && node node_modules/.cache/views.test.cjs" },
+  "scripts": { "build": "node build.mjs", "test": "node --test src/metrics.test.js src/order-create.test.js src/order-detail.test.js src/maintenance-work.test.js src/maintenance-state.test.js && esbuild src/views.test.jsx --bundle --platform=node --jsx=automatic --packages=external --outfile=node_modules/.cache/views.test.cjs && node node_modules/.cache/views.test.cjs" },
   "dependencies": { "lossless-json": "4.3.4", "react": "19.2.0", "react-dom": "19.2.0" },
   "devDependencies": { "esbuild": "0.25.12" }
 }

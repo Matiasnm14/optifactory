@@ -3,19 +3,23 @@ import { api, collection, post, put, useRequest } from './api.js';
 import { showDate } from './metrics.js';
 import { FormDialog, Panel, Query, Select, Table } from './ui.jsx';
 import { saveMaintenanceWork } from './maintenance-work.js';
+import { changedEstimate, pageForResource, updateSparePart } from './maintenance-state.js';
 
 const maintenanceRole = session => session?.roles.some(role => ['MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO'].includes(role));
 const requesterRole = session => session?.roles.some(role => ['OPERACION', 'MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO'].includes(role));
 const label = item => [item.codigo, item.nombre].filter(Boolean).join(' · ') || item.id;
 
 function EntityField({ name, title, items, required = false, value, onChange }) {
-  if (!items) return <label>{title} (ID)<input name={name} required={required} defaultValue={value || ''} onChange={onChange} /></label>;
-  return <Select name={name} label={title} required={required} defaultValue={value || ''} onChange={onChange}
+  const binding = onChange ? { value: value || '', onChange } : { defaultValue: value || '' };
+  if (!items) return <label>{title} (ID)<input name={name} required={required} {...binding} /></label>;
+  return <Select name={name} label={title} required={required} {...binding}
     options={items.map(item => [item.id, label(item)])} />;
 }
 
 function usePage(resource, version) {
-  const [page, setPage] = useState(0);
+  const [position, setPosition] = useState({ resource, page: 0 });
+  const page = pageForResource(position, resource);
+  const setPage = next => setPosition({ resource, page: next });
   const load = useCallback(signal => api(`/api/v1/${resource}?` + new URLSearchParams({ page, size: 20 }), { signal }), [resource, page, version]);
   const request = useRequest(load);
   const navigation = result => <nav aria-label="Páginas">
@@ -66,15 +70,19 @@ function WorkForm({ intervention, articles, stores, lots, session, close, saved 
   const pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
   const original = pending?.body;
   const [parts, setParts] = useState(original?.repuestos ?? []);
-  const update = (index, key, value) => setParts(rows => rows.map((row, i) => i === index ? { ...row, [key]: value } : row));
+  const update = (index, key, value) => setParts(rows => updateSparePart(rows, index, key, value));
   return <FormDialog title="Registrar trabajo" close={close} onSaved={saved} submitLabel="Registrar trabajo" onSave={async form => {
-    const body = { diagnostico: form.get('diagnostico'), actividades: form.get('actividades'),
+    const body = original ?? { diagnostico: form.get('diagnostico'), actividades: form.get('actividades'),
       repuestos: parts.map(part => ({ articuloId: part.articuloId, almacenId: part.almacenId,
         loteId: part.loteId || null, cantidad: part.cantidad })) };
     return saveMaintenanceWork({ storage: sessionStorage, storageKey, body, newKey: () => crypto.randomUUID(),
       send: payload => post(`intervenciones/${intervention.id}/trabajos`, payload) });
   }}>
-    {pending && <p>El envío anterior quedó pendiente. Reintentá con los datos conservados.</p>}
+    {pending ? <><p>El envío anterior quedó pendiente. Reintentá con los datos conservados.</p>
+      <p>Diagnóstico: {original.diagnostico}</p><p>Actividades: {original.actividades}</p>
+      <ul>{original.repuestos.map((part, index) => <li key={index}>
+        Artículo {part.articuloId} · Almacén {part.almacenId} · Lote {part.loteId || 'Sin lote'} · Cantidad {part.cantidad}
+      </li>)}</ul></> : <>
     <label>Diagnóstico<textarea name="diagnostico" required defaultValue={original?.diagnostico || ''} /></label>
     <label>Actividades<textarea name="actividades" required defaultValue={original?.actividades || ''} /></label>
     <h3>Repuestos utilizados</h3>
@@ -91,13 +99,18 @@ function WorkForm({ intervention, articles, stores, lots, session, close, saved 
       <button type="button" onClick={() => setParts(rows => rows.filter((_, i) => i !== index))}>Quitar repuesto</button>
     </fieldset>)}
     <button type="button" onClick={() => setParts(rows => [...rows, { articuloId: '', almacenId: '', loteId: '', cantidad: '' }])}>Agregar repuesto</button>
+    </>}
   </FormDialog>;
 }
 
 function EstimateForm({ intervention, estimate, close, saved }) {
   return <FormDialog title={estimate ? 'Actualizar estimación' : 'Registrar estimación'} close={close} onSaved={saved}
     onSave={form => {
-      const body = { finalizacionEstimada: new Date(form.get('finalizacionEstimada')).toISOString(), motivo: form.get('motivo') || null };
+      const date = form.get('finalizacionEstimada');
+      if (!changedEstimate(date, estimate && localInput(estimate.finalizacionEstimada))) {
+        throw new Error('Seleccioná una fecha y hora diferentes de la estimación vigente.');
+      }
+      const body = { finalizacionEstimada: new Date(date).toISOString(), motivo: form.get('motivo') || null };
       return estimate ? put(`estimaciones-reparacion/${estimate.id}`, body)
         : post('estimaciones-reparacion', { ...body, intervencionId: intervention.id });
     }}>
@@ -120,6 +133,7 @@ function InterventionDetail({ intervention, data, session, version, changed }) {
   const query = useRequest(load);
   const close = () => setDialog(null);
   const saved = () => { close(); changed(); };
+  const pendingWork = Boolean(sessionStorage.getItem(`mantenimiento:trabajo:${session.usuarioId}:${intervention.id}`));
   return <section><h3>Intervención {intervention.id}</h3>
     <p>Estado {intervention.estado || 'Sin verificar'} · Prioridad {intervention.prioridad || 'Sin registrar'}</p>
     <p>Técnico {data.personas?.find(p => p.id === intervention.tecnicoId)?.nombre || intervention.tecnicoId || 'Sin registrar'} · Fecha objetivo {showDate(intervention.fechaObjetivo)}</p>
@@ -128,7 +142,8 @@ function InterventionDetail({ intervention, data, session, version, changed }) {
       return <>
         <p>Fin previsto {estimate ? showDate(estimate.finalizacionEstimada) : 'Sin estimación'}</p>
         {intervention.estado === 'ASIGNADA' && <button onClick={() => setDialog('assignment')}>Editar asignación</button>}
-        {['ASIGNADA', 'EN_CURSO'].includes(intervention.estado) && <button onClick={() => setDialog('work')}>Registrar trabajo</button>}
+        {(pendingWork || ['ASIGNADA', 'EN_CURSO'].includes(intervention.estado)) && <button onClick={() => setDialog('work')}>
+          {pendingWork ? 'Reintentar trabajo pendiente' : 'Registrar trabajo'}</button>}
         {intervention.estado === 'EN_CURSO' && <><button onClick={() => setDialog('esperar')}>Poner en espera</button>
           <button onClick={() => setDialog('complete')}>Completar intervención</button></>}
         {intervention.estado === 'EN_ESPERA' && <button onClick={() => setDialog('reanudar')}>Reanudar trabajo</button>}
