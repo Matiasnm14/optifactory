@@ -3,10 +3,13 @@ import { post, resources, useRequest } from './api.js';
 import { byId, groupBy, shortDate, showDate } from './metrics.js';
 import { Badge, Empty, FormDialog, Heading, Icon, Panel, Query, Select, Table } from './ui.jsx';
 import { Maintenance } from './maintenance.jsx';
+import { Preventive, readCounters } from './preventive.jsx';
+import { ServiceReturn } from './service-return.jsx';
 
 const loadEquipment = signal => resources([],
   ['maquinas', 'lineas', 'paradas', 'causas-parada', 'planes-preventivos', 'revisiones-preventivas',
-    'intervenciones', 'estimaciones-reparacion', 'intervenciones/previsiones-reparacion', 'historial-estados-operativos'], signal);
+    'intervenciones', 'estimaciones-reparacion', 'intervenciones/previsiones-reparacion', 'historial-estados-operativos'], signal,
+  { 'planes-preventivos': readCounters, 'revisiones-preventivas': readCounters });
 
 function ReportFailure({ machine, causes, session, saved, close }) {
   return <FormDialog title="Registrar avería" close={close} onSaved={saved} submitLabel="Registrar avería"
@@ -39,7 +42,8 @@ function Timeline({ scheduled, navigate }) {
 
 export function Equipment({ id, session, navigate }) {
   const request = useRequest(loadEquipment);
-  const [planTab, setPlanTab] = useState(false);
+  const [tab, setTab] = useState('machines');
+  const maintain = session?.roles.some(r => ['MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO'].includes(r));
   const [report, setReport] = useState(null);
   const [message, setMessage] = useState('');
   return <>
@@ -60,7 +64,7 @@ export function Equipment({ id, session, navigate }) {
       const currentState = machine => machine.activo === false ? 'INACTIVA'
         : open.has(machine.id) ? 'DETENIDA' : snapshots.get(machine.id)?.[0]?.estado || 'SIN_DATOS';
       const reviewRows = (data['revisiones-preventivas'] ?? []).map(item => ({
-        ...item, machine: machines.get(plans.get(item.planId)?.maquinaId),
+        ...item, machine: machines.get(item.maquinaId ?? plans.get(item.planId)?.maquinaId),
         time: Date.parse(item.inicioIndisponibilidad),
       }));
       const scheduled = reviewRows.filter(item => item.machine && item.time >= Date.now())
@@ -73,12 +77,14 @@ export function Equipment({ id, session, navigate }) {
       const forecast = (data['intervenciones/previsiones-reparacion'] ?? []).find(item => item.maquinaId === selected?.id);
       return <>
         <div className="view-tabs" aria-label="Vistas de equipos">
-          <button aria-pressed={!planTab} onClick={() => setPlanTab(false)}>Máquinas <span>{machines.size}</span></button>
-          <button aria-pressed={planTab} onClick={() => setPlanTab(true)}>Plan de mantenimiento</button>
+          <button aria-pressed={tab === 'machines'} onClick={() => setTab('machines')}>Máquinas <span>{machines.size}</span></button>
+          {(maintain || session?.roles.includes('SUPERVISION_PRODUCCION')) &&
+            <button aria-pressed={tab === 'plan'} onClick={() => setTab('plan')}>Plan de mantenimiento</button>}
+          {maintain && <button aria-pressed={tab === 'return'} onClick={() => setTab('return')}>Retorno a servicio</button>}
         </div>
         {id && !selected && <Empty>Este equipo no está disponible en tus áreas.</Empty>}
         {!data.maquinas && <p>No tienes acceso al catálogo de máquinas. Para solicitar mantenimiento, usa el identificador de la máquina.</p>}
-        {!planTab ? <div className="dashboard-grid equipment-grid">
+        {tab === 'machines' && <div className="dashboard-grid equipment-grid">
           <div className="stack">
             <Panel><Table caption="Máquinas" rows={data.maquinas || []} empty={data.maquinas ? 'No hay máquinas en tus áreas.' : 'Catálogo de máquinas no disponible.'}
               headers={['ID', 'Máquina', 'Estado', 'Próximo mantenimiento']} row={machine => <tr key={machine.id}
@@ -104,16 +110,11 @@ export function Equipment({ id, session, navigate }) {
             {selected.activo !== false && session?.roles.includes('SUPERVISION_PRODUCCION') &&
               <button className="primary" onClick={() => { setReport(selected); setMessage(''); }}>Registrar avería</button>}
           </Panel>}
-        </div> : <Panel title="Plan de mantenimiento">
-          <Table caption="Revisiones de mantenimiento" rows={reviewRows} empty="No hay revisiones preventivas registradas."
-            headers={['Máquina', 'Vencimiento', 'Inicio de intervención', 'Estado']} row={item => <tr key={item.id}>
-              <td>{item.machine ? <button className="text-button" onClick={() => {
-                navigate('equipos', item.machine.id); setPlanTab(false);
-              }}>{item.machine.nombre || item.machine.codigo}</button> : '—'}</td>
-              <td>{item.claveVencimiento || '—'}</td><td>{showDate(item.inicioIndisponibilidad)}</td><td><Badge state={item.estado} /></td>
-            </tr>} />
-        </Panel>}
-        {!planTab && <Maintenance machine={selected} stops={data.paradas} session={session} onChanged={request.refresh} />}
+        </div>}
+        {tab === 'plan' && <Preventive data={data} maintain={maintain} refresh={request.refresh}
+          showMachine={machineId => { navigate('equipos', machineId); setTab('machines'); }} />}
+        {tab === 'return' && maintain && <ServiceReturn data={data} session={session} refresh={request.refresh} />}
+        {tab === 'machines' && <Maintenance machine={selected} stops={data.paradas} session={session} onChanged={request.refresh} />}
         {report && <ReportFailure machine={report} causes={[...causes.values()]} session={session} close={() => setReport(null)}
           saved={() => { setReport(null); setMessage('Avería registrada.'); request.refresh(); }} />}
       </>;
