@@ -10,6 +10,8 @@ import { Quality, qualityTabs } from './quality.jsx';
 import { Production } from './production.jsx';
 import { Scenarios } from './scenarios.jsx';
 import { Summary } from './summary.jsx';
+import { RoleManagement } from './role-management.jsx';
+import { OperationIndicators } from './operation-indicators.jsx';
 import { SafetyEnvironment } from './safety-environment.jsx';
 import { Dialog, Empty, Icon, Notice, Query } from './ui.jsx';
 import './style.css';
@@ -20,6 +22,8 @@ const routes = {
   equipos: { label: 'Equipos', View: Equipment }, inventario: { label: 'Inventario', View: Inventory },
   personal: { label: 'Personal y calidad', View: People }, escenarios: { label: 'Escenarios', View: Scenarios },
   catalogos: { label: 'Catálogos', View: Catalogs },
+  roles: { label: 'Roles y permisos', View: RoleManagement },
+  indicadores: { label: 'Indicadores', View: OperationIndicators },
   seguridad: { label: 'Seguridad y ambiente', View: SafetyEnvironment },
 };
 
@@ -75,6 +79,8 @@ function App() {
   const { label, View } = routes[route.section];
   const sections = { ...routes };
   if (!qualityTabs(session.data).length) delete sections.calidad;
+  if (!session.data?.roles.includes('ADMIN')) delete sections.roles;
+  if (!session.data?.roles.some(r => ['SUPERVISION_PRODUCCION', 'AUDITORIA'].includes(r))) delete sections.indicadores;
   useEffect(() => {
     const onHash = () => { setRoute(readLocation()); setMenu(false); };
     addEventListener('hashchange', onHash);
