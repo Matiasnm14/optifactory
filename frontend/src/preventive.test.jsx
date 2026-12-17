@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup as render } from 'react-dom/server';
-import { Preventive, planBody, readCounters, windowBody } from './preventive.jsx';
+import { Preventive, currentWindowResult, planBody, readCounters, windowBody } from './preventive.jsx';
 import { approvalBlocks } from './service-return.jsx';
 
 test('los planes separan contador y tiempo sin redondear la lectura', () => {
@@ -19,6 +19,16 @@ test('las ventanas requieren fin posterior y convierten la hora local a un insta
   assert.throws(() => windowBody(form), /posterior/);
   form.set('hasta', '2026-01-10T10:00');
   assert.equal(windowBody(form).inicioIndisponibilidad, new Date(2026, 0, 10, 9).toISOString());
+});
+
+test('descarta una respuesta de ventanas si el intervalo cambió durante la consulta', async () => {
+  const version = { current: 1 };
+  let complete;
+  const pending = currentWindowResult(version, 1, () => new Promise(resolve => { complete = resolve; }));
+  version.current++;
+  complete([{ revisionId: 'anterior' }]);
+  assert.equal(await pending, null);
+  assert.deepEqual(await currentWindowResult(version, 2, async () => [{ revisionId: 'actual' }]), [{ revisionId: 'actual' }]);
 });
 
 test('supervisión puede consultar ventanas y no gestionar planes', () => {

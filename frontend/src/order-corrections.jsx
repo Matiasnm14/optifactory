@@ -40,18 +40,20 @@ export function correctionBody(context, form, final) {
     cantidades: Object.fromEntries(fields.map((k, i) => [k, values[i]])) };
 }
 
-async function sendCorrection(key, body, closed) {
+export async function sendCorrection(key, body, closed, storage = sessionStorage, send = post, makeKey = () => crypto.randomUUID()) {
   const signature = JSON.stringify(body);
-  const previous = JSON.parse(sessionStorage.getItem(key) || 'null');
-  const attempt = previous?.signature === signature ? previous : { signature, claveOperacion: crypto.randomUUID() };
-  sessionStorage.setItem(key, JSON.stringify(attempt));
+  const previous = JSON.parse(storage.getItem(key) || 'null');
+  if (previous && previous.signature !== signature) throw new Error('Hay una corrección pendiente. Reintentá o revisá el historial antes de descartarla.');
+  const attempt = previous ?? { signature, claveOperacion: makeKey() };
+  storage.setItem(key, JSON.stringify(attempt));
   try {
-    await post(corrections, { ...body, claveOperacion: attempt.claveOperacion });
+    await send(corrections, { ...body, claveOperacion: attempt.claveOperacion });
   } catch (error) {
+    if (!previous && error.status >= 400 && error.status < 500 && error.status !== 401) storage.removeItem(key);
     if (closed && error.status === 403) throw new Error('Verifica tu rol de Supervisión y solicita a Administración la habilitación para el área de esta orden cerrada.');
     throw error;
   }
-  sessionStorage.removeItem(key);
+  storage.removeItem(key);
 }
 
 export function OrderCorrections({ order, userId, onChanged }) {
@@ -103,6 +105,9 @@ function Breakdown({ values }) {
 
 function CorrectionDetail({ item, orderId, userId, onChanged, history, reload }) {
   const [editing, edit] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const storageKey = ['optifactory', corrections, userId, item.tipoOrigen, item.id].join(':');
+  const pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
   const request = useRequest(useCallback(async signal => {
     const params = new URLSearchParams({ tipoOrigen: item.tipoOrigen, origenId: item.id });
     const c = await api('/api/v1/' + corrections + '/contexto?' + params, { signal }, readExact);
@@ -120,19 +125,29 @@ function CorrectionDetail({ item, orderId, userId, onChanged, history, reload })
     {c.estado === 'CERRADA' && <p>Necesitas una habilitación de Administración para esta área. La orden seguirá cerrada.</p>}
     {c.estado === 'CANCELADA' && <p>Las órdenes canceladas solo permiten consultar el historial.</p>}
     <div className="form-actions"><button onClick={reload}>Actualizar contexto</button>
-      {!item.obsolete && c.estado !== 'CANCELADA' && <button className="primary" onClick={() => edit(true)}>Registrar corrección</button>}</div>
+      {!pending && !item.obsolete && c.estado !== 'CANCELADA' && <button className="primary" onClick={() => edit(true)}>Registrar corrección</button>}</div>
+    {pending && <div className="alert-item"><p>Hay una corrección pendiente de confirmación. Reintentá con los datos originales o revisá el historial antes de descartarla.</p>
+      <button onClick={() => edit(true)}>Reintentar corrección pendiente</button>
+      <button onClick={() => setDiscarding(true)}>Descartar corrección pendiente</button></div>}
     <h3>Historial de correcciones</h3>
     <Table headers={['Revisión', 'Antes', 'Después', 'Motivo', 'Responsable']} rows={history} empty="Sin correcciones."
       row={r => <tr key={r.id}><td>{r.revision ?? 'Histórica'}<div>{date(r.corregidoEn)}</div></td>
         <td><Breakdown values={r.valoresAnteriores} /></td><td><Breakdown values={r.valoresNuevos} /></td>
         <td>{r.motivo}</td><td>{r.responsableId}{r.habilitacionId && <div>Habilitación {r.habilitacionId}</div>}</td></tr>} />
-    {editing && <FormDialog title="Registrar corrección" close={() => edit(false)} onSaved={onChanged}
-      onSave={form => sendCorrection(['optifactory', corrections, userId, item.tipoOrigen, item.id].join(':'),
-        correctionBody(c, form, item.resultadoFinal), c.estado === 'CERRADA')}>
+    {discarding && <FormDialog title="Descartar corrección pendiente" close={() => setDiscarding(false)} submitLabel="Descartar" onSaved={() => { setDiscarding(false); reload(); }}
+      onSave={() => { sessionStorage.removeItem(storageKey); return Promise.resolve(); }}>
+      <p>Antes de descartar, comprobá en el historial si la corrección se guardó. Al descartarla se pierde la clave del reintento.</p>
+    </FormDialog>}
+    {editing && <FormDialog title={pending ? 'Reintentar corrección pendiente' : 'Registrar corrección'} close={() => edit(false)} onSaved={onChanged}
+      onSave={form => sendCorrection(storageKey,
+        pending ? JSON.parse(pending.signature) : correctionBody(c, form, item.resultadoFinal), c.estado === 'CERRADA')}>
       <p>{item.label} · {date(item.registradoEn)}. Indica el nuevo desglose completo en {c.unidad}.</p>
+      {pending ? <><p>Se enviarán los datos originales con la misma clave.</p>
+        <Breakdown values={JSON.parse(pending.signature).cantidades} /><p>Motivo: {JSON.parse(pending.signature).motivo}</p></> : <>
       {fields.map(k => <label key={k}>{labels[k]}<input name={k} required inputMode="decimal"
         readOnly={k === 'pendientes' && item.resultadoFinal} defaultValue={k === 'pendientes' && item.resultadoFinal ? '0' : c.cantidades?.[k] ?? ''} /></label>)}
       <label>Motivo<textarea name="motivo" maxLength={2000} required /></label>
+      </>}
     </FormDialog>}
   </>}</Query>;
 }

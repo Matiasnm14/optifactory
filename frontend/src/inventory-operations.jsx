@@ -114,7 +114,8 @@ export function Movements({ articles, stores, lots, movements, session, onChange
         <td>{m.registradoEn ? new Date(m.registradoEn).toLocaleString('es-BO') : 'Sin fecha'}</td><td>{m.tipo}</td>
         <td>{articles.find(a => a.id === m.articuloId)?.nombre || m.articuloId}</td><td>{stores.find(s => s.id === m.almacenId)?.nombre || m.almacenId}</td>
         <td>{lots.find(l => l.id === m.loteId)?.codigo || m.loteId || 'Sin lote'}</td><td>{decimal(m.cantidadExacta ?? m.cantidad)}</td>
-        <td>{m.movimientoOrigenId || m.operacionOrdenId || m.intervencionId || m.detalleRecepcionId || '—'}</td>
+        <td>{m.movimientoOrigenId || m.operacionOrdenId || m.intervencionId || m.detalleRecepcionId || '—'}
+          {m.reprocesoId && <small className="block">Reproceso {m.reprocesoId}</small>}</td>
       </tr>} /><Pagination page={data.page.number} totalPages={data.page.totalPages} setPage={setPage} /></>}</Query>
     {open && <MovementForm data={{ articles, stores, lots, movements }} session={session} close={() => setOpen(false)}
       saved={() => { setOpen(false); request.refresh(); onChanged(); }} />}
