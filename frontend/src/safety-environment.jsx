@@ -1,7 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, collection, post, put, useRequest } from './api.js';
 import { showDate } from './metrics.js';
-import { FormDialog, Heading, Panel, Query, Select, Table } from './ui.jsx';
+import { FormDialog, Heading, Notice, Panel, Query, Select, Table } from './ui.jsx';
 import { readExact } from './order-corrections.jsx';
 
 const opts = rows => (rows || []).map(x => [x.id, [x.codigo, x.nombre].filter(Boolean).join(' · ') || x.id]);
@@ -11,13 +11,17 @@ const show = v => v == null ? 'Sin dato' : String(v);
 export const canResume = (events, event) => event.tipo === 'ACTIVIDAD_SUSPENDIDA' &&
   !events.some(other => other.tipo === 'REANUDACION_AUTORIZADA' && other.registroId === event.registroId);
 
+export function PageNavigation({ page, totalPages, pending, setPage }) {
+  const total = Math.max(1, Number(totalPages) || 0);
+  return <nav aria-label="Paginación"><button disabled={page === 0 || pending} onClick={() => setPage(page - 1)}>Anterior</button>
+    <span> Página {page + 1} de {total} </span><button disabled={pending || page + 1 >= total} onClick={() => setPage(page + 1)}>Siguiente</button></nav>;
+}
 function usePaged(path, filters = {}) {
   const [page, setPage] = useState(0);
   const query = new URLSearchParams({ ...filters, page, size: 20 }).toString();
   const load = useCallback(signal => api(`/api/v1/${path}?${query}`, { signal }, readExact), [path, query]);
   const request = useRequest(load);
-  const paging = data => <nav aria-label="Paginación"><button disabled={page === 0 || request.pending} onClick={() => setPage(page - 1)}>Anterior</button>
-    <span> Página {page + 1} de {data.page?.totalPages || 1} </span><button disabled={request.pending || page + 1 >= data.page.totalPages} onClick={() => setPage(page + 1)}>Siguiente</button></nav>;
+  const paging = data => <PageNavigation page={page} totalPages={data.page?.totalPages} pending={request.pending} setPage={setPage} />;
   return { request, paging, reset: () => setPage(0) };
 }
 
@@ -181,23 +185,33 @@ function EnvironmentalRecords({ kind, areas }) {
   const consumption = kind === 'consumo', resource = consumption ? 'registros-consumo' : 'registros-residuo';
   const catalogName = consumption ? 'recursos-ambientales' : 'tipos-residuo';
   const [item, setItem] = useState(null), [history, setHistory] = useState(null), [filters, setFilters] = useState({});
+  const [reconciling, setReconciling] = useState(false), [reviewMessage, setReviewMessage] = useState(false);
+  const filterForm = useRef(null);
   const list = usePaged(`${resource}/consulta`, filters);
   const catalogs = useRequest(useCallback(signal => collection(catalogName, signal), [catalogName]));
-  const close = uncertain => { setItem(null); if (uncertain) list.request.refresh(); };
-  return <><Panel title={consumption ? 'Consumos' : 'Residuos'} meta={<button onClick={() => setItem({})}>Registrar</button>}>
-    <form className="filter-bar" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); const next = {};
+  useEffect(() => { if (list.request.data) setReconciling(false); }, [list.request.data]);
+  const close = uncertain => {
+    setItem(null);
+    if (uncertain) {
+      setHistory(null); setReconciling(true); setReviewMessage(true);
+      filterForm.current?.reset(); setFilters({}); list.reset(); list.request.refresh();
+    }
+  };
+  return <><Panel title={consumption ? 'Consumos' : 'Residuos'} meta={<button disabled={reconciling} onClick={() => setItem({})}>Registrar</button>}>
+    {reviewMessage && <p role="status">Se quitaron los filtros. Revisá los registros y sus páginas para comprobar el resultado antes de repetirlo.</p>}
+    <form ref={filterForm} className="filter-bar" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); const next = {};
       for (const key of ['areaId', consumption ? 'recursoId' : 'tipoId']) if (f.get(key)) next[key] = f.get(key);
       if (f.get('desde')) next.desde = iso(f.get('desde')); if (f.get('hasta')) next.hasta = iso(f.get('hasta'));
       list.reset(); setFilters(next); }}>
-      <Select label="Área" name="areaId" placeholder="Todas" options={opts(areas)} />
-      <Select label={consumption ? 'Recurso' : 'Tipo de residuo'} name={consumption ? 'recursoId' : 'tipoId'} placeholder="Todos" options={opts(catalogs.data)} />
-      <label>Desde<input type="datetime-local" name="desde" /></label><label>Hasta<input type="datetime-local" name="hasta" /></label><button>Filtrar</button>
+      <Select label="Área" name="areaId" placeholder="Todas" disabled={reconciling} options={opts(areas)} />
+      <Select label={consumption ? 'Recurso' : 'Tipo de residuo'} name={consumption ? 'recursoId' : 'tipoId'} placeholder="Todos" disabled={reconciling} options={opts(catalogs.data)} />
+      <label>Desde<input type="datetime-local" name="desde" disabled={reconciling} /></label><label>Hasta<input type="datetime-local" name="hasta" disabled={reconciling} /></label><button disabled={reconciling}>Filtrar</button>
     </form>
-    <Query request={list.request}>{result => { const page = consumption ? result.registros : result; return <>
+    {reconciling ? list.request.error ? <Notice error={list.request.error} retry={list.request.refresh} /> : <p role="status">Actualizando registros…</p> : <Query request={list.request}>{result => { const page = consumption ? result.registros : result; return <>
       {consumption && (result.totales || []).map(t => <p key={t.recursoId}>Recurso {t.recursoId} · Total {show(t.cantidadTotal)} {t.unidad} · Medido {show(t.cantidadMedida)} · Estimado {show(t.cantidadEstimada)} · Sin clasificar {show(t.cantidadSinClasificar)} · Excluidos {show(t.registrosExcluidos)}</p>)}
       <Table caption={kind} headers={[consumption ? 'Recurso' : 'Residuo', 'Área', 'Cantidad', consumption ? 'Período' : 'Generación', 'Tipo', 'Fuente o destino', 'Acciones']} rows={page.content} empty="No hay registros visibles."
         row={r => <tr key={r.id}><td>{catalogs.data?.find(c => c.id === (r.recursoId || r.tipoId))?.nombre || r.recursoId || r.tipoId}<small className="code block">{r.id}</small></td><td>{areas.find(a => a.id === r.areaId)?.nombre || r.areaId}</td><td>{show(r.cantidad)} {r.unidad}</td><td>{showDate(r.periodoInicio || r.generadoEn)}{consumption && <> — {showDate(r.periodoFin)}</>}</td><td>{r.tipoDato || 'Sin clasificar'}</td><td>{consumption ? r.fuente : r.destinoFinal || 'Sin destino final'}</td>
-          <td><button disabled={list.request.pending} onClick={() => setItem(r)}>Editar</button>{!consumption && <button disabled={list.request.pending} onClick={() => setHistory(r)}>Seguimiento</button>}</td></tr>} />{list.paging(page)}</>; }}</Query>
+          <td><button disabled={list.request.pending} onClick={() => setItem(r)}>Editar</button>{!consumption && <button disabled={list.request.pending} onClick={() => setHistory(r)}>Seguimiento</button>}</td></tr>} />{list.paging(page)}</>; }}</Query>}
   </Panel>
   {item && <Query request={catalogs}>{rows => <EnvironmentalForm kind={kind} item={item.id ? item : null} catalogs={rows} areas={areas} close={close} saved={() => { setItem(null); list.request.refresh(); }} />}</Query>}
   {history && !list.request.pending && <ResidueHistory item={list.request.data?.content?.find(r => r.id === history.id) || history} close={() => setHistory(null)} changed={() => { setHistory(null); list.request.refresh(); }} />}
