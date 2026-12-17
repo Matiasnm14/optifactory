@@ -8,3 +8,5 @@ import './catalogs.test.jsx';
 import './personnel-management.test.jsx';
 import './preventive.test.jsx';
 import './safety-environment.test.jsx';
+import './roles-indicadores.test.jsx';
+import './p5-navigation.test.jsx';

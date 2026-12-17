@@ -10,6 +10,7 @@ let listRevision = 0;
 let detailRevision = 0;
 let historyPage = 0;
 let busy = false;
+let uncertain = false;
 
 function notice(message = '', error = false) {
   el('notice').textContent = message;
@@ -29,9 +30,11 @@ async function request(url, command) {
   }
   const response = await fetch(url, options);
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401) throw new Error('Inicia sesión para consultar tus alertas.');
-  if (response.status === 404) throw new Error('La alerta ya no está disponible.');
-  if (!response.ok) throw new Error(result.detail || 'No se pudo completar la solicitud (' + response.status + ').');
+  if (!response.ok) {
+    const message = response.status === 401 ? 'Inicia sesión para consultar tus alertas.' :
+      response.status === 404 ? 'La alerta ya no está disponible.' : result.detail || 'No se pudo completar la solicitud (' + response.status + ').';
+    throw Object.assign(new Error(message), {status: response.status});
+  }
   return result;
 }
 
@@ -122,6 +125,10 @@ async function loadHistory(id, number, revision) {
 }
 
 async function loadDetail(id, focus = false) {
+  if ((uncertain || busy) && selected && selected !== id) {
+    notice(uncertain ? 'Actualiza la alerta actual y revisa su historial antes de seleccionar otra.' : 'Espera a que termine la operación actual.', true);
+    return false;
+  }
   const revision = ++detailRevision;
   if (selected !== id) {
     el('action').reset();
@@ -140,15 +147,17 @@ async function loadDetail(id, focus = false) {
     renderDetail(item);
     if (focus) el('title').focus();
     await loadHistory(id, 0, revision);
+    return revision === detailRevision && id === selected;
   } catch (error) {
     if (revision !== detailRevision) return;
     if (el('detail').hidden) el('prompt').textContent = 'Selecciona una alerta para ver su atención.';
     notice(error.message, true);
+    return false;
   }
 }
 
 async function execute(path, message, form) {
-  if (busy || !selected) return;
+  if (busy || uncertain || !selected) return;
   const id = selected;
   const body = form ? Object.fromEntries(new FormData(form)) : undefined;
   busy = true;
@@ -164,17 +173,24 @@ async function execute(path, message, form) {
     }
     await loadAlerts();
   } catch (error) {
-    notice(error.message, true);
+    if (!error.status || error.status === 401 || error.status >= 500) {
+      uncertain = true;
+      notice('No se confirmó el resultado. Actualiza la alerta y revisa su historial antes de volver a intentar.', true);
+    } else notice(error.message, true);
   } finally {
     busy = false;
-    for (const button of buttons) button.disabled = false;
+    for (const button of buttons) button.disabled = uncertain;
   }
 }
 
-el('reload').addEventListener('click', () => {
+el('reload').addEventListener('click', async () => {
   notice();
-  loadAlerts();
-  if (selected) loadDetail(selected);
+  await loadAlerts();
+  if (selected && await loadDetail(selected)) {
+    if (uncertain) notice('Revisa el estado y el historial actualizados antes de continuar.');
+    uncertain = false;
+    for (const button of [el('recognize'), el('action').querySelector('button'), el('close').querySelector('button')]) button.disabled = false;
+  }
 });
 el('previous').addEventListener('click', () => loadAlerts(page - 1));
 el('next').addEventListener('click', () => loadAlerts(page + 1));
