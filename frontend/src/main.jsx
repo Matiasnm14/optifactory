@@ -12,6 +12,7 @@ import { Scenarios } from './scenarios.jsx';
 import { Summary } from './summary.jsx';
 import { RoleManagement } from './role-management.jsx';
 import { OperationIndicators } from './operation-indicators.jsx';
+import { operationalLinks } from './p5-navigation.js';
 import { SafetyEnvironment } from './safety-environment.jsx';
 import { Dialog, Empty, Icon, Notice, Query } from './ui.jsx';
 import './style.css';
@@ -128,6 +129,7 @@ function App() {
         {Object.entries(sections).filter(([key]) => key !== 'catalogos' || accessibleCatalogs(session.data).length > 0)
           .map(([key, item]) => <a key={key} href={`#${key}`} onClick={() => setMenu(false)}
           aria-current={key === route.section ? 'page' : undefined}>{item.label}</a>)}
+        {operationalLinks(session.data).map(link => <a key={link.href} href={link.href} onClick={() => setMenu(false)}>{link.label}</a>)}
       </nav>
       <div className="sidebar-account">
         <div><small>Sesión de planta</small><strong>{user || 'Optifactory'}</strong></div>

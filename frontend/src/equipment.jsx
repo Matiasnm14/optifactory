@@ -48,7 +48,7 @@ export function Equipment({ id, session, navigate }) {
   const [message, setMessage] = useState('');
   return <>
     <Heading title="Máquinas y mantenimiento" description="Estado de los equipos, averías y mantenimiento programado."
-      action={session?.roles.includes('MANTENIMIENTO') &&
+      action={session?.roles.some(r => ['MANTENIMIENTO', 'RESPONSABLE_MANTENIMIENTO'].includes(r)) &&
         <a className="button" href="/integracion/">Integración simulada <Icon name="arrow" /></a>} />
     {message && <p className="success" role="status">{message}</p>}
     <Query request={request}>{data => {
