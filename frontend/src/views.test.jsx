@@ -1,3 +1,4 @@
+import './order-corrections.test.jsx';
 import './quality.test.jsx';
 import './traceability.test.jsx';
 import './orderMaterials.test.jsx';

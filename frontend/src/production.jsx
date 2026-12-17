@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ClosedOrderPermissions } from './order-corrections.jsx';
 import { resources, useRequest, withOrderProgress } from './api.js';
 import { amount, byId, completedOrder, formatNumber, formatPercent, formatPlannedQuantity, orderMetrics, totalsByUnit } from './metrics.js';
 import { NewOrder } from './order-create.jsx';
@@ -26,6 +27,7 @@ function ProductionList({ session }) {
     <Heading title="Órdenes de producción" description="Cantidades programadas y avance aceptado por orden."
       action={session?.roles.includes('SUPERVISION_PRODUCCION') && data &&
         <button className="primary" onClick={() => setCreate(true)}><Icon name="plus" /> Nueva orden</button>} />
+    {session?.roles.includes('ADMIN') && <ClosedOrderPermissions />}
     {createdOrder && <div className="success split">
       <span role="status">Orden {createdOrder.codigo} creada como borrador.</span>
       <a href={`#produccion/${encodeURIComponent(createdOrder.id)}`}>Ver orden</a>

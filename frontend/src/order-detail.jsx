@@ -1,3 +1,4 @@
+import { OrderCorrections } from './order-corrections.jsx';
 import { useCallback, useRef, useState } from 'react';
 import { useRequest } from './api.js';
 import { stateLabel } from './metrics.js';
@@ -80,6 +81,7 @@ function AuthorizedOrderDetail({ order, canManageMaterials, onChanged, session }
       <OrderExecution order={order} session={session} onChanged={onChanged} />}
     {['BORRADOR', 'PROGRAMADA', 'EN_PRODUCCION', 'PAUSADA', 'FINALIZADA', 'CERRADA', 'CANCELADA'].includes(order.estado) &&
       <OrderReporting order={order} session={session} onChanged={onChanged} />}
+    {canManageMaterials && <OrderCorrections order={order} userId={session.usuarioId} onChanged={onChanged} />}
     {canManageMaterials && <CancelOrderAction order={order} onChanged={onChanged} />}
     <OrderResources orderId={id} timeZone={timeZone} reservationsVersion={reservationsVersion} />
     {canManageMaterials && <div ref={materials} tabIndex={-1}>
