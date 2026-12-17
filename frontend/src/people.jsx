@@ -2,10 +2,11 @@ import { Traceability } from './traceability.jsx';
 import { resources, useRequest } from './api.js';
 import { amount, byId, formatNumber, formatPercent, groupBy, lotLabel, ratio, showDate } from './metrics.js';
 import { Badge, Empty, Heading, Panel, Progress, Query, Table } from './ui.jsx';
+import { PersonnelManagement } from './personnel-management.jsx';
 
 const loadPeople = signal => resources([], ['personas', 'asignaciones-personal', 'periodos-personal', 'turnos',
   'persona-capacitaciones', 'capacitaciones', 'lineas', 'inspecciones', 'resultados-inspeccion',
-  'controles-calidad'], signal);
+  'controles-calidad', 'areas'], signal);
 const current = (item, now) => item.inicio && Date.parse(item.inicio) <= now &&
   (!item.fin || Date.parse(item.fin) > now);
 
@@ -59,6 +60,7 @@ export function People({ id, navigate, session }) {
       const periods = groupBy(data['periodos-personal']?.filter(item => current(item, now)), 'personaId');
       const assignments = groupBy(data['asignaciones-personal']?.filter(item => current(item, now)), 'lineaId');
       return <>
+        <PersonnelManagement data={data} session={session} refresh={request.refresh} />
         {session?.roles.includes('CALIDAD') &&
           <Traceability id={id} navigate={navigate} />}
         <div className="dashboard-grid people-grid">
