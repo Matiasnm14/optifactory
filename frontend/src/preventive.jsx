@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { isLosslessNumber, parse } from 'lossless-json';
 import { api, post, put, write } from './api.js';
 import { byId, showDate, stateLabel } from './metrics.js';
@@ -81,20 +81,29 @@ function PlanForm({ item, machines, close, saved }) {
   </FormDialog>;
 }
 
+export async function currentWindowResult(version, requestVersion, load) {
+  const result = await load();
+  return requestVersion === version.current ? result : null;
+}
+
 function WindowSearch() {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const version = useRef(0);
   async function search(e) {
     e.preventDefault();
+    const requestVersion = ++version.current;
     setBusy(true); setError(null); setResult(null);
     try {
       const { inicioIndisponibilidad: desde, finIndisponibilidad: hasta } = windowBody(new FormData(e.currentTarget));
-      setResult(await api('/api/v1/' + reviews + '/ventanas?' + new URLSearchParams({ desde, hasta })));
-    } catch (problem) { setError(problem); } finally { setBusy(false); }
+      const response = await currentWindowResult(version, requestVersion,
+        () => api('/api/v1/' + reviews + '/ventanas?' + new URLSearchParams({ desde, hasta })));
+      if (response !== null) setResult(response);
+    } catch (problem) { if (requestVersion === version.current) setError(problem); } finally { setBusy(false); }
   }
   return <Panel title="Ventanas de mantenimiento">
-    <form className="filter-bar" onSubmit={search} onChange={() => setResult(null)}>
+    <form className="filter-bar" onSubmit={search} onChange={() => { version.current++; setResult(null); setError(null); }}>
       <Dates /><button disabled={busy}>Consultar ventanas</button>
     </form>
     {error && <Notice error={error} />}

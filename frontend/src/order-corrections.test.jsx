@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { correctionBody, readExact, sources } from './order-corrections.jsx';
+import { correctionBody, readExact, sendCorrection, sources } from './order-corrections.jsx';
 
 const context = { origenId: 'a', tipoOrigen: 'AVANCE_OPERACION' };
 const form = changes => new URLSearchParams({ procesadas: '1.0000000000000001', aceptadas: '1',
@@ -35,4 +35,29 @@ test('separa órdenes y deja los reportes globales anteriores en modo consulta',
   assert.equal(records[0].obsolete, false);
   assert.equal(records[1].obsolete, true);
   assert.equal(records[2].operacionOrdenId, 1);
+});
+
+test('conserva la corrección y su clave ante una respuesta perdida y rechaza datos distintos', async () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  const body = correctionBody(context, form()), sent = [];
+  const send = async (_, payload) => { sent.push(payload); if (sent.length === 1) throw new Error('sin conexión'); };
+  await assert.rejects(sendCorrection('k', body, false, storage, send, () => 'clave-1'));
+  await assert.rejects(sendCorrection('k', { ...body, motivo: 'Otro' }, false, storage, send, () => 'clave-2'), /pendiente/);
+  assert.equal(JSON.parse(storage.getItem('k')).claveOperacion, 'clave-1');
+  await sendCorrection('k', body, false, storage, send, () => 'clave-2');
+  assert.deepEqual(sent.map(x => x.claveOperacion), ['clave-1', 'clave-1']);
+  assert.equal(storage.getItem('k'), null);
+});
+
+test('un rechazo definitivo inicial libera el intento, pero un reintento rechazado conserva la clave', async () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  const body = correctionBody(context, form());
+  const denied = async () => { throw Object.assign(new Error('prohibido'), { status: 403 }); };
+  await assert.rejects(sendCorrection('k', body, false, storage, denied, () => 'clave'));
+  assert.equal(storage.getItem('k'), null);
+  await assert.rejects(sendCorrection('k', body, false, storage, async () => { throw new Error('conexión'); }, () => 'clave'));
+  await assert.rejects(sendCorrection('k', body, false, storage, denied, () => 'nueva'));
+  assert.equal(JSON.parse(storage.getItem('k')).claveOperacion, 'clave');
 });
