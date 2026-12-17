@@ -4,6 +4,7 @@ import { Empty, Heading, Icon, Query } from './ui.jsx';
 import { Controls, Inspections, Results } from './quality-inspections.jsx';
 import { Blocks, Decisions } from './quality-lots.jsx';
 import { parseQuality } from './quality-decimal.js';
+import { readExact } from './order-corrections.jsx';
 import './quality.css';
 
 const lotData = ['bloqueos-lote', 'lotes', 'almacenes', 'articulos'];
@@ -37,7 +38,7 @@ export function Quality({ id, session }) {
 
 function QualityPage({ tab, session, target }) {
   const load = useCallback(signal => resources(tab.required, tab.optional ?? [], signal,
-    { 'controles-calidad': parseQuality }), [tab]);
+    { 'controles-calidad': parseQuality, 'bloqueos-lote': readExact, 'disposiciones-lote': readExact }), [tab]);
   const request = useRequest(load);
   const [message, setMessage] = useState('');
   const View = tab.View;

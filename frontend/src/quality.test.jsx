@@ -3,7 +3,8 @@ import test from 'node:test';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { Quality, qualityTabs } from './quality.jsx';
 import { Controls, Inspections, limits } from './quality-inspections.jsx';
-import { allowedActions, BlockDialog, Blocks, blockBody, decisionBody, Decisions, quantity } from './quality-lots.jsx';
+import { allowedActions, BlockDialog, Blocks, blockBody, decisionBody, Decisions, quantity, reprocessBody } from './quality-lots.jsx';
+import { readExact } from './order-corrections.jsx';
 import { decimal, parseQuality, saveQuality } from './quality-decimal.js';
 import { stringify } from 'lossless-json';
 
@@ -106,4 +107,23 @@ test('un remanente conserva el reproceso original y un reproceso nuevo exige des
   form.set('decision', 'LIBERACION');
   assert.deepEqual(decisionBody(form, block, { id: 'origen' }), { bloqueoId: block.id, cantidad: '3',
     decision: 'LIBERACION', reprocesoOrigenId: 'origen', operacionOrdenId: null, justificacion: 'Revisado' });
+});
+
+test('la salida de reproceso usa el contexto autorizado y compara decimales sin redondear', () => {
+  const b = { articuloId: 'art', loteId: 'lot', almacenId: 'alm' };
+  const r = readExact('{"id":"rep","operacionOrdenId":"op","disponibleReproceso":1.0000000000000001}');
+  assert.deepEqual(reprocessBody(b, r, '1,0000000000000001'), { tipo: 'SALIDA', articuloId: 'art', loteId: 'lot',
+    almacenId: 'alm', cantidad: '1.0000000000000001', operacionOrdenId: 'op', reprocesoId: 'rep' });
+  assert.throws(() => reprocessBody(b, r, '1.0000000000000002'), /supera/);
+  assert.throws(() => reprocessBody(b, r, '0'), /positiva/);
+  assert.throws(() => reprocessBody({ ...b, almacenId: null }, r, '1'), /Faltan datos/);
+  assert.throws(() => reprocessBody(b, { ...r, disponibleReproceso: null }, '1'), /Faltan datos/);
+});
+
+test('solo Inventario puede iniciar el consumo de una autorización vigente', () => {
+  const b = { ...block, articuloId: 'art', almacenId: 'a' };
+  const r = { id: 'reproceso', bloqueoId: b.id, decision: 'REPROCESO', estado: 'AUTORIZADA', disponibleReproceso: '0.0000001', operacionOrdenId: 'op' };
+  const view = session => render(<Decisions session={session} data={{ ...data, 'bloqueos-lote': [b], 'disposiciones-lote': [r] }} target={b.id} />);
+  assert.match(view(inventory), /Consumir reproceso/);
+  assert.doesNotMatch(view(quality), /Consumir reproceso/);
 });

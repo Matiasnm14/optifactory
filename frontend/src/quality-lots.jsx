@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { byId, lotLabel, normalize, showDate } from './metrics.js';
 import { postInventoryOnce } from './inventory-operations.jsx';
 import { Badge, FormDialog, Icon, Panel, Select, Table } from './ui.jsx';
+import { compareNumber } from 'lossless-json';
+import { decimal } from './quality-decimal.js';
 
 const uses = {
   RESERVA: 'Reserva', CONSUMO_PRODUCCION: 'Consumo de producción',
@@ -123,6 +125,41 @@ export function allowedActions(roles, row) {
     remaining: quality && row.estado === 'AUTORIZADA' && row.disponibleReproceso > 0 };
 }
 
+export function reprocessBody(block, row, amount) {
+  if (!block?.articuloId || !block.loteId || !block.almacenId || !row?.id || !row.operacionOrdenId || row.disponibleReproceso == null) {
+    throw new Error('Faltan datos verificables de la autorización. Actualizá o consultá a Calidad.');
+  }
+  let value;
+  try { value = String(decimal(amount)); } catch { throw new Error('Ingresá una cantidad válida.'); }
+  if (compareNumber(value, '0') <= 0) throw new Error('La cantidad debe ser positiva.');
+  if (compareNumber(value, String(row.disponibleReproceso)) > 0) throw new Error('La cantidad supera el saldo autorizado para reproceso.');
+  return { tipo: 'SALIDA', articuloId: block.articuloId, loteId: block.loteId, almacenId: block.almacenId,
+    cantidad: value, operacionOrdenId: row.operacionOrdenId, reprocesoId: row.id };
+}
+
+const reprocessKey = (session, row) => `inventario:reproceso:${session.usuarioId}:${row.id}`;
+function pendingReprocess(session, row) {
+  return typeof sessionStorage === 'undefined' ? null : JSON.parse(sessionStorage.getItem(reprocessKey(session, row)) || 'null');
+}
+function ReprocessDialog({ session, block, row, data, close, onSaved }) {
+  const key = reprocessKey(session, row), attempt = pendingReprocess(session, row);
+  const previous = attempt && JSON.parse(attempt.signature);
+  const operation = data['operaciones-orden']?.find(o => o.id === row.operacionOrdenId);
+  const order = data['ordenes-produccion']?.find(o => o.id === operation?.ordenId);
+  return <FormDialog title={previous ? 'Reintentar consumo de reproceso' : 'Consumir material de reproceso'} close={close} onSaved={onSaved}
+    submitLabel={previous ? 'Reintentar salida' : 'Registrar salida'} onSave={form =>
+      postInventoryOnce('movimientos-inventario', key, previous || reprocessBody(block, row, form.get('cantidad')))}>
+    {previous ? <><p>La respuesta anterior quedó pendiente. Se reenviarán los mismos datos con la misma clave.</p>
+      <p>Cantidad {previous.cantidad} {block?.unidad || ''} · Lote {previous.loteId} · Almacén {previous.almacenId}</p>
+      <p>Operación {previous.operacionOrdenId} · Autorización {previous.reprocesoId}</p></> : <>
+      <p>{labels(data)(block)}</p><p>Operación de orden: {order?.codigo && `${order.codigo} · `}{operation?.secuencia != null && `Operación ${operation.secuencia} · `}{row.operacionOrdenId}</p>
+      <p>Autorizado: {quantity(row.cantidad, block.unidad)} · Pendiente para reproceso: {quantity(row.disponibleReproceso, block.unidad)}</p>
+      <p>La orden debe seguir en producción y la reserva vinculada, si existe, debe estar cerrada. Se comprobará el saldo físico al guardar.</p>
+      <label>Cantidad a consumir ({block.unidad})<input name="cantidad" inputMode="decimal" required /></label>
+    </>}
+  </FormDialog>;
+}
+
 function DecisionDialog({ session, data, block, action, close, onSaved }) {
   const [decision, setDecision] = useState('');
   const { row, type } = action;
@@ -138,6 +175,7 @@ function DecisionDialog({ session, data, block, action, close, onSaved }) {
         <label>Justificación<textarea required name="justificacion" rows={3} /></label>}
     </LotDialog>;
   }
+  if (type === 'consumir') return <ReprocessDialog session={session} data={data} block={block} row={row} close={close} onSaved={onSaved} />;
   const orders = byId(data['ordenes-produccion']);
   const lot = data.lotes.find(l => l.id === block.loteId);
   const candidates = (data['operaciones-orden'] ?? []).filter(op => {
@@ -180,6 +218,9 @@ export function Decisions({ data, session, target, saved, pending }) {
       rows={rows} empty="No hay decisiones registradas para esta selección." row={row => {
         const b = index.get(row.bloqueoId);
         const rights = allowedActions(session.roles, row);
+        const retry = session.roles.includes('INVENTARIO') && pendingReprocess(session, row);
+        const canConsume = session.roles.includes('INVENTARIO') && row.decision === 'REPROCESO' && row.estado === 'AUTORIZADA'
+          && row.disponibleReproceso != null && compareNumber(String(row.disponibleReproceso), '0') > 0;
         return <tr key={row.id}><td data-label="Lote y almacén">{b ? label(b) : row.bloqueoId}<small>{showDate(row.decididaEn)}</small></td>
           <td data-label="Decisión">{decisions[row.decision] || row.decision}</td><td data-label="Cantidad">{quantity(row.cantidad, b?.unidad)}</td>
           <td data-label="Justificación">{row.justificacion}<small>{row.ajuste?.justificacion}</small></td>
@@ -188,6 +229,8 @@ export function Decisions({ data, session, target, saved, pending }) {
             {rights.confirm && b.almacenId && <button onClick={() => setAction({ type: 'confirmar', row, block: b })}>Confirmar salida</button>}
             {rights.cancel && <button onClick={() => setAction({ type: 'anular', row, block: b })}>Anular salida</button>}
             {rights.remaining && <button onClick={() => setAction({ row, block: b })}>Decidir remanente</button>}
+            {(retry || canConsume) && <button onClick={() => setAction({ type: 'consumir', row, block: b })}>
+              {retry ? 'Reintentar consumo' : 'Consumir reproceso'}</button>}
           </div>}</td></tr>;
       }} />
     {action && <DecisionDialog session={session} data={data} action={action} block={action.block} close={() => setAction(null)}
