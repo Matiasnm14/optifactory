@@ -7,3 +7,4 @@ import './order-closing-review.test.jsx';
 import './catalogs.test.jsx';
 import './personnel-management.test.jsx';
 import './preventive.test.jsx';
+import './safety-environment.test.jsx';

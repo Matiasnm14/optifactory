@@ -10,6 +10,7 @@ import { Quality, qualityTabs } from './quality.jsx';
 import { Production } from './production.jsx';
 import { Scenarios } from './scenarios.jsx';
 import { Summary } from './summary.jsx';
+import { SafetyEnvironment } from './safety-environment.jsx';
 import { Dialog, Empty, Icon, Notice, Query } from './ui.jsx';
 import './style.css';
 
@@ -19,6 +20,7 @@ const routes = {
   equipos: { label: 'Equipos', View: Equipment }, inventario: { label: 'Inventario', View: Inventory },
   personal: { label: 'Personal y calidad', View: People }, escenarios: { label: 'Escenarios', View: Scenarios },
   catalogos: { label: 'Catálogos', View: Catalogs },
+  seguridad: { label: 'Seguridad y ambiente', View: SafetyEnvironment },
 };
 
 function readLocation() {
